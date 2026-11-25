@@ -8,6 +8,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../theme.dart';
 import '../widgets/player_dialogs.dart';
 import '../widgets/player_hud.dart';
+import '../widgets/stream_selector.dart';
 import '../widgets/subtitle_picker_dialog.dart';
 import '../widgets/tv_shortcuts.dart';
 
@@ -103,8 +104,8 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late final Player _player;
-  late final VideoController _videoController;
+  late Player _player;
+  late VideoController _videoController;
 
   final FocusNode _mainFocusNode = FocusNode();
   final PlayerHudController _hudController = PlayerHudController();
@@ -142,7 +143,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   TvSeason? _currentDrawerSeason;
   bool _isLoadingDrawerEpisodeStreams = false;
   StreamSubscription<StreamProgressEvent>? _drawerSseSubscription;
-  final Map<String, ({StreamProgressStatus status, int count})> _drawerProviderStatuses = {};
   final Set<String> _failedStreamUrls = {};
   bool _isSwitchingStream = false;
   SourceOrchestrator? _drawerOrchestrator;
@@ -150,6 +150,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // Subtitles & Audio
   List<SubtitleTrackInfo> _subtitles = [];
   SubtitleTrackInfo? _selectedSubtitle;
+  bool _userManuallySelectedSubtitle = false;
   bool _isLoadingSubtitles = false;
   double _subtitleFontSize = 42.0;
   double _subtitleDelaySeconds = 0.0;
@@ -162,6 +163,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Map<String, String>? _currentHeaders;
   List<StreamSource> _availableStreams = [];
   Duration? _pendingResumePosition;
+  bool _isSeekingToResume = false;
+  int _resumeSeekAttempts = 0;
+  int _lastLoggedPositionSecond = -1;
 
   Map<String, String> get _requestHeaders {
     return {
@@ -185,19 +189,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     if (widget.initialPositionSeconds > 0) {
       _pendingResumePosition = Duration(seconds: widget.initialPositionSeconds);
-    } else if (widget.imdbId.isNotEmpty) {
-      StorageService.instance.getContinueWatchingEntry(widget.imdbId).then((entry) {
-        if (!mounted || entry == null) return;
-        if (entry.progress < 0.92 && entry.positionMs >= 10000) {
-          if (!entry.isTv || (entry.season == _currentSeason && entry.episode == _currentEpisode)) {
-            _pendingResumePosition = Duration(milliseconds: entry.positionMs);
-            if (_player.state.duration > _pendingResumePosition!) {
-              _checkAndApplyResume(_player.state.duration);
-            }
-          }
-        }
-      });
     }
+
+    debugPrint('[PLAYER_DEBUG] initState: title="${widget.movieTitle}", imdbId="${widget.imdbId}", tmdbId=${widget.tmdbId}, initialPositionSeconds=${widget.initialPositionSeconds}, pendingResume=$_pendingResumePosition, quality=${widget.quality}, provider=${widget.provider}, url=${_currentStreamUrl.split("?").first}');
 
     WakelockPlus.enable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -240,30 +234,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
       p?.setProperty('demuxer-max-back-bytes', '${4 * 1024 * 1024}');
       p?.setProperty('network-timeout', '25');
 
+      // Downmix audio for stereo TV outputs / OpenSLES
+      p?.setProperty('audio-channels', 'auto-safe');
+
       // Reconnect & HTTP resilience
       p?.setProperty(
         'stream-lavf-o',
-        'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=10',
+        'reconnect=1,reconnect_on_network_error=1,reconnect_delay_max=10',
       );
     } catch (_) {}
   }
 
-  void _checkAndApplyResume(Duration dur) {
-    final target = _pendingResumePosition;
-    if (target != null && target > Duration.zero && dur > target) {
-      _pendingResumePosition = null;
-      _player.seek(target);
-      _hudController.triggerInfo(
-        'Resumed from ${_formatDuration(target.inSeconds)}',
-      );
-    }
-  }
-
   void _startPlaybackWatchdog() {
     _playbackWatchdogTimer?.cancel();
-    _playbackWatchdogTimer = Timer(const Duration(seconds: 12), () {
-      if (mounted && _player.state.position == Duration.zero && _player.state.buffer == Duration.zero) {
-        _handlePlaybackFailure('Stream stalled: audio/video failed to decode within 12 seconds');
+    _playbackWatchdogTimer = Timer(const Duration(seconds: 20), () {
+      if (mounted && _isPlaying && _player.state.position == Duration.zero && _player.state.buffer == Duration.zero) {
+        _handlePlaybackFailure('Stream stalled: audio/video failed to decode within 20 seconds');
       }
     });
   }
@@ -273,19 +259,100 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _playbackWatchdogTimer = null;
   }
 
+  Future<void> _checkAndTriggerResumeSeek() async {
+    if (_pendingResumePosition == null || _isSeekingToResume || _isSwitchingStream) return;
+    if (_player.state.duration <= Duration.zero) return;
+
+    final target = _pendingResumePosition!;
+    final pos = _player.state.position;
+    final diffSec = (pos - target).inSeconds.abs();
+
+    if (diffSec <= 5) {
+      debugPrint('[PLAYER_DEBUG] Resume confirmed: pos=$pos is within 5s of target=$target. Calling _player.play()');
+      _pendingResumePosition = null;
+      _isSeekingToResume = false;
+      _resumeSeekAttempts = 0;
+      if (mounted) setState(() => _isBuffering = false);
+      await _player.play();
+      _hudController.triggerInfo('Resumed from ${_formatDuration(target.inSeconds)}');
+      _autoSelectTamilAudio(_player.state.tracks.audio);
+      _mergeEmbeddedSubtitles();
+    } else if (_resumeSeekAttempts < 3) {
+      _isSeekingToResume = true;
+      _resumeSeekAttempts++;
+      debugPrint('[PLAYER_DEBUG] Triggering seek attempt #$_resumeSeekAttempts to $target (pos=$pos, dur=${_player.state.duration})');
+      try {
+        await _player.seek(target);
+        await _player.play();
+        debugPrint('[PLAYER_DEBUG] Seek dispatched successfully');
+      } catch (e) {
+        debugPrint('[PLAYER_DEBUG] Seek error: $e');
+      } finally {
+        _isSeekingToResume = false;
+      }
+    } else if (_resumeSeekAttempts >= 3 && pos.inSeconds >= 10) {
+      debugPrint('[PLAYER_DEBUG] Max seek attempts (3) exceeded, playback at $pos. Abandoning pending target $target');
+      _pendingResumePosition = null;
+      _isSeekingToResume = false;
+      if (mounted) setState(() => _isBuffering = false);
+      _autoSelectTamilAudio(_player.state.tracks.audio);
+      _mergeEmbeddedSubtitles();
+    }
+  }
+
   Future<void> _initPlayerListenersAndOpen() async {
-    // CRITICAL: Update ValueNotifier WITHOUT calling setState on PlayerScreen
-    _subscriptions.add(
-      _player.stream.position.listen((pos) {
-        if (pos > Duration.zero) {
-          _cancelPlaybackWatchdog();
-          if (_isBuffering && !_player.state.buffering && mounted) {
-            setState(() => _isBuffering = false);
-          }
-          if (_pendingResumePosition != null && _player.state.duration > _pendingResumePosition!) {
-            _checkAndApplyResume(_player.state.duration);
+    if (_pendingResumePosition == null && (widget.imdbId.isNotEmpty || (widget.tmdbId != null && widget.tmdbId! > 0))) {
+      try {
+        debugPrint('[PLAYER_DEBUG] Querying StorageService: imdbId="${widget.imdbId}", tmdbId=${widget.tmdbId}');
+        final entry = await StorageService.instance.getContinueWatchingEntry(
+          widget.imdbId,
+          tmdbId: widget.tmdbId,
+        );
+        debugPrint('[PLAYER_DEBUG] StorageService result: found=${entry != null}, pos=${entry?.positionMs}ms, progress=${entry?.progress}, isTv=${entry?.isTv}, s=${entry?.season}, e=${entry?.episode}');
+        if (entry != null && entry.progress < 0.92 && entry.positionMs >= 10000) {
+          if (!entry.isTv || (entry.season == _currentSeason && entry.episode == _currentEpisode)) {
+            _pendingResumePosition = Duration(milliseconds: entry.positionMs);
           }
         }
+      } catch (e) {
+        debugPrint('[PLAYER_DEBUG] StorageService query error: $e');
+      }
+    }
+    debugPrint('[PLAYER_DEBUG] Effective _pendingResumePosition = $_pendingResumePosition');
+
+    try {
+      final savedDelay = await StorageService.instance.getSubtitleDelay(
+        widget.imdbId,
+        mediaType: widget.mediaType,
+        season: _currentSeason,
+        episode: _currentEpisode,
+      );
+      _subtitleDelaySeconds = savedDelay;
+      debugPrint('[PLAYER_DEBUG] Loaded subtitle delay: ${savedDelay}s');
+    } catch (e) {
+      debugPrint('[PLAYER_DEBUG] Subtitle delay load error: $e');
+    }
+
+    _subscriptions.add(
+      _player.stream.position.listen((pos) async {
+        if (_isSwitchingStream) return;
+        if (_player.state.duration > Duration.zero) {
+          _cancelPlaybackWatchdog();
+          if (_isBuffering && !_player.state.buffering && mounted && _pendingResumePosition == null) {
+            setState(() => _isBuffering = false);
+          }
+          if (_pendingResumePosition != null) {
+            _checkAndTriggerResumeSeek();
+          }
+        }
+
+        if (_pendingResumePosition != null || pos.inSeconds != _lastLoggedPositionSecond) {
+          _lastLoggedPositionSecond = pos.inSeconds;
+          if (_pendingResumePosition != null || pos.inSeconds % 10 == 0) {
+            debugPrint('[PLAYER_DEBUG] pos: ${_formatDuration(pos.inSeconds)} / ${_formatDuration(_player.state.duration.inSeconds)} (pendingResume=$_pendingResumePosition, buf=${_player.state.buffering})');
+          }
+        }
+
         if (_showOsd) {
           _positionNotifier.value = pos;
         }
@@ -293,8 +360,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     _subscriptions.add(
       _player.stream.duration.listen((dur) {
+        debugPrint('[PLAYER_DEBUG] Duration updated: $dur');
         _durationNotifier.value = dur;
-        _checkAndApplyResume(dur);
+        if (dur > Duration.zero && _isSwitchingStream) {
+          debugPrint('[PLAYER_DEBUG] New stream duration detected ($dur). Clearing _isSwitchingStream');
+          _isSwitchingStream = false;
+        }
+        if (dur > Duration.zero && _pendingResumePosition != null) {
+          Future.delayed(const Duration(milliseconds: 300), () {
+            if (mounted && _pendingResumePosition != null && !_isSeekingToResume && !_isSwitchingStream) {
+              _checkAndTriggerResumeSeek();
+            }
+          });
+        }
       }),
     );
     _subscriptions.add(
@@ -306,13 +384,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     _subscriptions.add(
       _player.stream.playing.listen((playing) {
+        debugPrint('[PLAYER_DEBUG] Playing state changed: $playing');
         if (mounted && _isPlaying != playing) {
           setState(() => _isPlaying = playing);
+          if (!playing) {
+            _cancelPlaybackWatchdog();
+          }
         }
       }),
     );
     _subscriptions.add(
       _player.stream.buffering.listen((buffering) {
+        debugPrint('[PLAYER_DEBUG] Buffering state changed: $buffering');
         if (mounted && _isBuffering != buffering) {
           setState(() => _isBuffering = buffering);
         }
@@ -320,9 +403,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     _subscriptions.add(
       _player.stream.completed.listen((completed) {
-        if (completed && mounted) {
-          if (_player.state.duration.inMilliseconds > 30000 && widget.imdbId.isNotEmpty) {
-            final dur = _player.state.duration.inMilliseconds;
+        final dur = _player.state.duration;
+        final pos = _player.state.position;
+        debugPrint('[PLAYER_DEBUG] Completed event: completed=$completed, pos=$pos, dur=$dur, isSwitching=$_isSwitchingStream');
+        if (!completed || !mounted || _isSwitchingStream) return;
+        if (dur > const Duration(seconds: 30) && pos >= dur - const Duration(seconds: 20)) {
+          debugPrint('[PLAYER_DEBUG] Legitimate end of media reached. Marking completed.');
+          if (widget.imdbId.isNotEmpty || (widget.tmdbId != null && widget.tmdbId! > 0)) {
             final entry = ContinueWatchingEntry(
               imdbId: widget.imdbId,
               tmdbId: widget.tmdbId,
@@ -332,8 +419,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
               mediaType: widget.mediaType,
               season: _currentSeason,
               episode: _currentEpisode,
-              positionMs: dur,
-              durationMs: dur,
+              positionMs: dur.inMilliseconds,
+              durationMs: dur.inMilliseconds,
               updatedAt: DateTime.now(),
               overview: widget.overview,
               releaseDate: widget.releaseDate,
@@ -345,11 +432,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
             StorageService.instance.markCompleted(entry);
           }
           _exitPlayer();
+        } else {
+          debugPrint('[PLAYER_DEBUG] Ignored premature completed event (pos=$pos < dur=$dur - 20s)');
         }
       }),
     );
     _subscriptions.add(
       _player.stream.error.listen((err) {
+        debugPrint('[PLAYER_DEBUG] Player error: $err');
         if (mounted && err.isNotEmpty) {
           _handlePlaybackFailure(err);
         }
@@ -357,25 +447,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     _subscriptions.add(
       _player.stream.tracks.listen((tracks) {
+        debugPrint('[PLAYER_DEBUG] Tracks discovered: audio=${tracks.audio.length}, sub=${tracks.subtitle.length}');
+        if (_isSwitchingStream || _isSeekingToResume || _pendingResumePosition != null) return;
         _autoSelectTamilAudio(tracks.audio);
+        _mergeEmbeddedSubtitles();
       }),
     );
 
     try {
       _startPlaybackWatchdog();
       _tamilAudioSelectedForCurrentMedia = false;
+      _userManuallySelectedSubtitle = false;
+      debugPrint('[PLAYER_DEBUG] Opening stream: url=${_currentStreamUrl.split("?").first}, resumeTarget=$_pendingResumePosition');
       await _player.open(
         Media(
           _currentStreamUrl,
           httpHeaders: _requestHeaders,
-          start: _pendingResumePosition,
         ),
+        play: true,
       );
-
-      if (_player.state.duration > Duration.zero) {
-        _checkAndApplyResume(_player.state.duration);
-      }
+      await _player.play();
+      debugPrint('[PLAYER_DEBUG] _player.open returned successfully');
     } catch (e) {
+      debugPrint('[PLAYER_DEBUG] _player.open exception: $e');
       if (mounted) {
         await _handlePlaybackFailure(e.toString());
       }
@@ -389,37 +483,115 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  List<SubtitleTrackInfo> _getEmbeddedSubtitles() {
+    final embedded = <SubtitleTrackInfo>[];
+    for (final t in _player.state.tracks.subtitle) {
+      if (t.id == 'no' || t.id == 'auto' || t.uri) continue;
+      final lang = t.language?.trim() ?? '';
+      final title = t.title?.trim() ?? '';
+      final name = title.isNotEmpty
+          ? title
+          : (lang.isNotEmpty ? lang.toUpperCase() : 'Track ${t.id}');
+      embedded.add(SubtitleTrackInfo(
+        id: t.id,
+        name: name,
+        language: lang.isNotEmpty ? lang : 'Unknown',
+        url: '',
+        popularity: 1000,
+      ));
+    }
+    return embedded;
+  }
+
+  List<SubtitleTrackInfo> _sortSubtitles(
+    List<SubtitleTrackInfo> tracks, {
+    required String prefClean,
+  }) {
+    final prefEmbedded = <SubtitleTrackInfo>[];
+    final prefExternal = <SubtitleTrackInfo>[];
+    final otherEmbedded = <SubtitleTrackInfo>[];
+    final otherExternal = <SubtitleTrackInfo>[];
+
+    for (final t in tracks) {
+      final isPref = _matchesSubLang(t, prefClean);
+      if (isPref) {
+        if (t.isEmbedded) {
+          prefEmbedded.add(t);
+        } else {
+          prefExternal.add(t);
+        }
+      } else {
+        if (t.isEmbedded) {
+          otherEmbedded.add(t);
+        } else {
+          otherExternal.add(t);
+        }
+      }
+    }
+
+    prefExternal.sort((a, b) => b.popularity.compareTo(a.popularity));
+    otherExternal.sort((a, b) => b.popularity.compareTo(a.popularity));
+
+    return [
+      ...prefEmbedded,
+      ...prefExternal,
+      ...otherEmbedded,
+      ...otherExternal,
+    ];
+  }
+
+  Future<void> _mergeEmbeddedSubtitles() async {
+    final embedded = _getEmbeddedSubtitles();
+    if (embedded.isEmpty) return;
+
+    final existingIds = _subtitles.where((s) => s.isEmbedded).map((s) => s.id).toSet();
+    final newEmbedded = embedded.where((s) => !existingIds.contains(s.id)).toList();
+    if (newEmbedded.isEmpty) return;
+
+    final prefSub = await AppSettingsService.instance.getPreferredSubtitleLanguage();
+    final prefClean = prefSub.toLowerCase();
+
+    final all = [...newEmbedded, ..._subtitles];
+    final sorted = _sortSubtitles(all, prefClean: prefClean);
+
+    if (mounted) {
+      setState(() {
+        _subtitles = sorted;
+      });
+      if (!_userManuallySelectedSubtitle && (_selectedSubtitle == null || !_selectedSubtitle!.isEmbedded)) {
+        await _autoSelectSubtitle(sorted, prefClean: prefClean);
+      }
+    }
+  }
+
   Future<void> _loadSubtitlesAsync() async {
-    if (widget.imdbId.isEmpty) return;
     setState(() => _isLoadingSubtitles = true);
     try {
-      final tracks = await ApiClient.instance.getSubtitles(
-        widget.mediaType,
-        widget.imdbId,
-        season: widget.season,
-        episode: widget.episode,
-      );
+      List<SubtitleTrackInfo> tracks = [];
+      if (widget.imdbId.isNotEmpty) {
+        try {
+          tracks = await ApiClient.instance.getSubtitles(
+            widget.mediaType,
+            widget.imdbId,
+            season: widget.season,
+            episode: widget.episode,
+          );
+        } catch (_) {}
+      }
       if (!mounted) return;
 
       final prefSub = await AppSettingsService.instance.getPreferredSubtitleLanguage();
       final prefClean = prefSub.toLowerCase();
 
-      final matchingTracks = <SubtitleTrackInfo>[];
-      final remainingTracks = <SubtitleTrackInfo>[];
-      for (final track in tracks) {
-        if (_matchesSubLang(track, prefClean)) {
-          matchingTracks.add(track);
-        } else {
-          remainingTracks.add(track);
-        }
-      }
-      final sortedTracks = [...matchingTracks, ...remainingTracks];
+      final embedded = _getEmbeddedSubtitles();
+      final all = [...embedded, ...tracks];
+      final sortedTracks = _sortSubtitles(all, prefClean: prefClean);
 
       setState(() {
         _subtitles = sortedTracks;
         _isLoadingSubtitles = false;
       });
-      _autoSelectSubtitle(sortedTracks, prefClean: prefClean);
+      await _autoSelectSubtitle(sortedTracks, prefClean: prefClean);
     } catch (_) {
       if (mounted) setState(() => _isLoadingSubtitles = false);
     }
@@ -434,36 +606,62 @@ class _PlayerScreenState extends State<PlayerScreen> {
         label.contains(targetLang);
   }
 
-  void _autoSelectSubtitle(List<SubtitleTrackInfo> tracks, {required String prefClean}) async {
-    if (_selectedSubtitle != null || tracks.isEmpty) return;
-    if (prefClean.isEmpty || prefClean == 'off' || prefClean == 'none') return;
+  Future<void> _autoSelectSubtitle(List<SubtitleTrackInfo> tracks, {required String prefClean}) async {
+    if (_userManuallySelectedSubtitle || tracks.isEmpty) return;
+    if (prefClean == 'off' || prefClean == 'none') return;
 
-    for (final track in tracks) {
-      if (_matchesSubLang(track, prefClean)) {
-        if (!mounted || _selectedSubtitle != null) return;
-        setState(() {
-          _selectedSubtitle = track;
-        });
-        try {
-          await _player.setSubtitleTrack(
-            SubtitleTrack.uri(
-              track.url,
-              title: track.label,
-              language: track.language,
-            ),
-          );
-          _hudController.triggerSubtitle('Subtitles: ${track.label}');
-        } catch (_) {}
-        break;
-      }
+    final target = tracks.where((t) => t.isEmbedded && _matchesSubLang(t, prefClean)).firstOrNull ??
+        tracks.where((t) => !t.isEmbedded && _matchesSubLang(t, prefClean)).firstOrNull;
+
+    if (target == null) return;
+
+    if (_selectedSubtitle != null) {
+      if (_selectedSubtitle!.id == target.id && _selectedSubtitle!.url == target.url) return;
+      if (_matchesSubLang(_selectedSubtitle!, prefClean)) return;
     }
+
+    if (!mounted || _userManuallySelectedSubtitle) return;
+    setState(() {
+      _selectedSubtitle = target;
+    });
+
+    try {
+      if (target.isEmbedded) {
+        final mkTrack = _player.state.tracks.subtitle.firstWhere(
+          (t) => t.id == target.id,
+          orElse: () => SubtitleTrack.no(),
+        );
+        if (_player.state.track.subtitle.id != mkTrack.id) {
+          await _player.setSubtitleTrack(mkTrack);
+        }
+      } else {
+        await _player.setSubtitleTrack(
+          SubtitleTrack.uri(
+            target.url,
+            title: target.label,
+            language: target.language,
+          ),
+        );
+      }
+      if (_subtitleDelaySeconds != 0.0) {
+        try {
+          (_player.platform as dynamic).setProperty('sub-delay', _subtitleDelaySeconds.toString());
+        } catch (_) {}
+      }
+      _hudController.triggerSubtitle('Subtitles: ${target.label}');
+    } catch (_) {}
   }
 
   void _saveProgress() {
+    if (_isSeekingToResume || _isSwitchingStream) {
+      debugPrint('[PLAYER_DEBUG] _saveProgress skipped: currently seeking to resume position or switching stream');
+      return;
+    }
+
     final posMs = _player.state.position.inMilliseconds;
     final durMs = _player.state.duration.inMilliseconds;
 
-    if (durMs > 30000 && widget.imdbId.isNotEmpty) {
+    if (durMs > 30000 && (widget.imdbId.isNotEmpty || (widget.tmdbId != null && widget.tmdbId! > 0))) {
       final entry = ContinueWatchingEntry(
         imdbId: widget.imdbId,
         tmdbId: widget.tmdbId,
@@ -486,10 +684,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       final progress = posMs / durMs;
       if (progress >= 0.92) {
+        debugPrint('[PLAYER_DEBUG] _saveProgress: markCompleted (progress=${(progress * 100).toStringAsFixed(1)}%)');
         StorageService.instance.markCompleted(entry);
       } else if (posMs >= 15000) {
+        debugPrint('[PLAYER_DEBUG] _saveProgress: saved posMs=$posMs (${_formatDuration(posMs ~/ 1000)}), durMs=$durMs, playing=${_player.state.playing}');
         StorageService.instance.saveContinueWatching(entry);
+      } else {
+        debugPrint('[PLAYER_DEBUG] _saveProgress skipped: posMs=$posMs < 15000ms');
       }
+    } else {
+      debugPrint('[PLAYER_DEBUG] _saveProgress skipped: durMs=$durMs <= 30000ms or invalid id');
     }
   }
 
@@ -581,15 +785,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return KeyEventResult.handled;
     }
 
-    // Play / Pause toggle on D-pad Center
-    if (TvShortcuts.isActivateKey(key) || key == LogicalKeyboardKey.mediaPlayPause) {
+    // Play / Pause toggle on D-pad Center or remote media keys
+    if (TvShortcuts.isActivateKey(key) ||
+        key == LogicalKeyboardKey.mediaPlayPause ||
+        key == LogicalKeyboardKey.mediaPlay ||
+        key == LogicalKeyboardKey.mediaPause) {
       if (event is KeyRepeatEvent) return KeyEventResult.handled;
-      final wasPlaying = _isPlaying;
-      _player.playOrPause();
-      if (wasPlaying) {
+      if (key == LogicalKeyboardKey.mediaPlay) {
+        _player.play();
+        _hudController.triggerPlay();
+      } else if (key == LogicalKeyboardKey.mediaPause) {
+        _player.pause();
         _hudController.triggerPause();
       } else {
-        _hudController.triggerPlay();
+        final wasPlaying = _isPlaying;
+        _player.playOrPause();
+        if (wasPlaying) {
+          _hudController.triggerPause();
+        } else {
+          _hudController.triggerPlay();
+        }
       }
       return KeyEventResult.handled;
     }
@@ -632,6 +847,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         : (duration > Duration.zero && target > duration ? duration : target);
 
     _pendingSeekPosition = clamped;
+    _positionNotifier.value = clamped;
     _hudController.triggerSeek(
       deltaSeconds: _accumulatedSeekDelta,
       targetTime: _formatDuration(clamped.inSeconds),
@@ -651,6 +867,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _showSubtitleDialog() async {
     _hideOsdControls();
+    final prefSub = await AppSettingsService.instance.getPreferredSubtitleLanguage();
+    final prefClean = prefSub.toLowerCase();
+    final embedded = _getEmbeddedSubtitles();
+    if (embedded.isNotEmpty) {
+      final existingIds = _subtitles.where((s) => s.isEmbedded).map((s) => s.id).toSet();
+      final newEmbedded = embedded.where((s) => !existingIds.contains(s.id)).toList();
+      if (newEmbedded.isNotEmpty) {
+        _subtitles = _sortSubtitles([...newEmbedded, ..._subtitles], prefClean: prefClean);
+      }
+    }
+    if (!_userManuallySelectedSubtitle && _subtitles.isNotEmpty) {
+      await _autoSelectSubtitle(_subtitles, prefClean: prefClean);
+    }
+    if (!mounted) return;
+
     final result = await SubtitlePickerDialog.show(
       context: context,
       subtitles: _subtitles,
@@ -664,6 +895,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       },
       onDelayChanged: (newDelay) {
         _subtitleDelaySeconds = newDelay;
+        if (widget.imdbId.isNotEmpty) {
+          StorageService.instance.setSubtitleDelay(
+            widget.imdbId,
+            newDelay,
+            mediaType: widget.mediaType,
+            season: _currentSeason,
+            episode: _currentEpisode,
+          );
+        }
         try {
           (_player.platform as dynamic).setProperty('sub-delay', newDelay.toString());
         } catch (_) {}
@@ -671,6 +911,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
 
     if (result != null && mounted) {
+      _userManuallySelectedSubtitle = true;
       if (result.isOff) {
         _selectedSubtitle = null;
         await _player.setSubtitleTrack(SubtitleTrack.no());
@@ -678,13 +919,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } else if (result.track != null) {
         _selectedSubtitle = result.track;
         try {
-          await _player.setSubtitleTrack(
-            SubtitleTrack.uri(
-              result.track!.url,
-              title: result.track!.label,
-              language: result.track!.language,
-            ),
-          );
+          if (result.track!.isEmbedded) {
+            final mkTrack = _player.state.tracks.subtitle.firstWhere(
+              (t) => t.id == result.track!.id,
+              orElse: () => SubtitleTrack.no(),
+            );
+            await _player.setSubtitleTrack(mkTrack);
+          } else {
+            await _player.setSubtitleTrack(
+              SubtitleTrack.uri(
+                result.track!.url,
+                title: result.track!.label,
+                language: result.track!.language,
+              ),
+            );
+          }
           if (_subtitleDelaySeconds != 0.0) {
             try {
               (_player.platform as dynamic).setProperty('sub-delay', _subtitleDelaySeconds.toString());
@@ -905,40 +1154,65 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_isSwitchingStream) return;
     _isSwitchingStream = true;
     final pos = preservePosition ? _player.state.position : Duration.zero;
-    _saveProgress();
+    final resumeTarget = pos > const Duration(seconds: 5) ? pos : _pendingResumePosition;
 
-    setState(() {
-      _currentStreamUrl = stream.url;
-      _currentQuality = stream.quality;
-      _currentProvider = stream.provider;
-      _currentHeaders = stream.headers;
-      _errorMessage = null;
-      _isBuffering = true;
-      _tamilAudioSelectedForCurrentMedia = false;
-    });
+    debugPrint('[PLAYER_DEBUG] _switchStream (recreating player): newStream=${stream.quality} (${stream.provider}), preservePosition=$preservePosition, currentPos=$pos, resumeTarget=$resumeTarget');
 
-    try {
-      _startPlaybackWatchdog();
-      // Hardware Guardrail: Stop previous pipeline cleanly before opening new stream
-      await _player.stop();
-      _pendingResumePosition = pos > Duration.zero ? pos : null;
-      await _player.open(
-        Media(
-          stream.url,
-          httpHeaders: _requestHeaders,
-          start: pos > Duration.zero ? pos : null,
-        ),
-      );
-
-      _hudController.triggerInfo('Playing: ${stream.quality} (${stream.provider})');
-      if (_player.state.duration > Duration.zero) {
-        _checkAndApplyResume(_player.state.duration);
-      }
-    } catch (e) {
-      await _handlePlaybackFailure(e.toString());
-    } finally {
-      _isSwitchingStream = false;
+    if (pos > const Duration(seconds: 5)) {
+      _saveProgress();
     }
+
+    _playbackWatchdogTimer?.cancel();
+    _progressSaveTimer?.cancel();
+    for (final sub in _subscriptions) {
+      sub.cancel();
+    }
+    _subscriptions.clear();
+
+    final oldPlayer = _player;
+    try {
+      await oldPlayer.stop();
+      await oldPlayer.dispose();
+    } catch (_) {}
+
+    if (!mounted) return;
+
+    _player = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 16 * 1024 * 1024,
+      ),
+    );
+    _configureHardwareAndBuffer();
+
+    _videoController = VideoController(
+      _player,
+      configuration: const VideoControllerConfiguration(
+        enableHardwareAcceleration: true,
+        androidAttachSurfaceAfterVideoParameters: true,
+      ),
+    );
+
+    if (mounted) {
+      setState(() {
+        _currentStreamUrl = stream.url;
+        _currentQuality = stream.quality;
+        _currentProvider = stream.provider;
+        _currentHeaders = stream.headers;
+        _errorMessage = null;
+        _isBuffering = true;
+        _pendingResumePosition = resumeTarget;
+        _isSeekingToResume = false;
+        _resumeSeekAttempts = 0;
+        _isSwitchingStream = false;
+        _tamilAudioSelectedForCurrentMedia = false;
+        _userManuallySelectedSubtitle = false;
+        _selectedSubtitle = null;
+        _subtitles.clear();
+      });
+    }
+
+    _initPlayerListenersAndOpen();
+    _hudController.triggerInfo('Playing: ${stream.quality} (${stream.provider})');
   }
 
   Future<void> _loadDrawerSeasonEpisodes([int? seasonNum]) async {
@@ -980,52 +1254,58 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_isLoadingDrawerEpisodeStreams) return;
     _drawerSseSubscription?.cancel();
     final seasonNum = _currentDrawerSeason?.seasonNumber ?? _currentSeason ?? 1;
+    final epNum = episode.episodeNumber;
+
     setState(() {
       _isLoadingDrawerEpisodeStreams = true;
-      _drawerProviderStatuses.clear();
     });
-    _hudController.triggerInfo('Loading S${seasonNum}E${episode.episodeNumber}...');
 
-    _drawerOrchestrator?.cancel();
-    final orchestrator = await SourceOrchestrator.createRemoteOrchestrator();
-    _drawerOrchestrator = orchestrator;
-    final target = MediaScrapeTarget(
+    List<StreamSource> newStreams = [];
+    final selectedStream = await StreamSelector.showModal(
+      context: context,
+      title: '${widget.movieTitle} S${seasonNum}E$epNum',
       imdbId: widget.imdbId,
-      title: widget.movieTitle,
       mediaType: 'tv',
       season: seasonNum,
-      episode: episode.episodeNumber,
+      episode: epNum,
       genres: widget.genres ?? const [],
       originalLanguage: widget.originalLanguage,
+      autoPlay: true,
+      onStreamsLoaded: (streams) {
+        newStreams = streams;
+      },
+      onError: (err) {
+        if (mounted) _hudController.triggerInfo('Failed to fetch streams: $err');
+      },
     );
 
-    try {
-      final streams = await orchestrator.scrapeWithBackendFallback(
-        target: target,
-        onProgress: (msg) {
-          if (mounted) _hudController.triggerInfo(msg);
-        },
-        onBackendFallback: (reason) {
-          if (mounted) _hudController.triggerInfo('Falling back to backend server ($reason)...');
-        },
-      );
-      if (!mounted) return;
-      if (streams.isNotEmpty) {
-        _currentSeason = seasonNum;
-        _currentEpisode = episode.episodeNumber;
-        _availableStreams = streams;
-        _failedStreamUrls.clear();
-        _hudController.triggerInfo('Playing S${seasonNum}E${episode.episodeNumber}: ${episode.name}');
-        await _switchStream(streams.first, preservePosition: false);
-        _probeUnprobedAvailableStreams();
-      } else {
-        _hudController.triggerInfo('No streams available for this episode');
-      }
-    } catch (_) {
-      if (!mounted) return;
-      _hudController.triggerInfo('Failed to fetch episode streams');
-    } finally {
-      if (mounted) setState(() => _isLoadingDrawerEpisodeStreams = false);
+    if (!mounted) {
+      _isLoadingDrawerEpisodeStreams = false;
+      return;
+    }
+
+    setState(() {
+      _isLoadingDrawerEpisodeStreams = false;
+    });
+
+    if (selectedStream != null) {
+      _currentSeason = seasonNum;
+      _currentEpisode = epNum;
+      _availableStreams = newStreams.isNotEmpty ? newStreams : [selectedStream];
+      _failedStreamUrls.clear();
+      _hudController.triggerInfo('Playing S${seasonNum}E$epNum: ${episode.name}');
+      await _switchStream(selectedStream, preservePosition: false);
+      _probeUnprobedAvailableStreams();
+    } else if (newStreams.isNotEmpty) {
+      _currentSeason = seasonNum;
+      _currentEpisode = epNum;
+      _availableStreams = newStreams;
+      _failedStreamUrls.clear();
+      _hudController.triggerInfo('Playing S${seasonNum}E$epNum: ${episode.name}');
+      await _switchStream(newStreams.first, preservePosition: false);
+      _probeUnprobedAvailableStreams();
+    } else {
+      _hudController.triggerInfo('No streams available for S${seasonNum}E$epNum');
     }
   }
 
@@ -1034,6 +1314,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _exitPlayer() {
     if (_isExiting) return;
     _isExiting = true;
+    debugPrint('[PLAYER_DEBUG] _exitPlayer: pos=${_player.state.position}, dur=${_player.state.duration}, pendingResume=$_pendingResumePosition');
     _saveProgress();
     // Immediately stop hardware decoder pipeline
     _player.stop();
@@ -1103,6 +1384,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             children: [
               // Hardware-accelerated Video Surface
               Video(
+                key: ValueKey(_videoController),
                 controller: _videoController,
                 controls: NoVideoControls,
                 subtitleViewConfiguration: SubtitleViewConfiguration(

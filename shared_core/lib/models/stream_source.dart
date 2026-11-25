@@ -12,6 +12,7 @@ class StreamSource {
   final double? headroomRatio;
   final bool isFailed;
   final String? failureReason;
+  final int? batchNumber;
 
   const StreamSource({
     required this.url,
@@ -27,6 +28,7 @@ class StreamSource {
     this.headroomRatio,
     this.isFailed = false,
     this.failureReason,
+    this.batchNumber,
   });
 
   StreamSource copyWith({
@@ -43,6 +45,7 @@ class StreamSource {
     double? headroomRatio,
     bool? isFailed,
     String? failureReason,
+    int? batchNumber,
   }) {
     return StreamSource(
       url: url ?? this.url,
@@ -58,6 +61,7 @@ class StreamSource {
       headroomRatio: headroomRatio ?? this.headroomRatio,
       isFailed: isFailed ?? this.isFailed,
       failureReason: failureReason ?? this.failureReason,
+      batchNumber: batchNumber ?? this.batchNumber,
     );
   }
 
@@ -84,6 +88,7 @@ class StreamSource {
       headroomRatio: (json['headroom_ratio'] as num?)?.toDouble(),
       isFailed: json['is_failed'] as bool? ?? false,
       failureReason: json['failure_reason'] as String?,
+      batchNumber: (json['batch_number'] as num?)?.toInt(),
     );
   }
 
@@ -101,5 +106,6 @@ class StreamSource {
     'headroom_ratio': headroomRatio,
     'is_failed': isFailed,
     'failure_reason': failureReason,
+    'batch_number': batchNumber,
   };
 }

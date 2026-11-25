@@ -80,17 +80,20 @@ class StorageService {
   Future<void> markCompleted(ContinueWatchingEntry entry) async {
     final prefs = await _instance;
     if (!entry.isTv) {
-      await removeContinueWatching(entry.imdbId);
+      await removeContinueWatching(entry.imdbId, tmdbId: entry.tmdbId);
     }
 
     final completed = await getCompletedWatching();
     if (entry.isTv && entry.season != null && entry.episode != null) {
       completed.removeWhere((e) =>
-          e.imdbId == entry.imdbId &&
+          ((entry.imdbId.isNotEmpty && e.imdbId == entry.imdbId) ||
+           (entry.tmdbId != null && entry.tmdbId! > 0 && e.tmdbId == entry.tmdbId)) &&
           e.season == entry.season &&
           e.episode == entry.episode);
     } else {
-      completed.removeWhere((e) => e.imdbId == entry.imdbId);
+      completed.removeWhere((e) =>
+          (entry.imdbId.isNotEmpty && e.imdbId == entry.imdbId) ||
+          (entry.tmdbId != null && entry.tmdbId! > 0 && e.tmdbId == entry.tmdbId));
     }
     completed.insert(0, entry);
 
@@ -172,10 +175,12 @@ class StorageService {
     }
   }
 
-  Future<ContinueWatchingEntry?> getContinueWatchingEntry(String imdbId) async {
+  Future<ContinueWatchingEntry?> getContinueWatchingEntry(String imdbId, {int? tmdbId}) async {
     final entries = await getContinueWatching();
     try {
-      return entries.firstWhere((e) => e.imdbId == imdbId);
+      return entries.firstWhere((e) =>
+          (imdbId.isNotEmpty && e.imdbId == imdbId) ||
+          (tmdbId != null && tmdbId > 0 && e.tmdbId == tmdbId));
     } catch (_) {
       return null;
     }
@@ -185,7 +190,9 @@ class StorageService {
     final prefs = await _instance;
     final entries = await getContinueWatching();
 
-    entries.removeWhere((e) => e.imdbId == entry.imdbId);
+    entries.removeWhere((e) =>
+        (entry.imdbId.isNotEmpty && e.imdbId == entry.imdbId) ||
+        (entry.tmdbId != null && entry.tmdbId! > 0 && e.tmdbId == entry.tmdbId));
     entries.insert(0, entry);
 
     if (entries.length > 50) {
@@ -196,10 +203,12 @@ class StorageService {
     await prefs.setString(_continueWatchingKey, jsonStr);
   }
 
-  Future<void> removeContinueWatching(String imdbId) async {
+  Future<void> removeContinueWatching(String imdbId, {int? tmdbId}) async {
     final prefs = await _instance;
     final entries = await getContinueWatching();
-    entries.removeWhere((e) => e.imdbId == imdbId);
+    entries.removeWhere((e) =>
+        (imdbId.isNotEmpty && e.imdbId == imdbId) ||
+        (tmdbId != null && tmdbId > 0 && e.tmdbId == tmdbId));
 
     final jsonStr = json.encode(entries.map((e) => e.toJson()).toList());
     await prefs.setString(_continueWatchingKey, jsonStr);
@@ -375,6 +384,33 @@ class StorageService {
   Future<void> setSubtitleFontSize(double size) async {
     final prefs = await _instance;
     await prefs.setDouble(_subtitleFontSizeKey, size);
+  }
+
+  Future<double> getSubtitleDelay(
+    String imdbId, {
+    String mediaType = 'movie',
+    int? season,
+    int? episode,
+  }) async {
+    final prefs = await _instance;
+    final key = mediaType == 'tv' && season != null && episode != null
+        ? 'sub_delay_${imdbId}_s${season}e$episode'
+        : 'sub_delay_$imdbId';
+    return prefs.getDouble(key) ?? 0.0;
+  }
+
+  Future<void> setSubtitleDelay(
+    String imdbId,
+    double delay, {
+    String mediaType = 'movie',
+    int? season,
+    int? episode,
+  }) async {
+    final prefs = await _instance;
+    final key = mediaType == 'tv' && season != null && episode != null
+        ? 'sub_delay_${imdbId}_s${season}e$episode'
+        : 'sub_delay_$imdbId';
+    await prefs.setDouble(key, delay);
   }
 
   // --- API BASE URL ---

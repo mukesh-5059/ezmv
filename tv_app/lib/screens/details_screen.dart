@@ -46,6 +46,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
   bool _isLoading = true;
   String? _errorMessage;
   bool _isInWatchlist = false;
+  bool _isLaunchingPlayer = false;
 
   // Streams state
   List<StreamSource> _streams = [];
@@ -159,17 +160,21 @@ class _DetailsScreenState extends State<DetailsScreen> {
   DateTime? _lastResumedFromPlayerAt;
 
   Future<void> _playTopStream() async {
+    if (_isLaunchingPlayer) return;
     if (_streams.isNotEmpty) {
       _launchPlayer(_streams.first, _streams);
       return;
     }
 
+    final effectiveImdbId = (_details?.imdbId != null && _details!.imdbId.isNotEmpty)
+        ? _details!.imdbId
+        : widget.imdbId;
     final genreList = (_details?.genres ?? widget.initialMovie?.genres ?? []).map((g) => g.name).toList();
     final selected = await StreamSelector.showModal(
       context: context,
       title: _details?.title ?? widget.initialMovie?.title ?? 'Playback',
       streams: _streams,
-      imdbId: widget.imdbId,
+      imdbId: effectiveImdbId,
       mediaType: widget.mediaType,
       genres: genreList,
       originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
@@ -196,13 +201,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
   }
 
   void _openManualSources() async {
+    final effectiveImdbId = (_details?.imdbId != null && _details!.imdbId.isNotEmpty)
+        ? _details!.imdbId
+        : widget.imdbId;
     final genreList = (_details?.genres ?? widget.initialMovie?.genres ?? []).map((g) => g.name).toList();
     if (_streams.isEmpty) {
       await StreamSelector.showModal(
         context: context,
         title: _details?.title ?? widget.initialMovie?.title ?? 'Playback',
         streams: _streams,
-        imdbId: widget.imdbId,
+        imdbId: effectiveImdbId,
         mediaType: widget.mediaType,
         genres: genreList,
         originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
@@ -220,7 +228,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
       streams: _streams,
       currentStreamUrl: '',
       mediaType: widget.mediaType,
-      imdbId: widget.imdbId,
+      imdbId: effectiveImdbId,
       title: _details?.title ?? widget.initialMovie?.title ?? 'Playback',
       genres: genreList,
       originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
@@ -235,15 +243,27 @@ class _DetailsScreenState extends State<DetailsScreen> {
   }
 
   Future<void> _launchPlayer(StreamSource stream, List<StreamSource> allStreams, {int? season, int? episode}) async {
+    if (_isLaunchingPlayer) {
+      debugPrint('[DETAILS_DEBUG] _launchPlayer blocked: already launching player');
+      return;
+    }
+    _isLaunchingPlayer = true;
     final title = _details?.title ?? widget.initialMovie?.title ?? 'Playback';
     final poster = _details?.posterPath ?? widget.initialMovie?.posterPath;
     final backdrop = _details?.backdropPath ?? widget.initialMovie?.backdropPath;
+    final effectiveImdbId = (_details?.imdbId != null && _details!.imdbId.isNotEmpty)
+        ? _details!.imdbId
+        : widget.imdbId;
+    final effectiveTmdbId = _details?.tmdbId ?? widget.tmdbId ?? widget.initialMovie?.tmdbId;
 
     int initialPosSec = 0;
     int? targetSeason = season;
     int? targetEpisode = episode;
     try {
-      final savedEntry = await StorageService.instance.getContinueWatchingEntry(widget.imdbId);
+      final savedEntry = await StorageService.instance.getContinueWatchingEntry(
+        effectiveImdbId,
+        tmdbId: effectiveTmdbId,
+      );
       if (savedEntry != null && savedEntry.progress < 0.92) {
         if (_isTv && targetSeason == null && savedEntry.season != null && savedEntry.episode != null) {
           targetSeason = savedEntry.season;
@@ -253,39 +273,50 @@ class _DetailsScreenState extends State<DetailsScreen> {
           initialPosSec = savedEntry.positionMs ~/ 1000;
         }
       }
-    } catch (_) {}
+      debugPrint('[DETAILS_DEBUG] _launchPlayer: title=$title, effectiveImdbId=$effectiveImdbId, effectiveTmdbId=$effectiveTmdbId, savedEntryPos=${savedEntry?.positionMs}ms, computedInitialPosSec=$initialPosSec');
+    } catch (e) {
+      debugPrint('[DETAILS_DEBUG] _launchPlayer error reading continue watching: $e');
+    }
 
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PlayerScreen(
-          streamUrl: stream.url,
-          headers: stream.headers,
-          movieTitle: title,
-          imdbId: widget.imdbId,
-          tmdbId: _details?.tmdbId ?? widget.initialMovie?.tmdbId,
-          mediaType: widget.mediaType,
-          season: targetSeason,
-          episode: targetEpisode,
-          initialPositionSeconds: initialPosSec,
-          posterPath: poster,
-          backdropPath: backdrop,
-          availableStreams: allStreams,
-          provider: stream.provider,
-          quality: stream.quality,
-          seasons: _details?.seasons,
-          overview: _details?.overview ?? widget.initialMovie?.overview,
-          releaseDate: _details?.releaseDate ?? widget.initialMovie?.releaseDate,
-          ratingScore: _details?.voteAverage ?? widget.initialMovie?.ratingScore,
-          voteCount: _details?.voteCount ?? widget.initialMovie?.voteCount,
-          genres: _details?.genres.map((g) => g.name).toList() ?? widget.initialMovie?.genres.map((g) => g.name).toList(),
-          originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
+    if (!mounted) {
+      _isLaunchingPlayer = false;
+      return;
+    }
+
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PlayerScreen(
+            streamUrl: stream.url,
+            headers: stream.headers,
+            movieTitle: title,
+            imdbId: effectiveImdbId,
+            tmdbId: effectiveTmdbId,
+            mediaType: widget.mediaType,
+            season: targetSeason,
+            episode: targetEpisode,
+            initialPositionSeconds: initialPosSec,
+            posterPath: poster,
+            backdropPath: backdrop,
+            availableStreams: allStreams,
+            provider: stream.provider,
+            quality: stream.quality,
+            seasons: _details?.seasons,
+            overview: _details?.overview ?? widget.initialMovie?.overview,
+            releaseDate: _details?.releaseDate ?? widget.initialMovie?.releaseDate,
+            ratingScore: _details?.voteAverage ?? widget.initialMovie?.ratingScore,
+            voteCount: _details?.voteCount ?? widget.initialMovie?.voteCount,
+            genres: _details?.genres.map((g) => g.name).toList() ?? widget.initialMovie?.genres.map((g) => g.name).toList(),
+            originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
+          ),
         ),
-      ),
-    );
-    _lastResumedFromPlayerAt = DateTime.now();
-    if (mounted) {
-      setState(() {});
+      );
+      _lastResumedFromPlayerAt = DateTime.now();
+      if (mounted) {
+        setState(() {});
+      }
+    } finally {
+      _isLaunchingPlayer = false;
     }
   }
 

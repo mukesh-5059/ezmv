@@ -218,6 +218,7 @@ class _HomeScreenState extends State<HomeScreen> {
           arguments: {
             'streamUrl': topStream.url,
             'movieTitle': movie.title,
+            'imdbId': movie.imdbId,
             'tmdbId': movie.tmdbId ?? 0,
             'mediaType': movie.mediaType,
             'quality': topStream.quality,
@@ -234,17 +235,25 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  bool _isNavigating = false;
+
   void _handleResumeWatching(ContinueWatchingEntry entry) {
     _navigateToDetails(entry.toMovieSummary());
   }
 
   void _navigateToDetails(MovieSummary movie) async {
+    if (_isNavigating) return;
+    _isNavigating = true;
     final currentFocus = FocusManager.instance.primaryFocus;
-    if (widget.onDetailsTap != null) {
-      widget.onDetailsTap!(movie);
-      return;
+    try {
+      if (widget.onDetailsTap != null) {
+        widget.onDetailsTap!(movie);
+        return;
+      }
+      await Navigator.pushNamed(context, '/details', arguments: movie);
+    } finally {
+      _isNavigating = false;
     }
-    await Navigator.pushNamed(context, '/details', arguments: movie);
     if (mounted) {
       _continueWatchingKey.currentState?.refresh();
       setState(() {});

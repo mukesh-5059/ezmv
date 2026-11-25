@@ -286,9 +286,12 @@ class _SubtitlePickerDialogState extends State<SubtitlePickerDialog> {
                                       child: Divider(color: Colors.white10, height: 1),
                                     ),
                                     ...widget.subtitles.map((sub) {
-                                      final isSelected = widget.selectedSubtitle?.url == sub.url;
+                                      final isSelected = sub.isEmbedded
+                                          ? (widget.selectedSubtitle?.id != null && widget.selectedSubtitle?.id == sub.id)
+                                          : (widget.selectedSubtitle?.url != null && widget.selectedSubtitle?.url == sub.url);
                                       return _SubtitleOptionTile(
                                         label: sub.label,
+                                        isEmbedded: sub.isEmbedded,
                                         isSelected: isSelected,
                                         autofocus: isSelected,
                                         onSelected: () => Navigator.pop(context, SubtitlePickerResult.selected(sub)),
@@ -386,12 +389,14 @@ class _MiniStepperButtonState extends State<_MiniStepperButton> {
 
 class _SubtitleOptionTile extends StatefulWidget {
   final String label;
+  final bool isEmbedded;
   final bool isSelected;
   final bool autofocus;
   final VoidCallback onSelected;
 
   const _SubtitleOptionTile({
     required this.label,
+    this.isEmbedded = false,
     required this.isSelected,
     this.autofocus = false,
     required this.onSelected,
@@ -472,15 +477,41 @@ class _SubtitleOptionTileState extends State<_SubtitleOptionTile> {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  widget.label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: widget.isSelected ? FontWeight.bold : FontWeight.normal,
-                    fontSize: 14,
-                  ),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        widget.label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: widget.isSelected ? FontWeight.bold : FontWeight.normal,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    if (widget.isEmbedded) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: TVTheme.primary.withValues(alpha: 0.25),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: TVTheme.primary, width: 1),
+                        ),
+                        child: const Text(
+                          'Embedded',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: TVTheme.primary,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],

@@ -18,6 +18,7 @@ class StreamSelector {
     bool refresh = false,
     int? runtimeMinutes,
     bool autoPlay = false,
+    int? batchNumber,
     ValueChanged<List<StreamSource>>? onStreamsLoaded,
     ValueChanged<String>? onError,
   }) {
@@ -39,6 +40,7 @@ class StreamSelector {
           refresh: refresh,
           runtimeMinutes: runtimeMinutes,
           autoPlay: autoPlay,
+          batchNumber: batchNumber,
           onStreamsLoaded: onStreamsLoaded,
           onError: onError,
         );
@@ -60,6 +62,7 @@ class _StreamSelectorDialog extends StatefulWidget {
   final bool refresh;
   final int? runtimeMinutes;
   final bool autoPlay;
+  final int? batchNumber;
   final ValueChanged<List<StreamSource>>? onStreamsLoaded;
   final ValueChanged<String>? onError;
 
@@ -76,6 +79,7 @@ class _StreamSelectorDialog extends StatefulWidget {
     this.refresh = false,
     this.runtimeMinutes,
     this.autoPlay = false,
+    this.batchNumber,
     this.onStreamsLoaded,
     this.onError,
   });
@@ -122,7 +126,9 @@ class _StreamSelectorDialogState extends State<_StreamSelectorDialog> {
       _stage2Total = 0;
       _stage2Qualified = 0;
       _providerStatuses.clear();
-      _statusMessage = 'Searching scrapers for ${widget.title}...';
+      _statusMessage = widget.batchNumber != null
+          ? 'Searching Batch ${widget.batchNumber} scrapers for ${widget.title}...'
+          : 'Searching scrapers for ${widget.title}...';
     });
 
     final orchestrator = await SourceOrchestrator.createRemoteOrchestrator();
@@ -139,46 +145,84 @@ class _StreamSelectorDialogState extends State<_StreamSelectorDialog> {
     );
 
     try {
-      final allStreams = await orchestrator.scrapeWithBackendFallback(
-        target: target,
-        onProgress: (msg) {
-          if (!mounted) return;
-          setState(() => _statusMessage = msg);
-        },
-        onStageProgress: (event) {
-          if (!mounted) return;
-          setState(() {
-            _stage = event.stage;
-            if (event.stage == 1) {
-              _stage1Current = event.current;
-              _stage1Total = event.total;
-              _stage1Healthy = event.healthy;
-            } else if (event.stage == 2) {
-              _stage2Current = event.current;
-              _stage2Total = event.total;
-              _stage2Qualified = event.qualified;
-            }
-          });
-        },
-        onProviderStatus: (provider, status, count) {
-          if (!mounted) return;
-          setState(() {
-            _providerStatuses[provider] = (status: status, count: count);
-          });
-        },
-        onBackendFallback: (reason) {
-          if (!mounted) return;
-          setState(() {
-            _isBackendFallback = true;
-            _backendFallbackReason = reason;
-          });
-        },
-      );
+      final List<StreamSource> allStreams;
+      if (widget.batchNumber != null) {
+        final res = await orchestrator.scrapeBatch(
+          target: target,
+          batchNumber: widget.batchNumber!,
+          onProgress: (msg) {
+            if (!mounted) return;
+            setState(() => _statusMessage = msg);
+          },
+          onStageProgress: (event) {
+            if (!mounted) return;
+            setState(() {
+              _stage = event.stage;
+              if (event.stage == 1) {
+                _stage1Current = event.current;
+                _stage1Total = event.total;
+                _stage1Healthy = event.healthy;
+              } else if (event.stage == 2) {
+                _stage2Current = event.current;
+                _stage2Total = event.total;
+                _stage2Qualified = event.qualified;
+              }
+            });
+          },
+          onProviderStatus: (provider, status, count) {
+            if (!mounted) return;
+            setState(() {
+              _providerStatuses[provider] = (status: status, count: count);
+            });
+          },
+        );
+        allStreams = res.streams;
+      } else {
+        allStreams = await orchestrator.scrapeWithBackendFallback(
+          target: target,
+          onProgress: (msg) {
+            if (!mounted) return;
+            setState(() => _statusMessage = msg);
+          },
+          onStageProgress: (event) {
+            if (!mounted) return;
+            setState(() {
+              _stage = event.stage;
+              if (event.stage == 1) {
+                _stage1Current = event.current;
+                _stage1Total = event.total;
+                _stage1Healthy = event.healthy;
+              } else if (event.stage == 2) {
+                _stage2Current = event.current;
+                _stage2Total = event.total;
+                _stage2Qualified = event.qualified;
+              }
+            });
+          },
+          onProviderStatus: (provider, status, count) {
+            if (!mounted) return;
+            setState(() {
+              _providerStatuses[provider] = (status: status, count: count);
+            });
+          },
+          onBackendFallback: (reason) {
+            if (!mounted) return;
+            setState(() {
+              _isBackendFallback = true;
+              _backendFallbackReason = reason;
+            });
+          },
+        );
+      }
 
       if (!mounted) return;
 
       if (allStreams.isEmpty) {
         widget.onStreamsLoaded?.call([]);
+        if (widget.batchNumber != null && !widget.autoPlay) {
+          Navigator.of(context).pop(null);
+          return;
+        }
         setState(() {
           _isLoading = false;
           _fatalError = 'No playable streams found for this title.';

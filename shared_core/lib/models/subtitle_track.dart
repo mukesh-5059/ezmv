@@ -4,12 +4,25 @@ class SubtitleTrack {
   final String url;
   final int popularity;
 
+  /// Identifier of an embedded subtitle track exposed by the player.
+  ///
+  /// External tracks (served by the backend) leave this `null` and are
+  /// identified by [url] instead.
+  final String? id;
+
   const SubtitleTrack({
     required this.name,
     required this.language,
     required this.url,
     this.popularity = 0,
+    this.id,
   });
+
+  /// Whether this track must be downloaded/loaded from [url].
+  bool get isExternal => url.isNotEmpty;
+
+  /// Whether this track is embedded in the media container.
+  bool get isEmbedded => !isExternal && id != null;
 
   bool get isEnglish => language.toLowerCase().contains('eng');
   String get label {
@@ -25,6 +38,7 @@ class SubtitleTrack {
     language: json['language'] as String? ?? '',
     url: json['url'] as String? ?? '',
     popularity: (json['popularity'] as num?)?.toInt() ?? 0,
+    id: json['id']?.toString(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -32,6 +46,7 @@ class SubtitleTrack {
     'language': language,
     'url': url,
     'popularity': popularity,
+    if (id != null) 'id': id,
   };
 }
 

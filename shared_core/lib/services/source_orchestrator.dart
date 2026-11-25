@@ -426,9 +426,8 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
       final res = runtime.evaluate('JSON.stringify(routeMedia($mediaJson, $configJson))');
       if (res.isError) throw Exception(res.stringResult);
       final rawList = json.decode(res.stringResult) as List? ?? [];
-      final plans = rawList.map((item) {
-        final map = Map<String, dynamic>.from(item as Map);
-        final bNum = (map['batchNumber'] as num?)?.toInt() ?? 1;
+      final plans = rawList.asMap().entries.map((entry) {
+        final map = Map<String, dynamic>.from(entry.value as Map);
         final addons = (map['stremio_addons'] as List? ?? [])
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
@@ -436,7 +435,7 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
         return BatchPlan(
-          batchNumber: bNum,
+          batchNumber: entry.key + 1,
           stremioAddons: addons,
           jsExtractors: extractors,
         );
@@ -895,7 +894,7 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
     }
     final allCandidates = <StreamSource>[];
     for (final list in results) {
-      allCandidates.addAll(list);
+      allCandidates.addAll(list.map((s) => s.copyWith(batchNumber: batchNumber)));
     }
 
     if (allCandidates.isEmpty) {
@@ -1006,7 +1005,10 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
             if (event.status == StreamProgressStatus.error) {
               if (!completer.isCompleted) completer.completeError(Exception(event.error ?? 'Failed to fetch streams'));
             } else {
-              if (!completer.isCompleted) completer.complete(event.streams ?? []);
+              if (!completer.isCompleted) {
+                final list = (event.streams ?? []).map((s) => s.copyWith(batchNumber: 1)).toList();
+                completer.complete(list);
+              }
             }
             return;
           }

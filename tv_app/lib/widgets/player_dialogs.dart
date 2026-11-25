@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
+import 'stream_selector.dart';
 import 'tv_shortcuts.dart';
 
 Future<T?> showSidePanelDialog<T>({
@@ -249,7 +250,7 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
   int _currentBatch = 1;
   int _totalBatches = 1;
   String _sseMessage = 'Connecting to scrapers...';
-  late final SourceOrchestrator _orchestrator;
+  SourceOrchestrator? _orchestrator;
   late final MediaScrapeTarget _target;
 
   final FocusNode _autoSwitchFocusNode = FocusNode();
@@ -259,7 +260,7 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
 
   @override
   void dispose() {
-    _orchestrator.cancel();
+    _orchestrator?.cancel();
     _autoSwitchFocusNode.dispose();
     _streamsTabFocusNode.dispose();
     _failedTabFocusNode.dispose();
@@ -283,12 +284,28 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
       originalLanguage: widget.originalLanguage,
       defaultLanguage: widget.defaultLanguage,
     );
-    _orchestrator = SourceOrchestrator();
-    final plans = _orchestrator.planBatches(_target);
-    _totalBatches = plans.isEmpty ? 1 : plans.length;
+
+    final maxExisting = _availableStreams
+        .map((s) => s.batchNumber ?? 1)
+        .fold<int>(1, (prev, elem) => elem > prev ? elem : prev);
+    _currentBatch = maxExisting;
+
+    _initOrchestrator();
 
     if (_availableStreams.isEmpty && widget.imdbId.isNotEmpty) {
       _loadSources();
+    }
+  }
+
+  void _initOrchestrator() async {
+    final orch = await SourceOrchestrator.createRemoteOrchestrator();
+    if (!mounted) return;
+    _orchestrator = orch;
+    final plans = orch.planBatches(_target);
+    if (mounted) {
+      setState(() {
+        _totalBatches = plans.isEmpty ? 1 : plans.length;
+      });
     }
   }
 
@@ -300,15 +317,19 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
     });
 
     try {
-      final streams = await _orchestrator.scrapeWithBackendFallback(
+      final orch = _orchestrator ?? await SourceOrchestrator.createRemoteOrchestrator();
+      _orchestrator = orch;
+      final streams = await orch.scrapeWithBackendFallback(
         target: _target,
         onProgress: (msg) {
           if (mounted) setState(() => _sseMessage = msg);
         },
       );
       if (!mounted) return;
+      final plans = orch.planBatches(_target);
       setState(() {
         _availableStreams = streams;
+        _totalBatches = plans.isEmpty ? 1 : plans.length;
         _isLoading = false;
       });
       widget.onStreamsDiscovered?.call(streams);
@@ -323,22 +344,33 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
     final nextBatch = _currentBatch + 1;
     setState(() {
       _isScrapingMore = true;
-      _sseMessage = 'Scraping Batch $nextBatch...';
     });
 
-    try {
-      final result = await _orchestrator.scrapeBatch(
-        target: _target,
-        batchNumber: nextBatch,
-        onProgress: (msg) {
-          if (mounted) setState(() => _sseMessage = msg);
-        },
-      );
-      if (!mounted) return;
+    List<StreamSource> newStreams = [];
+    await StreamSelector.showModal(
+      context: context,
+      title: widget.title ?? widget.imdbId,
+      imdbId: widget.imdbId,
+      mediaType: widget.mediaType,
+      season: widget.season,
+      episode: widget.episode,
+      genres: widget.genres ?? const [],
+      originalLanguage: widget.originalLanguage,
+      defaultLanguage: widget.defaultLanguage,
+      batchNumber: nextBatch,
+      autoPlay: false,
+      onStreamsLoaded: (streams) {
+        newStreams = streams;
+      },
+    );
 
+    if (!mounted) return;
+
+    if (newStreams.isNotEmpty) {
       final existingUrls = _availableStreams.map((s) => s.url).toSet();
-      final newStreams = result.streams.where((s) => !existingUrls.contains(s.url)).toList();
-      final combined = [..._availableStreams, ...newStreams];
+      final uniqueNew = newStreams.where((s) => !existingUrls.contains(s.url)).toList();
+      final combined = [..._availableStreams, ...uniqueNew];
+      combined.sort(StreamRanker.compareBySpeed);
 
       setState(() {
         _availableStreams = combined;
@@ -346,9 +378,11 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
         _isScrapingMore = false;
       });
       widget.onStreamsDiscovered?.call(combined);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _isScrapingMore = false);
+    } else {
+      setState(() {
+        _currentBatch = nextBatch;
+        _isScrapingMore = false;
+      });
     }
   }
 
@@ -889,6 +923,25 @@ class _SourceItemTileState extends State<_SourceItemTile> {
                               : s.headroomRatio! >= 1.0
                                   ? Colors.amberAccent
                                   : Colors.redAccent,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (s.batchNumber != null) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.white12,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: Colors.white24, width: 1),
+                      ),
+                      child: Text(
+                        'B${s.batchNumber}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 10,
+                          color: Colors.white70,
                         ),
                       ),
                     ),
