@@ -3,49 +3,104 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-import 'package:shared_core/shared_core.dart';
+import 'package:shared_core/shared_core.dart' hide SubtitleTrack;
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../theme.dart';
-import '../widgets/subtitle_side_panel.dart';
-import '../widgets/subtitle_settings_side_panel.dart';
+import '../widgets/stream_selector_bottom_sheet.dart';
+import '../widgets/subtitle_picker_sheet.dart';
 
 class PlayerScreen extends StatefulWidget {
   final String streamUrl;
   final Map<String, String>? headers;
   final String movieTitle;
-  final int tmdbId;
+  final String imdbId;
+  final int? tmdbId;
   final String mediaType;
   final int? season;
   final int? episode;
   final String provider;
   final String quality;
   final int initialPositionSeconds;
+  final String? posterPath;
+  final String? backdropPath;
+  final List<StreamSource>? availableStreams;
+  final List<SeasonSummary>? seasons;
+  final String? overview;
+  final String? releaseDate;
+  final double? ratingScore;
+  final int? voteCount;
+  final List<String>? genres;
+  final String? originalLanguage;
 
   const PlayerScreen({
     super.key,
     required this.streamUrl,
     this.headers,
     required this.movieTitle,
-    required this.tmdbId,
+    required this.imdbId,
+    this.tmdbId,
     this.mediaType = 'movie',
     this.season,
     this.episode,
     this.provider = 'Direct',
     this.quality = '',
     this.initialPositionSeconds = 0,
+    this.posterPath,
+    this.backdropPath,
+    this.availableStreams,
+    this.seasons,
+    this.overview,
+    this.releaseDate,
+    this.ratingScore,
+    this.voteCount,
+    this.genres,
+    this.originalLanguage,
   });
+
+  factory PlayerScreen.fromMap(Map<String, dynamic> map) {
+    return PlayerScreen(
+      streamUrl: map['streamUrl'] as String? ?? '',
+      headers: (map['headers'] as Map?)?.map((k, v) => MapEntry(k.toString(), v.toString())),
+      movieTitle: map['movieTitle'] as String? ?? '',
+      imdbId: map['imdbId'] as String? ?? '',
+      tmdbId: (map['tmdbId'] as num?)?.toInt(),
+      mediaType: map['mediaType'] as String? ?? 'movie',
+      season: (map['season'] as num?)?.toInt(),
+      episode: (map['episode'] as num?)?.toInt(),
+      provider: map['provider'] as String? ?? 'Direct',
+      quality: map['quality'] as String? ?? '',
+      initialPositionSeconds: (map['initialPositionSeconds'] as num?)?.toInt() ?? 0,
+      posterPath: map['posterPath'] as String?,
+      backdropPath: map['backdropPath'] as String?,
+      availableStreams: map['availableStreams'] as List<StreamSource>?,
+      seasons: map['seasons'] as List<SeasonSummary>?,
+      overview: map['overview'] as String?,
+      releaseDate: map['releaseDate'] as String?,
+      ratingScore: (map['ratingScore'] as num?)?.toDouble(),
+      voteCount: (map['voteCount'] as num?)?.toInt(),
+      genres: (map['genres'] as List?)?.map((e) => e.toString()).toList(),
+      originalLanguage: map['originalLanguage'] as String?,
+    );
+  }
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late final Player _player;
-  late final VideoController _videoController;
+  late Player _player;
+  late VideoController _videoController;
 
   Timer? _progressSaveTimer;
   final List<StreamSubscription> _subscriptions = [];
   String? _errorMessage;
+
+  List<StreamSource> _availableStreams = [];
+  late String _currentStreamUrl;
+  late String _currentQuality;
+  late String _currentProvider;
+  Map<String, String>? _currentHeaders;
+  bool _isSwitchingStream = false;
 
   List<SubtitleTrackInfo> _subtitles = [];
   SubtitleTrackInfo? _selectedSubtitle;
@@ -56,17 +111,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final BoxFit _fitMode = BoxFit.contain;
   final double _playbackRate = 1.0;
 
+  Duration? _pendingResumePosition;
+  bool _isResumeSeekDispatched = false;
+  int _resumeSeekAttempts = 0;
+  Timer? _resumeSafetyTimer;
+
   Map<String, String> get _requestHeaders {
     return {
       'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      if (widget.headers != null) ...widget.headers!,
+      if (_currentHeaders != null) ..._currentHeaders!,
     };
   }
 
   @override
   void initState() {
     super.initState();
+    _currentStreamUrl = widget.streamUrl;
+    _currentQuality = widget.quality;
+    _currentProvider = widget.provider;
+    _currentHeaders = widget.headers;
+    _availableStreams = widget.availableStreams ?? [];
+
+    if (widget.initialPositionSeconds > 0) {
+      _pendingResumePosition = Duration(seconds: widget.initialPositionSeconds);
+    }
 
     WakelockPlus.enable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -75,20 +144,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
       DeviceOrientation.landscapeRight,
     ]);
 
+    _initPlayerInstance();
+  }
+
+  void _configureHardwareAndBuffer(Player? p) {
+    try {
+      final platform = (p?.platform as dynamic);
+      platform?.setProperty('audio-channels', 'auto-safe');
+      platform?.setProperty('network-timeout', '45');
+      platform?.setProperty(
+        'demuxer-lavf-o',
+        'reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=4xx,5xx,reconnect_delay_max=10',
+      );
+      platform?.setProperty(
+        'stream-lavf-o',
+        'reconnect=1,reconnect_on_network_error=1,reconnect_delay_max=10',
+      );
+      platform?.setProperty('demuxer-readahead-secs', '30');
+      platform?.setProperty('demuxer-max-bytes', '64MiB');
+      platform?.setProperty('demuxer-max-back-bytes', '32MiB');
+    } catch (_) {}
+  }
+
+  void _initPlayerInstance() {
     _player = Player(
       configuration: const PlayerConfiguration(
         bufferSize: 32 * 1024 * 1024,
       ),
     );
-    try {
-      final p = (_player.platform as dynamic);
-      p?.setProperty('demuxer-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=4xx,5xx,reconnect_delay_max=10');
-      p?.setProperty('stream-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=10');
-      p?.setProperty('network-timeout', '45');
-      p?.setProperty('demuxer-readahead-secs', '60');
-      p?.setProperty('demuxer-max-bytes', '64MiB');
-      p?.setProperty('demuxer-max-back-bytes', '32MiB');
-    } catch (_) {}
+    _configureHardwareAndBuffer(_player);
 
     _videoController = VideoController(
       _player,
@@ -97,10 +181,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     );
 
-    _initPlayer();
+    _attachPlayerListeners();
+    _openCurrentStream();
+    _loadInitialSubtitleSettings();
+    _loadSubtitlesAsync();
+    _progressSaveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
   }
 
-  Future<void> _initPlayer() async {
+  void _attachPlayerListeners() {
+    for (final s in _subscriptions) {
+      s.cancel();
+    }
+    _subscriptions.clear();
+
     Timer? errorDebounceTimer;
     _subscriptions.add(_player.stream.error.listen((error) {
       if (!mounted || error.isEmpty) return;
@@ -117,11 +210,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
           .where((t) => t.id != 'no' && t.id != 'auto')
           .map((t) => SubtitleTrackInfo(
                 id: t.id,
-                language: t.language ?? 'Unknown',
-                code: t.language ?? 'und',
+                name: t.title?.isNotEmpty == true ? t.title! : (t.language ?? 'Embedded Track'),
+                language: t.language ?? 'und',
                 url: '',
-                format: 'embedded',
-                release: t.title,
               ))
           .toList();
 
@@ -133,50 +224,146 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }));
 
+    _subscriptions.add(_player.stream.duration.listen((dur) {
+      if (dur > Duration.zero && _pendingResumePosition != null && !_isResumeSeekDispatched) {
+        _checkAndTriggerResumeSeek(dur);
+      }
+    }));
+
+    _subscriptions.add(_player.stream.position.listen((pos) {
+      if (_pendingResumePosition != null && !_isResumeSeekDispatched) {
+        final dur = _player.state.duration;
+        if (dur > Duration.zero) {
+          _checkAndTriggerResumeSeek(dur);
+        }
+      }
+      if (_pendingResumePosition != null && _isResumeSeekDispatched) {
+        final diff = (pos - _pendingResumePosition!).inSeconds.abs();
+        if (diff <= 5) {
+          _pendingResumePosition = null;
+          _isResumeSeekDispatched = false;
+        }
+      }
+    }));
+  }
+
+  void _checkAndTriggerResumeSeek(Duration dur) {
+    if (_pendingResumePosition == null || _isResumeSeekDispatched) return;
+    final target = _pendingResumePosition!;
+    if (target <= Duration.zero || target >= dur) {
+      _pendingResumePosition = null;
+      return;
+    }
+
+    _isResumeSeekDispatched = true;
+    _resumeSeekAttempts++;
+    _player.seek(target);
+
+    _resumeSafetyTimer?.cancel();
+    _resumeSafetyTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (_pendingResumePosition != null && _resumeSeekAttempts < 4) {
+        _isResumeSeekDispatched = false;
+        final currentDur = _player.state.duration;
+        if (currentDur > Duration.zero) {
+          _checkAndTriggerResumeSeek(currentDur);
+        }
+      }
+    });
+  }
+
+  Future<void> _openCurrentStream() async {
     try {
-      final startDuration = widget.initialPositionSeconds > 0
-          ? Duration(seconds: widget.initialPositionSeconds)
-          : null;
+      final start = _pendingResumePosition;
       await _player.open(
         Media(
-          widget.streamUrl,
+          _currentStreamUrl,
           httpHeaders: _requestHeaders,
-          start: startDuration,
+          start: start,
         ),
         play: true,
       );
-
-      if (widget.initialPositionSeconds > 0) {
-        final startPosition = Duration(seconds: widget.initialPositionSeconds);
-        _player.stream.buffer.firstWhere((b) => b > Duration.zero).then((_) async {
-          await Future.delayed(const Duration(milliseconds: 300));
-          if (mounted) {
-            await _player.seek(startPosition);
-          }
-        }).catchError((_) {});
-      }
     } catch (e) {
       if (mounted) {
         setState(() => _errorMessage = e.toString());
       }
     }
+  }
 
-    _loadInitialSubtitleSettings();
-    _loadSubtitlesAsync();
-    _progressSaveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
+  Future<void> _switchStream(StreamSource newStream) async {
+    if (_isSwitchingStream) return;
+    _isSwitchingStream = true;
+
+    final currentPos = _player.state.position;
+    final resumeTarget = currentPos > Duration.zero ? currentPos : _pendingResumePosition;
+
+    try {
+      _saveProgress();
+      _resumeSafetyTimer?.cancel();
+      for (final s in _subscriptions) {
+        s.cancel();
+      }
+      _subscriptions.clear();
+
+      await _player.pause();
+      await _player.stop();
+      await _player.dispose();
+
+      _pendingResumePosition = resumeTarget;
+      _isResumeSeekDispatched = false;
+      _resumeSeekAttempts = 0;
+
+      final newPlayer = Player(
+        configuration: const PlayerConfiguration(
+          bufferSize: 32 * 1024 * 1024,
+        ),
+      );
+      _configureHardwareAndBuffer(newPlayer);
+
+      final newController = VideoController(
+        newPlayer,
+        configuration: const VideoControllerConfiguration(
+          enableHardwareAcceleration: true,
+        ),
+      );
+
+      setState(() {
+        _player = newPlayer;
+        _videoController = newController;
+        _currentStreamUrl = newStream.url;
+        _currentQuality = newStream.quality;
+        _currentProvider = newStream.provider;
+        _currentHeaders = newStream.headers;
+        _errorMessage = null;
+      });
+
+      _attachPlayerListeners();
+
+      await newPlayer.open(
+        Media(
+          newStream.url,
+          httpHeaders: _requestHeaders,
+          start: resumeTarget,
+        ),
+        play: true,
+      );
+    } catch (e) {
+      if (mounted) setState(() => _errorMessage = 'Switch stream error: $e');
+    } finally {
+      _isSwitchingStream = false;
+    }
   }
 
   Future<void> _loadInitialSubtitleSettings() async {
-    final savedFontSize = await LocalStorage.getSubtitleFontSize();
-    final savedDelay = await LocalStorage.getSubtitleDelay(
-      widget.tmdbId,
+    final savedFontSize = await StorageService.instance.getSubtitleFontSize(defaultSize: 24.0);
+    final savedDelay = await StorageService.instance.getSubtitleDelay(
+      widget.imdbId,
       mediaType: widget.mediaType,
       season: widget.season,
       episode: widget.episode,
     );
     if (mounted) {
       setState(() {
-        _subtitleFontSize = savedFontSize > 0 ? (savedFontSize * 0.6).clamp(16.0, 36.0) : 24.0;
+        _subtitleFontSize = savedFontSize.clamp(16.0, 36.0);
         _subtitleDelaySeconds = savedDelay;
       });
       if (savedDelay != 0.0) {
@@ -191,38 +378,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return;
     setState(() => _isLoadingSubtitles = true);
     try {
-      final tracks = await ApiClient.getSubtitles(
-        widget.tmdbId,
-        mediaType: widget.mediaType,
+      final tracks = await ApiClient.instance.getSubtitles(
+        widget.mediaType,
+        widget.imdbId,
         season: widget.season,
         episode: widget.episode,
       );
       if (!mounted) return;
 
-      final savedChoice = await LocalStorage.getSubtitleChoice(
-        widget.tmdbId,
-        mediaType: widget.mediaType,
-        season: widget.season,
-        episode: widget.episode,
-      );
-
       SubtitleTrackInfo? trackToSelect;
-      if (savedChoice == 'none') {
-        trackToSelect = null;
-      } else if (savedChoice != null && savedChoice.isNotEmpty) {
-        final match = tracks.where((t) => t.url == savedChoice || t.name == savedChoice).toList();
-        if (match.isNotEmpty) {
-          trackToSelect = match.first;
-        } else {
-          final eng = tracks.where((t) => t.isEnglish).toList();
-          trackToSelect = eng.isNotEmpty ? eng.first : (tracks.isNotEmpty ? tracks.first : null);
-        }
-      } else {
-        // Auto select English if available
-        final eng = tracks.where((t) => t.isEnglish).toList();
-        if (eng.isNotEmpty) {
-          trackToSelect = eng.first;
-        }
+      final eng = tracks.where((t) => t.isEnglish).toList();
+      if (eng.isNotEmpty) {
+        trackToSelect = eng.first;
       }
 
       setState(() {
@@ -241,14 +408,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _applySubtitleTrack(SubtitleTrackInfo track) async {
     setState(() => _selectedSubtitle = track);
-    await LocalStorage.setSubtitleChoice(
-      widget.tmdbId,
-      track.url.isNotEmpty ? track.url : track.name,
-      mediaType: widget.mediaType,
-      season: widget.season,
-      episode: widget.episode,
-    );
-
     if (track.isExternal && track.url.isNotEmpty) {
       await _player.setSubtitleTrack(SubtitleTrack.uri(track.url, title: track.name, language: track.language));
     } else if (track.id != null) {
@@ -258,13 +417,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _disableSubtitles() async {
     setState(() => _selectedSubtitle = null);
-    await LocalStorage.setSubtitleChoice(
-      widget.tmdbId,
-      'none',
-      mediaType: widget.mediaType,
-      season: widget.season,
-      episode: widget.episode,
-    );
     await _player.setSubtitleTrack(SubtitleTrack.no());
   }
 
@@ -272,45 +424,67 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final pos = _player.state.position;
     final dur = _player.state.duration;
     if (dur.inSeconds > 30) {
-      // Check & auto-mark watched (remaining <= 300s or progress >= 92%)
-      LocalStorage.checkAndAutoMarkWatched(
-        widget.tmdbId,
-        pos.inSeconds,
-        dur.inSeconds,
+      final entry = ContinueWatchingEntry(
+        imdbId: widget.imdbId,
+        tmdbId: widget.tmdbId,
+        title: widget.movieTitle,
+        posterPath: widget.posterPath,
+        backdropPath: widget.backdropPath,
         mediaType: widget.mediaType,
         season: widget.season,
         episode: widget.episode,
+        positionMs: pos.inMilliseconds,
+        durationMs: dur.inMilliseconds,
+        updatedAt: DateTime.now(),
+        overview: widget.overview,
+        releaseDate: widget.releaseDate,
+        ratingScore: widget.ratingScore,
+        voteCount: widget.voteCount,
+        genres: widget.genres,
+        originalLanguage: widget.originalLanguage,
       );
 
-      // Clear timestamp only at the very end (remaining <= 30s or progress >= 98%)
-      final remaining = dur.inSeconds - pos.inSeconds;
-      final progressRatio = pos.inSeconds / dur.inSeconds;
-      if (remaining <= 30 || progressRatio >= 0.98) {
-        LocalStorage.clearProgress(
-          widget.tmdbId,
-          mediaType: widget.mediaType,
-          season: widget.season,
-          episode: widget.episode,
-        );
-      } else {
-        LocalStorage.saveProgress(
-          widget.tmdbId,
-          pos.inSeconds,
-          totalDurationSeconds: dur.inSeconds,
-          mediaType: widget.mediaType,
-          season: widget.season,
-          episode: widget.episode,
-        );
+      final progressRatio = pos.inMilliseconds / dur.inMilliseconds;
+      if (progressRatio >= 0.92) {
+        StorageService.instance.markCompleted(entry);
+      }
+
+      if (progressRatio >= 0.98 || (dur.inSeconds - pos.inSeconds) <= 30) {
+        StorageService.instance.removeContinueWatching(widget.imdbId, tmdbId: widget.tmdbId);
+      } else if (pos.inSeconds > 15) {
+        StorageService.instance.saveContinueWatching(entry);
       }
     }
   }
 
-  Future<void> _openSubtitleSidePanel() async {
-    final result = await SubtitleSidePanel.show(
+  Future<void> _openSubtitleSheet() async {
+    final result = await SubtitlePickerSheet.show(
       context: context,
       subtitles: _subtitles,
       selectedSubtitle: _selectedSubtitle,
       isLoading: _isLoadingSubtitles,
+      initialFontSize: _subtitleFontSize,
+      initialDelaySeconds: _subtitleDelaySeconds,
+      onFontSizeChanged: (size) async {
+        setState(() => _subtitleFontSize = size);
+        await StorageService.instance.setSubtitleFontSize(size);
+        try {
+          (_player.platform as dynamic)?.setProperty('sub-font-size', size.toStringAsFixed(0));
+        } catch (_) {}
+      },
+      onDelayChanged: (delay) async {
+        setState(() => _subtitleDelaySeconds = delay);
+        await StorageService.instance.setSubtitleDelay(
+          widget.imdbId,
+          delay,
+          mediaType: widget.mediaType,
+          season: widget.season,
+          episode: widget.episode,
+        );
+        try {
+          (_player.platform as dynamic)?.setProperty('sub-delay', delay.toStringAsFixed(3));
+        } catch (_) {}
+      },
     );
 
     if (result != null) {
@@ -322,36 +496,77 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  Future<void> _openSubtitleSettingsSidePanel() async {
-    await SubtitleSettingsSidePanel.show(
+  Future<void> _openAudioTrackPicker() async {
+    final audioTracks = _player.state.tracks.audio;
+    if (audioTracks.isEmpty) return;
+
+    await showModalBottomSheet(
       context: context,
-      initialFontSize: _subtitleFontSize,
-      initialDelaySeconds: _subtitleDelaySeconds,
-      onFontSizeChanged: (size) async {
-        setState(() => _subtitleFontSize = size);
-        await LocalStorage.setSubtitleFontSize(size);
-        try {
-          (_player.platform as dynamic)?.setProperty('sub-font-size', size.toStringAsFixed(0));
-        } catch (_) {}
-      },
-      onDelayChanged: (delay) async {
-        setState(() => _subtitleDelaySeconds = delay);
-        await LocalStorage.setSubtitleDelay(
-          widget.tmdbId,
-          delay,
-          mediaType: widget.mediaType,
-          season: widget.season,
-          episode: widget.episode,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return Container(
+          decoration: const BoxDecoration(
+            color: MobileTheme.surfaceElevated,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Audio Tracks', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+              const Divider(color: Colors.white12, height: 20),
+              ...audioTracks.map((t) {
+                final isSelected = _player.state.track.audio.id == t.id;
+                final label = t.title?.isNotEmpty == true
+                    ? t.title!
+                    : (t.language?.isNotEmpty == true ? t.language!.toUpperCase() : 'Track ${t.id}');
+                return ListTile(
+                  title: Text(label, style: TextStyle(color: isSelected ? MobileTheme.accent : Colors.white)),
+                  trailing: isSelected ? const Icon(Icons.check, color: MobileTheme.accent) : null,
+                  onTap: () {
+                    _player.setAudioTrack(t);
+                    Navigator.pop(ctx);
+                  },
+                );
+              }),
+            ],
+          ),
         );
-        try {
-          (_player.platform as dynamic)?.setProperty('sub-delay', delay.toStringAsFixed(3));
-        } catch (_) {}
       },
     );
   }
 
+  Future<void> _openSourcePicker() async {
+    final selected = await StreamSelectorBottomSheet.show(
+      context: context,
+      movie: MovieSummary(
+        imdbId: widget.imdbId,
+        tmdbId: widget.tmdbId,
+        title: widget.movieTitle,
+        overview: widget.overview ?? '',
+        releaseDate: widget.releaseDate ?? '',
+        posterPath: widget.posterPath ?? '',
+        backdropPath: widget.backdropPath ?? '',
+        ratingScore: widget.ratingScore ?? 0.0,
+        voteCount: widget.voteCount ?? 0,
+        mediaType: widget.mediaType,
+        genres: (widget.genres ?? []).map((g) => Genre(slug: g.toLowerCase(), name: g)).toList(),
+        originalLanguage: widget.originalLanguage,
+      ),
+      mediaType: widget.mediaType,
+      season: widget.season,
+      episode: widget.episode,
+      initialStreams: _availableStreams.isNotEmpty ? _availableStreams : null,
+    );
+
+    if (selected != null && mounted) {
+      _switchStream(selected);
+    }
+  }
+
   @override
   void dispose() {
+    _resumeSafetyTimer?.cancel();
     _saveProgress();
     _progressSaveTimer?.cancel();
     for (final s in _subscriptions) {
@@ -397,32 +612,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
               ),
             ),
-            if (widget.quality.isNotEmpty)
-              Container(
-                margin: const EdgeInsets.symmetric(horizontal: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: MobileTheme.accent.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: MobileTheme.accent, width: 0.8),
-                ),
-                child: Text(
-                  widget.quality,
-                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+            if (_currentQuality.isNotEmpty)
+              InkWell(
+                onTap: _openSourcePicker,
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: MobileTheme.accent.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: MobileTheme.accent, width: 0.8),
+                  ),
+                  child: Text(
+                    _currentProvider.isNotEmpty ? '$_currentQuality • $_currentProvider' : _currentQuality,
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
                 ),
               ),
+            IconButton(
+              icon: const Icon(Icons.audiotrack_rounded, color: Colors.white),
+              tooltip: 'Audio Tracks',
+              onPressed: _openAudioTrackPicker,
+            ),
             IconButton(
               icon: Icon(
                 _selectedSubtitle != null ? Icons.subtitles_rounded : Icons.subtitles_outlined,
                 color: _selectedSubtitle != null ? MobileTheme.accent : Colors.white,
               ),
               tooltip: 'Subtitles',
-              onPressed: _openSubtitleSidePanel,
-            ),
-            IconButton(
-              icon: const Icon(Icons.tune_rounded, color: Colors.white),
-              tooltip: 'Subtitle Settings',
-              onPressed: _openSubtitleSettingsSidePanel,
+              onPressed: _openSubtitleSheet,
             ),
           ],
         ),

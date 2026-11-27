@@ -11,7 +11,7 @@ class WatchlistScreen extends StatefulWidget {
 }
 
 class _WatchlistScreenState extends State<WatchlistScreen> {
-  List<Movie> _watchlist = [];
+  List<MovieSummary> _watchlist = [];
   bool _isLoading = true;
 
   @override
@@ -22,7 +22,7 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
 
   Future<void> _loadWatchlist() async {
     setState(() => _isLoading = true);
-    final list = await LocalStorage.getWatchlist();
+    final list = await StorageService.instance.getWatchlist();
     if (mounted) {
       setState(() {
         _watchlist = list;
@@ -64,7 +64,7 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
 
                 if (confirm == true) {
                   for (final m in _watchlist) {
-                    await LocalStorage.removeFromWatchlist(m.tmdbId);
+                    await StorageService.instance.removeFromWatchlist(m.imdbId);
                   }
                   _loadWatchlist();
                 }

@@ -4,10 +4,12 @@ import '../theme.dart';
 import '../screens/details_screen.dart';
 
 class MovieCard extends StatelessWidget {
-  final Movie movie;
+  final MovieSummary movie;
   final double width;
   final double height;
   final VoidCallback? onTap;
+  final double? progress;
+  final String? episodeTag;
 
   const MovieCard({
     super.key,
@@ -15,6 +17,8 @@ class MovieCard extends StatelessWidget {
     this.width = 120,
     this.height = 180,
     this.onTap,
+    this.progress,
+    this.episodeTag,
   });
 
   @override
@@ -71,7 +75,7 @@ class MovieCard extends StatelessWidget {
                       ),
                     ),
                     // Rating Badge
-                    if (movie.voteAverage > 0)
+                    if (movie.ratingScore > 0)
                       Positioned(
                         top: 6,
                         right: 6,
@@ -87,7 +91,7 @@ class MovieCard extends StatelessWidget {
                               const Icon(Icons.star_rounded, color: Colors.amber, size: 12),
                               const SizedBox(width: 2),
                               Text(
-                                movie.voteAverage.toStringAsFixed(1),
+                                movie.formattedRating,
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 10,
@@ -99,26 +103,39 @@ class MovieCard extends StatelessWidget {
                         ),
                       ),
                     // Media Type / Episode Badge (TV, S1 E16, Season 2)
-                    if (movie.isTv || movie.episodeTag != null)
+                    if (movie.isTv || episodeTag != null)
                       Positioned(
                         top: 6,
                         left: 6,
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                           decoration: BoxDecoration(
-                            color: movie.episodeTag != null
+                            color: episodeTag != null
                                 ? const Color(0xFF4F46E5).withValues(alpha: 0.9)
                                 : MobileTheme.accent.withValues(alpha: 0.9),
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
-                            movie.episodeTag != null ? movie.episodeTag! : 'TV',
+                            episodeTag ?? 'TV',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 9,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
+                        ),
+                      ),
+                    // Progress Bar
+                    if (progress != null && progress! > 0)
+                      Positioned(
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        child: LinearProgressIndicator(
+                          value: progress!.clamp(0.0, 1.0),
+                          backgroundColor: Colors.white24,
+                          valueColor: const AlwaysStoppedAnimation<Color>(MobileTheme.accent),
+                          minHeight: 3.5,
                         ),
                       ),
                   ],
@@ -139,15 +156,15 @@ class MovieCard extends StatelessWidget {
             ),
             // Year / Episode Tag
             Text(
-              movie.episodeTag != null && movie.episodeTag!.isNotEmpty
-                  ? (movie.year.isNotEmpty ? '${movie.year} • ${movie.episodeTag}' : movie.episodeTag!)
+              episodeTag != null && episodeTag!.isNotEmpty
+                  ? (movie.year.isNotEmpty ? '${movie.year} • $episodeTag' : episodeTag!)
                   : movie.year,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11,
-                color: movie.episodeTag != null ? const Color(0xFFFDE68A) : MobileTheme.textSecondary,
-                fontWeight: movie.episodeTag != null ? FontWeight.w600 : FontWeight.normal,
+                color: episodeTag != null ? const Color(0xFFFDE68A) : MobileTheme.textSecondary,
+                fontWeight: episodeTag != null ? FontWeight.w600 : FontWeight.normal,
               ),
             ),
           ],

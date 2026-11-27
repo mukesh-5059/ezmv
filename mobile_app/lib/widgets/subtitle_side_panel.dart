@@ -3,16 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
-
-class SubtitlePickerResult {
-  final bool isOff;
-  final SubtitleTrackInfo? track;
-
-  const SubtitlePickerResult._({this.isOff = false, this.track});
-
-  factory SubtitlePickerResult.off() => const SubtitlePickerResult._(isOff: true);
-  factory SubtitlePickerResult.selected(SubtitleTrackInfo track) => SubtitlePickerResult._(track: track);
-}
+import 'subtitle_picker_sheet.dart' show SubtitlePickerResult;
 
 class SubtitleSidePanel extends StatefulWidget {
   final List<SubtitleTrackInfo> subtitles;

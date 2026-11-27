@@ -13,7 +13,7 @@ class LibraryScreen extends StatefulWidget {
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
-  List<Movie> _history = [];
+  List<MovieSummary> _history = [];
   int _watchlistCount = 0;
   int _starredListsCount = 0;
   bool _isLoading = true;
@@ -26,13 +26,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
-    final historyList = await LocalStorage.getHistory();
-    final watchlist = await LocalStorage.getWatchlist();
-    final starredLists = await LocalStorage.getStarredLists();
+    final continueWatching = await StorageService.instance.getContinueWatching();
+    final completed = await StorageService.instance.getCompletedWatching();
+    final combined = <MovieSummary>[
+      ...continueWatching.map((e) => e.toMovieSummary()),
+      ...completed.map((e) => e.toMovieSummary()),
+    ];
+    final seen = <String>{};
+    final unique = <MovieSummary>[];
+    for (final m in combined) {
+      final key = m.imdbId.isNotEmpty ? m.imdbId : '${m.tmdbId}';
+      if (key.isNotEmpty && seen.add(key)) {
+        unique.add(m);
+      }
+    }
+
+    final watchlist = await StorageService.instance.getWatchlist();
+    final starredLists = await StorageService.instance.getStarredLists();
 
     if (mounted) {
       setState(() {
-        _history = historyList;
+        _history = unique;
         _watchlistCount = watchlist.length;
         _starredListsCount = starredLists.length;
         _isLoading = false;
@@ -163,7 +177,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 );
 
                 if (confirm == true) {
-                  await LocalStorage.clearHistory();
+                  await StorageService.instance.clearContinueWatching();
+                  await StorageService.instance.clearCompletedWatching();
                   _loadData();
                 }
               },

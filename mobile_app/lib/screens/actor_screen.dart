@@ -4,23 +4,16 @@ import '../theme.dart';
 import '../widgets/movie_lane.dart';
 
 class ActorScreen extends StatefulWidget {
-  final int actorId;
-  final String? initialActorName;
-  final String? initialProfilePath;
+  final int tmdbId;
+  final String actorName;
+  final String? profilePath;
 
   const ActorScreen({
     super.key,
-    required this.actorId,
-    this.initialActorName,
-    this.initialProfilePath,
+    required this.tmdbId,
+    required this.actorName,
+    this.profilePath,
   });
-
-  ActorScreen.fromActor({
-    super.key,
-    required Actor actor,
-  })  : actorId = actor.id,
-        initialActorName = actor.name,
-        initialProfilePath = actor.profilePath;
 
   @override
   State<ActorScreen> createState() => _ActorScreenState();
@@ -29,37 +22,33 @@ class ActorScreen extends StatefulWidget {
 class _ActorScreenState extends State<ActorScreen> {
   bool _isLoading = true;
   String? _errorMessage;
-  ActorFilmography? _filmography;
+  ActorProfile? _profile;
   bool _isBioExpanded = false;
+  bool _isFavorite = false;
 
   @override
   void initState() {
     super.initState();
-    _loadFilmography();
+    _loadProfile();
   }
 
-  Future<void> _loadFilmography() async {
+  Future<void> _loadProfile() async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
+    final isFav = await StorageService.instance.isActorFavorite(widget.tmdbId);
+    if (mounted) setState(() => _isFavorite = isFav);
+
     try {
-      final filmography = await ApiClient.getActorFilmography(widget.actorId);
-      if (!mounted) return;
-
-      if (filmography == null) {
+      final profile = await ApiClient.instance.getActorProfile(widget.tmdbId);
+      if (mounted) {
         setState(() {
+          _profile = profile;
           _isLoading = false;
-          _errorMessage = 'Could not load actor details.';
         });
-        return;
       }
-
-      setState(() {
-        _filmography = filmography;
-        _isLoading = false;
-      });
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -70,24 +59,47 @@ class _ActorScreenState extends State<ActorScreen> {
     }
   }
 
+  Future<void> _toggleFavorite() async {
+    final next = await StorageService.instance.toggleFavoriteActor(widget.tmdbId);
+    if (mounted) {
+      setState(() => _isFavorite = next);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(next ? 'Added to favorite actors' : 'Removed from favorite actors'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final actorName = _filmography?.name ?? widget.initialActorName ?? 'Actor';
-    final profileUrl = _filmography?.profileUrl.isNotEmpty == true
-        ? _filmography!.profileUrl
-        : (widget.initialProfilePath != null && widget.initialProfilePath!.isNotEmpty
-            ? 'https://image.tmdb.org/t/p/w500${widget.initialProfilePath}'
+    final actorName = _profile?.name ?? widget.actorName;
+    final profileUrl = _profile?.profileUrl ??
+        (widget.profilePath != null && widget.profilePath!.isNotEmpty
+            ? (widget.profilePath!.startsWith('http')
+                ? widget.profilePath!
+                : 'https://image.tmdb.org/t/p/w185${widget.profilePath}')
             : '');
 
     return Scaffold(
       body: CustomScrollView(
         physics: const BouncingScrollPhysics(),
         slivers: [
-          // App Bar
           SliverAppBar(
             pinned: true,
             title: Text(actorName),
             backgroundColor: MobileTheme.background,
+            actions: [
+              IconButton(
+                icon: Icon(
+                  _isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
+                  color: _isFavorite ? Colors.amber : Colors.white70,
+                ),
+                onPressed: _toggleFavorite,
+                tooltip: _isFavorite ? 'Unfavorite Actor' : 'Favorite Actor',
+              ),
+            ],
           ),
           if (_isLoading)
             const SliverFillRemaining(
@@ -106,7 +118,7 @@ class _ActorScreenState extends State<ActorScreen> {
                     Text(_errorMessage!, style: const TextStyle(color: Colors.white70)),
                     const SizedBox(height: 16),
                     FilledButton(
-                      onPressed: _loadFilmography,
+                      onPressed: _loadProfile,
                       style: FilledButton.styleFrom(backgroundColor: MobileTheme.accent),
                       child: const Text('Retry'),
                     ),
@@ -115,7 +127,6 @@ class _ActorScreenState extends State<ActorScreen> {
               ),
             )
           else ...[
-            // Profile & Bio Header
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -136,31 +147,22 @@ class _ActorScreenState extends State<ActorScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            _filmography!.name,
+                            _profile!.name,
                             style: const TextStyle(
                               fontSize: 20,
                               fontWeight: FontWeight.bold,
                               color: Colors.white,
                             ),
                           ),
-                          if (_filmography!.knownForDepartment.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              _filmography!.knownForDepartment,
-                              style: const TextStyle(color: MobileTheme.accent, fontSize: 13, fontWeight: FontWeight.w600),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Actor',
+                            style: TextStyle(
+                              color: MobileTheme.accent,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
                             ),
-                          ],
-                          if ((_filmography!.placeOfBirth?.isNotEmpty ?? false) ||
-                              (_filmography!.birthday?.isNotEmpty ?? false)) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              [
-                                if (_filmography!.birthday?.isNotEmpty ?? false) _filmography!.birthday!,
-                                if (_filmography!.placeOfBirth?.isNotEmpty ?? false) _filmography!.placeOfBirth!,
-                              ].join(' • '),
-                              style: const TextStyle(color: Colors.white54, fontSize: 12),
-                            ),
-                          ],
+                          ),
                         ],
                       ),
                     ),
@@ -168,8 +170,7 @@ class _ActorScreenState extends State<ActorScreen> {
                 ),
               ),
             ),
-            // Biography
-            if (_filmography!.biography.isNotEmpty)
+            if (_profile!.biography.isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -180,7 +181,7 @@ class _ActorScreenState extends State<ActorScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _filmography!.biography,
+                          _profile!.biography,
                           maxLines: _isBioExpanded ? null : 4,
                           overflow: _isBioExpanded ? null : TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -204,21 +205,19 @@ class _ActorScreenState extends State<ActorScreen> {
                 ),
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 12)),
-            // Known For & Popular Filmography
-            if (_filmography!.popular.isNotEmpty)
+            if (_profile!.popular.isNotEmpty)
               SliverToBoxAdapter(
                 child: MovieLane(
                   title: 'Popular Works',
-                  movies: _filmography!.popular,
+                  movies: _profile!.popular,
                 ),
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 12)),
-            // Recent Filmography
-            if (_filmography!.recent.isNotEmpty)
+            if (_profile!.recent.isNotEmpty)
               SliverToBoxAdapter(
                 child: MovieLane(
                   title: 'Recent Releases',
-                  movies: _filmography!.recent,
+                  movies: _profile!.recent,
                 ),
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 32)),

@@ -44,12 +44,10 @@ class CastCarousel extends StatelessWidget {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => ActorScreen.fromActor(
-                        actor: Actor(
-                          id: member.id,
-                          name: member.name,
-                          profilePath: member.profilePath,
-                        ),
+                      builder: (context) => ActorScreen(
+                        tmdbId: member.id,
+                        actorName: member.name,
+                        profilePath: member.profilePath,
                       ),
                     ),
                   );

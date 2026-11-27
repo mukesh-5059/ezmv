@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
 import '../widgets/actor_lane.dart';
+import '../widgets/movie_card.dart';
 import '../widgets/movie_lane.dart';
+import 'details_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -15,16 +17,33 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isLoading = true;
   String? _errorMessage;
 
-  String _selectedLanguage = 'ta'; // 'ta' (Tamil) or 'en' (English)
+  List<DashboardMeta> _dashboards = const [
+    DashboardMeta(id: 'tamil', title: 'Tamil'),
+    DashboardMeta(id: 'english', title: 'English'),
+    DashboardMeta(id: 'anime', title: 'Anime'),
+  ];
+  String _selectedDashboardId = 'tamil';
 
-  List<DashboardLane> _lanes = [];
-  List<Actor> _curatedActors = [];
+  Dashboard? _dashboard;
+  List<ContinueWatchingEntry> _continueWatching = [];
+  List<ActorSummary> _actors = [];
   final Set<String> _loadingLaneIds = {};
+  int _activeBillboardIndex = 0;
 
   @override
   void initState() {
     super.initState();
+    _loadDashboardsMeta();
     _loadDashboardData();
+  }
+
+  Future<void> _loadDashboardsMeta() async {
+    try {
+      final metas = await ApiClient.instance.getDashboards();
+      if (metas.isNotEmpty && mounted) {
+        setState(() => _dashboards = metas);
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadDashboardData() async {
@@ -34,16 +53,19 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     try {
-      final dashboard = await ApiClient.getDashboard(language: _selectedLanguage);
-      final actors = _selectedLanguage == 'ta'
-          ? await ApiClient.getCuratedActors(language: 'ta')
-          : <Actor>[];
+      final dashboard = await ApiClient.instance.getDashboard(_selectedDashboardId);
+      final cw = await StorageService.instance.getContinueWatching();
+      final actors = _selectedDashboardId == 'tamil'
+          ? await ApiClient.instance.getActors()
+          : <ActorSummary>[];
 
       if (mounted) {
         setState(() {
-          _lanes = dashboard;
-          _curatedActors = actors;
+          _dashboard = dashboard;
+          _continueWatching = cw;
+          _actors = actors;
           _isLoading = false;
+          _activeBillboardIndex = 0;
         });
       }
     } catch (e) {
@@ -60,57 +82,260 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_loadingLaneIds.contains(lane.id) || !lane.hasMore || lane.nextPage == null) return;
     setState(() => _loadingLaneIds.add(lane.id));
 
-    final res = await ApiClient.getDashboardLane(
-      laneId: lane.id,
-      language: _selectedLanguage.isNotEmpty ? _selectedLanguage : 'ta',
-      page: lane.nextPage!,
-    );
+    try {
+      final updatedLane = await ApiClient.instance.getLane(
+        _selectedDashboardId,
+        lane.id,
+        page: lane.nextPage!,
+      );
 
-    if (mounted) {
-      setState(() {
-        _loadingLaneIds.remove(lane.id);
-        if (res != null) {
-          final rawItems = res['items'] as List? ?? [];
-          final newMovies = rawItems.map((e) => Movie.fromJson(e)).toList();
-          if (newMovies.isNotEmpty) {
-            lane.items.addAll(newMovies);
-            lane.hasMore = res['has_more'] ?? false;
-            lane.nextPage = res['next_page'];
-          } else {
-            lane.hasMore = false;
-            lane.nextPage = null;
+      if (mounted) {
+        setState(() {
+          _loadingLaneIds.remove(lane.id);
+          if (updatedLane.items.isNotEmpty) {
+            lane.items.addAll(updatedLane.items);
+            final idx = _dashboard?.lanes.indexWhere((l) => l.id == lane.id) ?? -1;
+            if (idx != -1 && _dashboard != null) {
+              _dashboard!.lanes[idx] = DashboardLane(
+                id: lane.id,
+                title: lane.title,
+                items: lane.items,
+                page: updatedLane.page,
+                totalPages: updatedLane.totalPages,
+                totalItems: updatedLane.totalItems,
+                hasMore: updatedLane.hasMore,
+                nextPage: updatedLane.nextPage,
+              );
+            }
           }
-        }
-      });
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loadingLaneIds.remove(lane.id));
+      }
     }
   }
 
-  void _onLanguageSelected(String code) {
-    if (_selectedLanguage == code) return;
-    setState(() => _selectedLanguage = code);
+  void _onDashboardSelected(String id) {
+    if (_selectedDashboardId == id) return;
+    setState(() => _selectedDashboardId = id);
     _loadDashboardData();
   }
 
-  Widget _buildLanguageToggleItem(String label, String code) {
-    final isSelected = _selectedLanguage == code;
-    return GestureDetector(
-      onTap: () => _onLanguageSelected(code),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: isSelected ? MobileTheme.accent : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: isSelected ? Colors.white : Colors.white60,
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+  Widget _buildDashboardTabs() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: MobileTheme.surfaceElevated,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white12, width: 0.8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: _dashboards.map((meta) {
+          final isSelected = _selectedDashboardId == meta.id;
+          return GestureDetector(
+            onTap: () => _onDashboardSelected(meta.id),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: isSelected ? MobileTheme.accent : Colors.transparent,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Text(
+                meta.title,
+                style: TextStyle(
+                  color: isSelected ? Colors.white : Colors.white60,
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildBillboard(List<MovieSummary> billboard) {
+    if (billboard.isEmpty) return const SizedBox.shrink();
+    final movie = billboard[_activeBillboardIndex % billboard.length];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+      child: GestureDetector(
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => DetailsScreen(movie: movie),
+            ),
+          );
+        },
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                movie.backdropUrl.isNotEmpty
+                    ? Image.network(
+                        movie.backdropUrl,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(color: MobileTheme.surfaceElevated),
+                      )
+                    : Container(color: MobileTheme.surfaceElevated),
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.35),
+                        Colors.black.withValues(alpha: 0.95),
+                      ],
+                      stops: const [0.3, 0.6, 1.0],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  bottom: 12,
+                  left: 14,
+                  right: 14,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        movie.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          if (movie.ratingScore > 0) ...[
+                            const Icon(Icons.star_rounded, color: Colors.amber, size: 14),
+                            const SizedBox(width: 3),
+                            Text(
+                              movie.formattedRating,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          if (movie.year.isNotEmpty) ...[
+                            Text(
+                              movie.year,
+                              style: const TextStyle(color: Colors.white70, fontSize: 11),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: MobileTheme.accent,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              movie.isTv ? 'TV' : 'MOVIE',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (movie.overview.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          movie.overview,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white60,
+                            fontSize: 11,
+                            height: 1.3,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildContinueWatching() {
+    if (_continueWatching.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Text(
+            'Continue Watching',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
+              color: MobileTheme.textPrimary,
+              letterSpacing: -0.3,
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 180 + 42,
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            itemCount: _continueWatching.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 12),
+            itemBuilder: (context, index) {
+              final entry = _continueWatching[index];
+              final movie = entry.toMovieSummary();
+              final epTag = (entry.isTv && entry.season != null && entry.episode != null)
+                  ? 'S${entry.season}E${entry.episode}'
+                  : null;
+
+              return MovieCard(
+                movie: movie,
+                progress: entry.progress,
+                episodeTag: epTag,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => DetailsScreen(movie: movie),
+                    ),
+                  ).then((_) => _loadDashboardData());
+                },
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+      ],
     );
   }
 
@@ -149,22 +374,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              color: MobileTheme.surfaceElevated,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white12, width: 0.8),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildLanguageToggleItem('Tamil', 'ta'),
-                _buildLanguageToggleItem('English', 'en'),
-              ],
-            ),
-          ),
+          _buildDashboardTabs(),
         ],
       ),
       body: _buildBody(),
@@ -194,20 +404,8 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    if (_lanes.isEmpty && _curatedActors.isEmpty) {
-      return RefreshIndicator(
-        color: MobileTheme.accent,
-        backgroundColor: MobileTheme.surfaceElevated,
-        onRefresh: _loadDashboardData,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-          children: [
-            SizedBox(height: MediaQuery.of(context).size.height * 0.2),
-            _buildEmptyState(),
-          ],
-        ),
-      );
-    }
+    final lanes = _dashboard?.lanes ?? [];
+    final billboard = _dashboard?.billboard ?? [];
 
     return RefreshIndicator(
       color: MobileTheme.accent,
@@ -215,23 +413,25 @@ class _HomeScreenState extends State<HomeScreen> {
       onRefresh: _loadDashboardData,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         children: [
-          if (_curatedActors.isNotEmpty)
+          _buildBillboard(billboard),
+          _buildContinueWatching(),
+          if (_actors.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: ActorLane(
                 title: 'Featured Cast & Creators',
-                actors: _curatedActors,
+                actors: _actors,
               ),
             ),
-          ..._lanes.map((lane) {
+          ...lanes.map((lane) {
             return Padding(
               padding: const EdgeInsets.only(top: 8, bottom: 6),
               child: MovieLane(
                 title: lane.title,
                 laneId: lane.id,
-                language: _selectedLanguage,
+                dashboardId: _selectedDashboardId,
                 movies: lane.items,
                 hasMore: lane.hasMore,
                 isLoadingMore: _loadingLaneIds.contains(lane.id),
@@ -241,92 +441,6 @@ class _HomeScreenState extends State<HomeScreen> {
           }),
           const SizedBox(height: 24),
         ],
-      ),
-    );
-  }
-
-  Widget _buildEmptyState() {
-    if (ApiClient.isServerlessMode && _selectedLanguage == 'en' && !ApiClient.hasTraktKey) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: MobileTheme.accent.withValues(alpha: 0.12),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.list_alt_rounded, color: MobileTheme.accent, size: 36),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Trakt API Key Required',
-                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'English curated lists, trending, and box office discovery require a Trakt Client ID in Self-Serving mode.\n\nPlease configure your Trakt Client ID in Settings.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white60, fontSize: 13, height: 1.4),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: MobileTheme.surfaceElevated,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    side: const BorderSide(color: Colors.white12),
-                  ),
-                ),
-                icon: const Icon(Icons.refresh_rounded, size: 18, color: MobileTheme.accent),
-                label: const Text('Reload / Check Key'),
-                onPressed: _loadDashboardData,
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.movie_filter_outlined, color: Colors.white30, size: 54),
-            const SizedBox(height: 12),
-            const Text(
-              'No titles found',
-              style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Unable to load movies for this category.',
-              style: TextStyle(color: Colors.white54, fontSize: 12),
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: MobileTheme.surfaceElevated,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  side: const BorderSide(color: Colors.white12),
-                ),
-              ),
-              icon: const Icon(Icons.refresh_rounded, size: 18, color: MobileTheme.accent),
-              label: const Text('Reload'),
-              onPressed: _loadDashboardData,
-            ),
-          ],
-        ),
       ),
     );
   }

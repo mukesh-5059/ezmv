@@ -10,101 +10,180 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class SettingsScreenState extends State<SettingsScreen> {
-  late TextEditingController _serverController;
+  final TextEditingController _serverController = TextEditingController();
+  final TextEditingController _repoController = TextEditingController();
 
-  bool _isSavingServer = false;
-  bool _isScanning = false;
-  bool _isTesting = false;
-  bool? _isConnected;
+  String _preferredAudio = 'Tamil';
+  String _preferredSubtitle = 'English';
+  StreamQualityPreference _preferredQuality = StreamQualityPreference.auto;
+  FileSizePreference _fileSizePref = FileSizePreference.balanced;
+  bool _prioritizeAudio = true;
 
-  int _cacheSizeBytes = 0;
-  int _cacheItemCount = 0;
-  bool _isClearingCache = false;
+  String? _lastRepoSyncTime;
+  List<Map<String, dynamic>> _installedSources = [];
+  bool _isSyncingRepo = false;
+  bool _isTestingServer = false;
+  bool? _isServerConnected;
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _serverController = TextEditingController(text: ApiClient.baseUrl);
-    loadCacheInfo();
-    _testCurrentConnection();
+    _loadSettings();
   }
 
   @override
   void dispose() {
     _serverController.dispose();
+    _repoController.dispose();
     super.dispose();
   }
 
-  Future<void> _testCurrentConnection([String? url]) async {
-    setState(() => _isTesting = true);
-    final ok = await ApiClient.testConnection(url ?? _serverController.text.trim());
+  void loadCacheInfo() {
+    _loadSettings();
+  }
+
+  Future<void> _loadSettings() async {
+    final audio = await AppSettingsService.instance.getPreferredAudioLanguage();
+    final sub = await AppSettingsService.instance.getPreferredSubtitleLanguage();
+    final quality = await AppSettingsService.instance.getPreferredQuality();
+    final size = await AppSettingsService.instance.getFileSizePreference();
+    final prioAudio = await AppSettingsService.instance.getPrioritizePreferredAudio();
+    final repoUrl = await AppSettingsService.instance.getScraperRepoUrl();
+    final lastSync = await AppSettingsService.instance.getLastRepoSyncTime();
+    final sources = await AppSettingsService.instance.getInstalledSources(
+      fallbackConfig: SourceOrchestrator.defaultSourcesConfig,
+    );
+
+    final savedServer = await StorageService.instance.getApiBaseUrl();
+    _serverController.text = savedServer ?? ApiClient.instance.baseUrl;
+    _repoController.text = repoUrl;
+
     if (mounted) {
       setState(() {
-        _isConnected = ok;
-        _isTesting = false;
+        _preferredAudio = audio;
+        _preferredSubtitle = sub;
+        _preferredQuality = quality;
+        _fileSizePref = size;
+        _prioritizeAudio = prioAudio;
+        _lastRepoSyncTime = lastSync;
+        _installedSources = sources;
+        _isLoading = false;
       });
+      _testServerConnection();
     }
   }
 
-  Future<void> _scanLan() async {
-    setState(() => _isScanning = true);
-    final found = await ApiClient.autoDiscoverAndConnect();
-    if (mounted) {
-      setState(() {
-        _isScanning = false;
-        if (found) {
-          _serverController.text = ApiClient.baseUrl;
-          _isConnected = true;
-        }
-      });
-
-      _showToast(
-        found ? 'Server discovered: ${ApiClient.baseUrl}' : 'No EzMV server found on LAN',
-        isError: !found,
-      );
-    }
-  }
-
-  Future<void> _saveServer() async {
-    final newUrl = _serverController.text.trim();
-    if (newUrl.isEmpty) return;
-
-    setState(() => _isSavingServer = true);
-    final formatted = ApiClient.formatInputToUrl(newUrl);
-    await ApiClient.setBaseUrl(formatted);
-    _serverController.text = formatted;
-    await _testCurrentConnection(formatted);
-
-    if (mounted) {
-      setState(() => _isSavingServer = false);
-      _showToast('Server URL saved');
-    }
-  }
-
-  Future<void> loadCacheInfo() async {
+  Future<void> _testServerConnection() async {
+    setState(() => _isTestingServer = true);
+    bool ok = false;
     try {
-      final bytes = await CacheManager.getCacheSizeBytes();
-      final count = await CacheManager.getCacheItemCount();
-      if (mounted) {
-        setState(() {
-          _cacheSizeBytes = bytes;
-          _cacheItemCount = count;
-        });
-      }
-    } catch (_) {}
+      final res = await ApiClient.instance.getDashboards();
+      ok = res.isNotEmpty;
+    } catch (_) {
+      ok = false;
+    }
+    if (mounted) {
+      setState(() {
+        _isServerConnected = ok;
+        _isTestingServer = false;
+      });
+    }
   }
 
-  Future<void> _clearCache() async {
-    setState(() => _isClearingCache = true);
-    await CacheManager.clearAll();
-    await loadCacheInfo();
-    if (mounted) {
-      setState(() => _isClearingCache = false);
-      _showToast('Client storage cache cleared');
+  Future<void> _saveServerUrl() async {
+    final url = _serverController.text.trim();
+    if (url.isEmpty) return;
+    await StorageService.instance.setApiBaseUrl(url);
+    ApiClient.instance = ApiClient(baseUrl: url);
+    _showToast('Server URL saved');
+    await _testServerConnection();
+  }
+
+  Future<void> _resetServerUrl() async {
+    await StorageService.instance.resetApiBaseUrl();
+    ApiClient.instance = ApiClient(baseUrl: 'http://127.0.0.1:8000');
+    _serverController.text = ApiClient.instance.baseUrl;
+    _showToast('Reset server URL to default');
+    await _testServerConnection();
+  }
+
+  Future<void> _syncRepo() async {
+    setState(() => _isSyncingRepo = true);
+    try {
+      final result = await SourceOrchestrator.syncRemoteRepo();
+      if (result.success) {
+        final lastSync = await AppSettingsService.instance.getLastRepoSyncTime();
+        final sources = await AppSettingsService.instance.getInstalledSources(
+          fallbackConfig: SourceOrchestrator.defaultSourcesConfig,
+        );
+        if (mounted) {
+          setState(() {
+            _lastRepoSyncTime = lastSync;
+            _installedSources = sources;
+          });
+          _showToast('Repository synced successfully');
+        }
+      } else {
+        _showToast('Sync failed: ${result.message}', isError: true);
+      }
+    } catch (e) {
+      _showToast('Sync error: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSyncingRepo = false);
     }
+  }
+
+  Future<void> _toggleSource(String id, bool currentEnabled) async {
+    final next = !currentEnabled;
+    await AppSettingsService.instance.setSourceEnabled(id, next);
+    final sources = await AppSettingsService.instance.getInstalledSources(
+      fallbackConfig: SourceOrchestrator.defaultSourcesConfig,
+    );
+    if (mounted) {
+      setState(() => _installedSources = sources);
+      _showToast('$id ${next ? "enabled" : "disabled"}');
+    }
+  }
+
+  Future<void> _clearHistory() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: MobileTheme.surfaceElevated,
+        title: const Text('Clear Watch History?', style: TextStyle(color: Colors.white)),
+        content: const Text(
+          'This will reset all in-progress continue watching and completed titles.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: MobileTheme.accent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      await StorageService.instance.clearContinueWatching();
+      await StorageService.instance.clearCompletedWatching();
+      _showToast('Watch history cleared');
+    }
+  }
+
+  Future<void> _clearAppCache() async {
+    await AppSettingsService.instance.clearScraperCache();
+    _showToast('Scraper and runtime cache cleared');
   }
 
   void _showToast(String message, {bool isError = false}) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
@@ -115,216 +194,364 @@ class SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  Widget _buildSectionHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 18, bottom: 8),
+      child: Text(
+        title,
+        style: const TextStyle(
+          color: MobileTheme.accent,
+          fontSize: 11.5,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 0.8,
+        ),
+      ),
+    );
   }
 
-  Widget _buildSectionHeader(String title) {
-    return Text(
-      title,
-      style: const TextStyle(
-        color: MobileTheme.accent,
-        fontSize: 11.5,
-        fontWeight: FontWeight.bold,
-        letterSpacing: 0.8,
+  Widget _buildCard({required List<Widget> children}) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: MobileTheme.surfaceElevated,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_isLoading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator(color: MobileTheme.accent)),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Settings',
-          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18),
-        ),
+        title: const Text('Settings', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18)),
       ),
-      body: RefreshIndicator(
-        color: MobileTheme.accent,
-        backgroundColor: MobileTheme.surfaceElevated,
-        onRefresh: loadCacheInfo,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-          children: [
-            // BACKEND SERVER CONFIGURATION
-            _buildSectionHeader('BACKEND SERVER CONFIGURATION'),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: MobileTheme.surfaceElevated,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        physics: const BouncingScrollPhysics(),
+        children: [
+          // AUDIO & SUBTITLES
+          _buildSectionHeader('AUDIO & SUBTITLES'),
+          _buildCard(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: _isConnected == true
-                              ? Colors.green.withValues(alpha: 0.15)
-                              : (_isConnected == false ? MobileTheme.accent.withValues(alpha: 0.15) : Colors.white10),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          _isConnected == true
-                              ? Icons.cloud_done_rounded
-                              : (_isConnected == false ? Icons.cloud_off_rounded : Icons.cloud_sync_rounded),
-                          color: _isConnected == true
-                              ? Colors.greenAccent
-                              : (_isConnected == false ? MobileTheme.accent : Colors.white60),
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          _isConnected == true
-                              ? 'Server Online'
-                              : (_isConnected == false ? 'Server Offline' : 'Checking Connection...'),
-                          style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontWeight: FontWeight.w600, fontSize: 13.5),
-                        ),
-                      ),
-                      IconButton(
-                        icon: _isTesting
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: MobileTheme.accent),
-                              )
-                            : const Icon(Icons.refresh_rounded, color: Colors.white70, size: 20),
-                        tooltip: 'Test Connection',
-                        onPressed: _isTesting ? null : () => _testCurrentConnection(),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _serverController,
-                    style: const TextStyle(color: Colors.white70, fontSize: 13),
-                    decoration: InputDecoration(
-                      labelText: 'Server API URL / IP',
-                      labelStyle: const TextStyle(color: Colors.white38, fontSize: 12),
-                      hintText: 'http://192.168.1.X:8080/api/v1',
-                      hintStyle: const TextStyle(color: Colors.white24, fontSize: 12),
-                      filled: true,
-                      fillColor: Colors.black26,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
-                      suffixIcon: _isSavingServer
-                          ? const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: MobileTheme.accent),
-                              ),
-                            )
-                          : IconButton(
-                              icon: const Icon(Icons.save_rounded, color: MobileTheme.accent),
-                              tooltip: 'Save URL',
-                              onPressed: _saveServer,
-                            ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white70,
-                        side: const BorderSide(color: Colors.white12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                      ),
-                      icon: _isScanning
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
-                            )
-                          : const Icon(Icons.wifi_find_rounded, size: 18),
-                      label: Text(
-                        _isScanning ? 'Scanning Network...' : 'Auto-Discover Server on LAN',
-                        style: const TextStyle(fontSize: 12.5),
-                      ),
-                      onPressed: _isScanning ? null : _scanLan,
-                    ),
+                  const Text('Preferred Audio', style: TextStyle(color: Colors.white, fontSize: 14)),
+                  DropdownButton<String>(
+                    value: AppSettingsService.availableAudioLanguages.contains(_preferredAudio)
+                        ? _preferredAudio
+                        : 'Tamil',
+                    dropdownColor: MobileTheme.surfaceElevated,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    underline: const SizedBox.shrink(),
+                    items: AppSettingsService.availableAudioLanguages
+                        .map((l) => DropdownMenuItem(value: l, child: Text(l)))
+                        .toList(),
+                    onChanged: (val) async {
+                      if (val != null) {
+                        await AppSettingsService.instance.setPreferredAudioLanguage(val);
+                        setState(() => _preferredAudio = val);
+                      }
+                    },
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 24),
+              const Divider(color: Colors.white12, height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Preferred Subtitles', style: TextStyle(color: Colors.white, fontSize: 14)),
+                  DropdownButton<String>(
+                    value: AppSettingsService.availableSubtitleLanguages.contains(_preferredSubtitle)
+                        ? _preferredSubtitle
+                        : 'English',
+                    dropdownColor: MobileTheme.surfaceElevated,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    underline: const SizedBox.shrink(),
+                    items: AppSettingsService.availableSubtitleLanguages
+                        .map((l) => DropdownMenuItem(value: l, child: Text(l)))
+                        .toList(),
+                    onChanged: (val) async {
+                      if (val != null) {
+                        await AppSettingsService.instance.setPreferredSubtitleLanguage(val);
+                        setState(() => _preferredSubtitle = val);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
 
-            // CLIENT STORAGE & CACHING SECTION
-            _buildSectionHeader('CLIENT STORAGE & CACHE'),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: MobileTheme.surfaceElevated,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          // STREAM RANKING
+          _buildSectionHeader('STREAM RANKING & PLAYBACK'),
+          _buildCard(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Local Data Cache',
-                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '$_cacheItemCount cached objects (${_formatBytes(_cacheSizeBytes)})',
-                            style: const TextStyle(color: Colors.white54, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.refresh_rounded, color: Colors.white54, size: 20),
-                        tooltip: 'Refresh Stats',
-                        onPressed: loadCacheInfo,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: MobileTheme.accent,
-                        side: BorderSide(color: MobileTheme.accent.withValues(alpha: 0.3)),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                      ),
-                      icon: _isClearingCache
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: MobileTheme.accent),
-                            )
-                          : const Icon(Icons.delete_outline_rounded, size: 18),
-                      label: const Text('Clear Storage Cache', style: TextStyle(fontSize: 12.5)),
-                      onPressed: _isClearingCache ? null : _clearCache,
-                    ),
+                  const Text('Preferred Quality', style: TextStyle(color: Colors.white, fontSize: 14)),
+                  DropdownButton<StreamQualityPreference>(
+                    value: _preferredQuality,
+                    dropdownColor: MobileTheme.surfaceElevated,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    underline: const SizedBox.shrink(),
+                    items: StreamQualityPreference.values
+                        .map((q) => DropdownMenuItem(value: q, child: Text(q.label)))
+                        .toList(),
+                    onChanged: (val) async {
+                      if (val != null) {
+                        await AppSettingsService.instance.setPreferredQuality(val);
+                        setState(() => _preferredQuality = val);
+                      }
+                    },
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 32),
-          ],
-        ),
+              const Divider(color: Colors.white12, height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('File Size Target', style: TextStyle(color: Colors.white, fontSize: 14)),
+                  DropdownButton<FileSizePreference>(
+                    value: _fileSizePref,
+                    dropdownColor: MobileTheme.surfaceElevated,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    underline: const SizedBox.shrink(),
+                    items: FileSizePreference.values
+                        .map((s) => DropdownMenuItem(value: s, child: Text(s.label)))
+                        .toList(),
+                    onChanged: (val) async {
+                      if (val != null) {
+                        await AppSettingsService.instance.setFileSizePreference(val);
+                        setState(() => _fileSizePref = val);
+                      }
+                    },
+                  ),
+                ],
+              ),
+              const Divider(color: Colors.white12, height: 20),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Prioritize Preferred Audio', style: TextStyle(color: Colors.white, fontSize: 14)),
+                subtitle: const Text('Score language matches above stream resolution', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                value: _prioritizeAudio,
+                activeColor: MobileTheme.accent,
+                onChanged: (val) async {
+                  await AppSettingsService.instance.setPrioritizePreferredAudio(val);
+                  setState(() => _prioritizeAudio = val);
+                },
+              ),
+            ],
+          ),
+
+          // EXTENSION REPO & SOURCES
+          _buildSectionHeader('SCRAPER SOURCES & REPO'),
+          _buildCard(
+            children: [
+              TextField(
+                controller: _repoController,
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
+                decoration: InputDecoration(
+                  labelText: 'Scraper Repository URL',
+                  labelStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                  filled: true,
+                  fillColor: Colors.black26,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.save_rounded, color: MobileTheme.accent),
+                    tooltip: 'Save Repo URL',
+                    onPressed: () async {
+                      await AppSettingsService.instance.setScraperRepoUrl(_repoController.text.trim());
+                      _showToast('Saved scraper repository URL');
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white24),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      icon: _isSyncingRepo
+                          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.sync_rounded, size: 16),
+                      label: Text(_isSyncingRepo ? 'Syncing...' : 'Sync Repository'),
+                      onPressed: _isSyncingRepo ? null : _syncRepo,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white60,
+                      side: const BorderSide(color: Colors.white12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    onPressed: () async {
+                      await AppSettingsService.instance.resetScraperRepoUrl();
+                      _repoController.text = AppSettingsService.defaultRepoUrl;
+                      _showToast('Reset repo to default');
+                    },
+                    child: const Text('Reset'),
+                  ),
+                ],
+              ),
+              if (_lastRepoSyncTime != null) ...[
+                const SizedBox(height: 8),
+                Text('Last sync: $_lastRepoSyncTime', style: const TextStyle(color: Colors.white38, fontSize: 11)),
+              ],
+              if (_installedSources.isNotEmpty) ...[
+                const Divider(color: Colors.white12, height: 24),
+                const Text('Installed Sources', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                const SizedBox(height: 8),
+                ..._installedSources.map((s) {
+                  final id = s['id']?.toString() ?? '';
+                  final name = s['name']?.toString() ?? id;
+                  final enabled = s['enabled'] != false;
+                  return SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(name, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                    subtitle: Text(s['source_type']?.toString() ?? '', style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                    value: enabled,
+                    activeColor: MobileTheme.accent,
+                    onChanged: (_) => _toggleSource(id, enabled),
+                  );
+                }),
+              ],
+            ],
+          ),
+
+          // BACKEND SERVER CONFIGURATION
+          _buildSectionHeader('BACKEND SERVER CONFIGURATION'),
+          _buildCard(
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: _isServerConnected == true
+                          ? Colors.green.withValues(alpha: 0.15)
+                          : (_isServerConnected == false ? MobileTheme.accent.withValues(alpha: 0.15) : Colors.white10),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      _isServerConnected == true
+                          ? Icons.cloud_done_rounded
+                          : (_isServerConnected == false ? Icons.cloud_off_rounded : Icons.cloud_sync_rounded),
+                      color: _isServerConnected == true
+                          ? Colors.greenAccent
+                          : (_isServerConnected == false ? MobileTheme.accent : Colors.white60),
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      _isServerConnected == true
+                          ? 'Server Online'
+                          : (_isServerConnected == false ? 'Server Offline' : 'Checking...'),
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
+                    ),
+                  ),
+                  IconButton(
+                    icon: _isTestingServer
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: MobileTheme.accent))
+                        : const Icon(Icons.refresh_rounded, color: Colors.white70, size: 20),
+                    tooltip: 'Test Connection',
+                    onPressed: _isTestingServer ? null : _testServerConnection,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _serverController,
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
+                decoration: InputDecoration(
+                  labelText: 'API Base URL',
+                  labelStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                  filled: true,
+                  fillColor: Colors.black26,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.save_rounded, color: MobileTheme.accent),
+                    tooltip: 'Save URL',
+                    onPressed: _saveServerUrl,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white60,
+                    side: const BorderSide(color: Colors.white12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: _resetServerUrl,
+                  child: const Text('Reset Server to Default'),
+                ),
+              ),
+            ],
+          ),
+
+          // STORAGE & DATA CLEARING
+          _buildSectionHeader('DATA & RESET'),
+          _buildCard(
+            children: [
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white70,
+                    side: const BorderSide(color: Colors.white24),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  icon: const Icon(Icons.history_rounded, size: 18),
+                  label: const Text('Clear Watch History & Progress'),
+                  onPressed: _clearHistory,
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: MobileTheme.accent,
+                    side: BorderSide(color: MobileTheme.accent.withValues(alpha: 0.4)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: const Text('Clear Scraper & Script Cache'),
+                  onPressed: _clearAppCache,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 32),
+        ],
       ),
     );
   }

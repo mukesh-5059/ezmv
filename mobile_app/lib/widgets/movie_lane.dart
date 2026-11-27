@@ -6,8 +6,9 @@ import 'movie_card.dart';
 
 class MovieLane extends StatelessWidget {
   final String title;
-  final List<Movie> movies;
+  final List<MovieSummary> movies;
   final String? laneId;
+  final String? dashboardId;
   final String? language;
   final String? subtitle;
   final VoidCallback? onSeeAll;
@@ -22,6 +23,7 @@ class MovieLane extends StatelessWidget {
     required this.title,
     required this.movies,
     this.laneId,
+    this.dashboardId,
     this.language,
     this.subtitle,
     this.onSeeAll,
@@ -40,9 +42,9 @@ class MovieLane extends StatelessWidget {
         context,
         MaterialPageRoute(
           builder: (context) => LaneGridScreen(
-            title: title,
+            dashboardId: dashboardId ?? 'tamil',
             laneId: laneId!,
-            language: language ?? 'en',
+            laneTitle: title,
             initialMovies: movies,
           ),
         ),

@@ -22,7 +22,7 @@ class _StarredListsScreenState extends State<StarredListsScreen> {
 
   Future<void> _loadStarredLists() async {
     setState(() => _isLoading = true);
-    final lists = await LocalStorage.getStarredLists();
+    final lists = await StorageService.instance.getStarredLists();
     if (mounted) {
       setState(() {
         _starredLists = lists;

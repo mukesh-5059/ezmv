@@ -5,7 +5,7 @@ import '../screens/actor_screen.dart';
 
 class ActorLane extends StatelessWidget {
   final String title;
-  final List<Actor> actors;
+  final List<ActorSummary> actors;
 
   const ActorLane({
     super.key,
@@ -48,7 +48,11 @@ class ActorLane extends StatelessWidget {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => ActorScreen.fromActor(actor: actor),
+                      builder: (context) => ActorScreen(
+                        tmdbId: actor.tmdbId,
+                        actorName: actor.name,
+                        profilePath: actor.profilePath,
+                      ),
                     ),
                   );
                 },

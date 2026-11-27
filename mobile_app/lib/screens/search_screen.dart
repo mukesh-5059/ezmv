@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
 import '../widgets/movie_grid.dart';
@@ -79,20 +80,24 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _loadInitialData() async {
     setState(() => _isLoading = true);
-    final history = await SearchHistory.getHistory();
+    final prefs = await SharedPreferences.getInstance();
+    final history = prefs.getStringList('mobile_search_history') ?? [];
     if (mounted) setState(() => _history = history);
 
-    // Initial search/discover results
-    final results = await ApiClient.searchMovies(page: 1);
-    final traktLists = await ApiClient.searchLists(page: 1, limit: 20);
+    try {
+      final moviesResp = await ApiClient.instance.search('', page: 1);
+      final listsResp = await ApiClient.instance.getPopularLists(page: 1);
 
-    if (mounted) {
-      setState(() {
-        _directMovies = results;
-        _traktLists = traktLists;
-        _isLoading = false;
-        _directHasMore = results.length >= 20;
-      });
+      if (mounted) {
+        setState(() {
+          _directMovies = moviesResp.items;
+          _traktLists = listsResp.items;
+          _isLoading = false;
+          _directHasMore = moviesResp.hasMore;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -109,29 +114,31 @@ class _SearchScreenState extends State<SearchScreen> {
     });
 
     if (query.isNotEmpty) {
-      await SearchHistory.addQuery(query);
-      final history = await SearchHistory.getHistory();
+      final prefs = await SharedPreferences.getInstance();
+      final history = prefs.getStringList('mobile_search_history') ?? [];
+      history.remove(query);
+      history.insert(0, query);
+      if (history.length > 10) history.removeLast();
+      await prefs.setStringList('mobile_search_history', history);
       if (mounted) setState(() => _history = history);
     }
 
-    final movies = await ApiClient.searchMovies(
-      query: query.isNotEmpty ? query : null,
-      page: 1,
-    );
+    try {
+      final moviesResp = await ApiClient.instance.search(query, page: 1);
+      final listsResp = query.isNotEmpty
+          ? await ApiClient.instance.searchLists(query, page: 1)
+          : await ApiClient.instance.getPopularLists(page: 1);
 
-    final lists = await ApiClient.searchLists(
-      query: query.isNotEmpty ? query : null,
-      page: 1,
-      limit: 20,
-    );
-
-    if (mounted) {
-      setState(() {
-        _directMovies = movies;
-        _traktLists = lists;
-        _isLoading = false;
-        _directHasMore = movies.length >= 20;
-      });
+      if (mounted) {
+        setState(() {
+          _directMovies = moviesResp.items;
+          _traktLists = listsResp.items;
+          _isLoading = false;
+          _directHasMore = moviesResp.hasMore;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -142,30 +149,22 @@ class _SearchScreenState extends State<SearchScreen> {
       if (!_hasMore) return;
       setState(() => _isLoadingMore = true);
       final nextListPage = _listPage + 1;
-      final nextMovies = await ApiClient.getListItems(
-        listId: _selectedList!.id,
-        page: nextListPage,
-        limit: 50,
-      );
+      try {
+        final res = await ApiClient.instance.getListItems(
+          _selectedList!.id,
+          page: nextListPage,
+        );
 
-      if (mounted) {
-        setState(() {
-          _listPage = nextListPage;
-          _isLoadingMore = false;
-          if (nextMovies.isEmpty) {
-            _hasMore = false;
-          } else {
-            final existingKeys = _displayMovies.map((m) => m.tmdbId > 0 ? '${m.mediaType}_${m.tmdbId}' : m.title.toLowerCase()).toSet();
-            final uniqueNext = nextMovies.where((m) {
-              final key = m.tmdbId > 0 ? '${m.mediaType}_${m.tmdbId}' : m.title.toLowerCase();
-              return !existingKeys.contains(key);
-            }).toList();
-            _displayMovies.addAll(uniqueNext);
-            if (nextMovies.length < 50) {
-              _hasMore = false;
-            }
-          }
-        });
+        if (mounted) {
+          setState(() {
+            _listPage = nextListPage;
+            _isLoadingMore = false;
+            _displayMovies.addAll(res.items);
+            _hasMore = res.hasMore;
+          });
+        }
+      } catch (_) {
+        if (mounted) setState(() => _isLoadingMore = false);
       }
     } else if (_selectedTabIndex == 1) {
       if (!_directHasMore) return;
@@ -173,29 +172,22 @@ class _SearchScreenState extends State<SearchScreen> {
       final nextPage = _directPage + 1;
       final query = _searchController.text.trim();
 
-      final nextMovies = await ApiClient.searchMovies(
-        query: query.isNotEmpty ? query : null,
-        page: nextPage,
-      );
+      try {
+        final res = await ApiClient.instance.search(
+          query,
+          page: nextPage,
+        );
 
-      if (mounted) {
-        setState(() {
-          _directPage = nextPage;
-          _isLoadingMore = false;
-          if (nextMovies.isEmpty) {
-            _directHasMore = false;
-          } else {
-            final existingKeys = _directMovies.map((m) => m.tmdbId > 0 ? '${m.mediaType}_${m.tmdbId}' : m.title.toLowerCase()).toSet();
-            final uniqueNext = nextMovies.where((m) {
-              final key = m.tmdbId > 0 ? '${m.mediaType}_${m.tmdbId}' : m.title.toLowerCase();
-              return !existingKeys.contains(key);
-            }).toList();
-            _directMovies.addAll(uniqueNext);
-            if (nextMovies.length < 20) {
-              _directHasMore = false;
-            }
-          }
-        });
+        if (mounted) {
+          setState(() {
+            _directPage = nextPage;
+            _isLoadingMore = false;
+            _directMovies.addAll(res.items);
+            _directHasMore = res.hasMore;
+          });
+        }
+      } catch (_) {
+        if (mounted) setState(() => _isLoadingMore = false);
       }
     }
   }
@@ -210,22 +202,31 @@ class _SearchScreenState extends State<SearchScreen> {
       _isLoadingListMovies = true;
     });
 
-    final isStarred = await LocalStorage.isListStarred(list.id);
-    final listMovies = await ApiClient.getListItems(listId: list.id, page: 1, limit: 50);
+    final isStarred = await StorageService.instance.isListStarred(list.id);
+    try {
+      final res = await ApiClient.instance.getListItems(list.id, page: 1);
 
-    if (mounted) {
-      setState(() {
-        _isStarredList = isStarred;
-        _displayMovies = listMovies;
-        _isLoadingListMovies = false;
-        _hasMore = listMovies.length >= 50;
-      });
+      if (mounted) {
+        setState(() {
+          _isStarredList = isStarred;
+          _displayMovies = res.items;
+          _isLoadingListMovies = false;
+          _hasMore = res.hasMore;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isStarredList = isStarred;
+          _isLoadingListMovies = false;
+        });
+      }
     }
   }
 
   Future<void> _toggleStarredList() async {
     if (_selectedList == null) return;
-    final starred = await LocalStorage.toggleStarredList(_selectedList!);
+    final starred = await StorageService.instance.toggleStarredList(_selectedList!);
     if (mounted) {
       setState(() => _isStarredList = starred);
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -638,26 +639,17 @@ class _SearchScreenState extends State<SearchScreen> {
         showFilters: _displayMovies.isNotEmpty,
         emptyMessage: 'No Movies in List',
         onFetchPage: (page, {genreId, year}) async {
-          return await ApiClient.getListItems(
-            listId: _selectedList!.id,
+          final res = await ApiClient.instance.getListItems(
+            _selectedList!.id,
             page: page,
-            limit: 50,
           );
+          return res.items;
         },
       );
     }
 
     // List Index View (Cards)
     if (_traktLists.isEmpty) {
-      if (ApiClient.isServerlessMode && !ApiClient.hasTraktKey) {
-        return ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            SizedBox(height: MediaQuery.of(context).size.height * 0.15),
-            _buildTraktKeyRequiredState(),
-          ],
-        );
-      }
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
@@ -813,15 +805,13 @@ class _SearchScreenState extends State<SearchScreen> {
       emptyMessage: 'No titles found',
       onFetchPage: (page, {genreId, year}) async {
         final query = _searchController.text.trim();
-        if (query.isNotEmpty) {
-          return await ApiClient.searchMovies(query: query, page: page);
-        } else {
-          return await ApiClient.discoverMovies(
-            genreId: genreId,
-            year: year,
-            page: page,
-          );
-        }
+        final res = await ApiClient.instance.search(
+          query,
+          genre: genreId?.toString(),
+          year: year,
+          page: page,
+        );
+        return res.items;
       },
     );
   }
@@ -880,53 +870,6 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   // --- EMPTY STATES ---
-  Widget _buildTraktKeyRequiredState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: MobileTheme.accent.withValues(alpha: 0.12),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.list_alt_rounded, color: MobileTheme.accent, size: 36),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Trakt API Key Required',
-              style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Curated lists and community collections require a Trakt Client ID in Self-Serving mode.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white60, fontSize: 13, height: 1.4),
-            ),
-            const SizedBox(height: 20),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: MobileTheme.surfaceElevated,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  side: const BorderSide(color: Colors.white12),
-                ),
-              ),
-              icon: const Icon(Icons.refresh_rounded, size: 18, color: MobileTheme.accent),
-              label: const Text('Reload / Check Key'),
-              onPressed: () => _executeSearch(_searchController.text.trim()),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildEmptyState({required String title, required String subtitle}) {
     return Center(
       child: Padding(

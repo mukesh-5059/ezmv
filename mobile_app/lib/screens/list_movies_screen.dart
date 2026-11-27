@@ -57,14 +57,14 @@ class _ListMoviesScreenState extends State<ListMoviesScreen> {
   }
 
   Future<void> _checkStarred() async {
-    final starred = await LocalStorage.isListStarred(widget.list.id);
+    final starred = await StorageService.instance.isListStarred(widget.list.id);
     if (mounted) {
       setState(() => _isStarred = starred);
     }
   }
 
   Future<void> _toggleStar() async {
-    final starred = await LocalStorage.toggleStarredList(widget.list);
+    final starred = await StorageService.instance.toggleStarredList(widget.list);
     if (mounted) {
       setState(() => _isStarred = starred);
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -99,13 +99,13 @@ class _ListMoviesScreenState extends State<ListMoviesScreen> {
       _page = 1;
     });
 
-    final items = await ApiClient.getListItems(listId: widget.list.id, page: 1, limit: 50);
+    final res = await ApiClient.instance.getListItems(widget.list.id, page: 1);
 
     if (mounted) {
       setState(() {
-        _movies = items;
+        _movies = res.items;
         _isLoading = false;
-        _hasMore = items.length >= 50;
+        _hasMore = res.hasMore;
       });
     }
   }
@@ -114,14 +114,14 @@ class _ListMoviesScreenState extends State<ListMoviesScreen> {
     if (_isLoadingMore || !_hasMore) return;
     setState(() => _isLoadingMore = true);
     final nextPage = _page + 1;
-    final items = await ApiClient.getListItems(listId: widget.list.id, page: nextPage, limit: 50);
+    final res = await ApiClient.instance.getListItems(widget.list.id, page: nextPage);
 
     if (mounted) {
       setState(() {
         _page = nextPage;
-        _movies.addAll(items);
+        _movies.addAll(res.items);
         _isLoadingMore = false;
-        _hasMore = items.length >= 50;
+        _hasMore = res.hasMore;
       });
     }
   }
@@ -181,11 +181,11 @@ class _ListMoviesScreenState extends State<ListMoviesScreen> {
                 showFilters: _movies.isNotEmpty,
                 emptyMessage: 'No titles found in this list.',
                 onFetchPage: (page, {genreId, year}) async {
-                  return await ApiClient.getListItems(
-                    listId: widget.list.id,
+                  final res = await ApiClient.instance.getListItems(
+                    widget.list.id,
                     page: page,
-                    limit: 50,
                   );
+                  return res.items;
                 },
               ),
             ),

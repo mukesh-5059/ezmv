@@ -113,23 +113,14 @@ class _MovieGridState extends State<MovieGrid> {
 
   Future<void> _loadFiltersFromBackend() async {
     try {
-      final filters = await ApiClient.getFilters();
-      if (filters != null && mounted) {
+      final genres = await ApiClient.instance.getGenres();
+      if (genres.isNotEmpty && mounted) {
         setState(() {
-          if (filters.genres.isNotEmpty) {
-            _genreOptions = [
-              {'id': null, 'label': 'All Genres'},
-              for (final g in filters.genres)
-                {'id': g.id, 'label': g.label},
-            ];
-          }
-          if (filters.years.isNotEmpty) {
-            _yearOptions = [
-              null,
-              for (final y in filters.years)
-                (y.id is int ? y.id as int : int.tryParse(y.id.toString())),
-            ];
-          }
+          _genreOptions = [
+            {'id': null, 'label': 'All Genres'},
+            for (final g in genres)
+              {'id': g.slug, 'label': g.name},
+          ];
         });
       }
     } catch (_) {}
@@ -262,7 +253,9 @@ class _MovieGridState extends State<MovieGrid> {
       _movies.clear();
       _movies.addAll(widget.initialMovies!.where((movie) {
         final matchesGenre = _selectedGenreId == null ||
-            movie.genreIds.contains(_selectedGenreId);
+            movie.genres.any((g) =>
+                g.slug == _selectedGenreId ||
+                g.name.toLowerCase() == _selectedGenreId.toString().toLowerCase());
 
         final matchesYear = _selectedYear == null ||
             movie.releaseDate.startsWith(_selectedYear.toString());

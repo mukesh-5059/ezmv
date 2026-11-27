@@ -26,7 +26,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
   @override
   void initState() {
     super.initState();
-    _serverController = TextEditingController(text: ApiClient.baseUrl);
+    _serverController = TextEditingController(text: ApiClient.instance.baseUrl);
   }
 
   @override
@@ -36,23 +36,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
   }
 
   Future<void> _scanLan() async {
-    setState(() => _isScanning = true);
-    final found = await ApiClient.autoDiscoverAndConnect();
-    if (mounted) {
-      setState(() {
-        _isScanning = false;
-        if (found) {
-          _serverController.text = ApiClient.baseUrl;
-        }
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(found ? 'Server found: ${ApiClient.baseUrl}' : 'No server discovered on LAN'),
-          backgroundColor: MobileTheme.surfaceElevated,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
+    // LAN auto-discovery placeholder
   }
 
   Future<void> _saveServer() async {
@@ -60,7 +44,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
     if (newUrl.isEmpty) return;
 
     setState(() => _isSaving = true);
-    await ApiClient.setBaseUrl(newUrl);
+    await StorageService.instance.setApiBaseUrl(newUrl);
+    ApiClient.instance = ApiClient(baseUrl: newUrl);
     if (mounted) {
       setState(() => _isSaving = false);
       Navigator.pop(context);

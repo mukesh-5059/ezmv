@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:shared_core/shared_core.dart';
@@ -6,11 +7,28 @@ import 'screens/home_screen.dart';
 import 'screens/search_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/details_screen.dart';
+import 'screens/actor_screen.dart';
+import 'screens/player_screen.dart';
+import 'screens/lane_grid_screen.dart';
+
+class _MobileHttpOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    return super.createHttpClient(context)
+      ..badCertificateCallback = (cert, host, port) => host.contains('tmdb.org');
+  }
+}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = _MobileHttpOverrides();
   MediaKit.ensureInitialized();
-  await ApiClient.init();
+  await StorageService.instance.ensureCompletedLoaded();
+  final savedUrl = await StorageService.instance.getApiBaseUrl();
+  if (savedUrl != null && savedUrl.isNotEmpty) {
+    ApiClient.instance = ApiClient(baseUrl: savedUrl);
+  }
   runApp(const EzMVMobileApp());
 }
 
@@ -24,6 +42,69 @@ class EzMVMobileApp extends StatelessWidget {
       theme: MobileTheme.darkTheme,
       debugShowCheckedModeBanner: false,
       home: const MobileRootScreen(),
+      onGenerateRoute: (settings) {
+        switch (settings.name) {
+          case '/details':
+            final args = settings.arguments;
+            if (args is MovieSummary) {
+              return MaterialPageRoute(
+                builder: (_) => DetailsScreen(movie: args),
+              );
+            } else if (args is Map<String, dynamic>) {
+              return MaterialPageRoute(
+                builder: (_) => DetailsScreen(
+                  imdbId: args['imdbId'] as String? ?? '',
+                  mediaType: args['mediaType'] as String? ?? 'movie',
+                  tmdbId: args['tmdbId'] as int?,
+                  movie: args['movie'] as MovieSummary?,
+                ),
+              );
+            }
+            break;
+          case '/actor':
+            final args = settings.arguments;
+            if (args is ActorSummary) {
+              return MaterialPageRoute(
+                builder: (_) => ActorScreen(
+                  tmdbId: args.tmdbId,
+                  actorName: args.name,
+                  profilePath: args.profilePath,
+                ),
+              );
+            } else if (args is Map<String, dynamic>) {
+              return MaterialPageRoute(
+                builder: (_) => ActorScreen(
+                  tmdbId: (args['tmdbId'] as num?)?.toInt() ?? 0,
+                  actorName: args['actorName'] as String? ?? 'Actor',
+                  profilePath: args['profilePath'] as String?,
+                ),
+              );
+            }
+            break;
+          case '/player':
+            final args = settings.arguments;
+            if (args is Map<String, dynamic>) {
+              return MaterialPageRoute(
+                builder: (_) => PlayerScreen.fromMap(args),
+              );
+            }
+            break;
+          case '/lane_grid':
+            final args = settings.arguments;
+            if (args is Map<String, dynamic>) {
+              return MaterialPageRoute(
+                builder: (_) => LaneGridScreen(
+                  dashboardId: args['dashboardId'] as String? ?? 'tamil',
+                  laneId: args['laneId'] as String? ?? '',
+                  laneTitle: args['laneTitle'] as String? ?? '',
+                  initialMovies: (args['initialMovies'] as List?)?.cast<MovieSummary>() ?? const [],
+                ),
+              );
+            }
+            break;
+        }
+        return null;
+      },
     );
   }
 }
