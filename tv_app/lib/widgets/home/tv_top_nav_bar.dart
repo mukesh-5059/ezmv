@@ -16,6 +16,7 @@ class TvTopNavBar extends StatefulWidget {
   final ValueChanged<String> onDashboardChanged;
   final VoidCallback onSearchTap;
   final VoidCallback onCuratedListsTap;
+  final VoidCallback? onLibraryTap;
   final VoidCallback onSettingsTap;
   final FocusNode? activeTabFocusNode;
   final FocusNode? searchButtonFocusNode;
@@ -27,6 +28,7 @@ class TvTopNavBar extends StatefulWidget {
     required this.onDashboardChanged,
     required this.onSearchTap,
     required this.onCuratedListsTap,
+    this.onLibraryTap,
     required this.onSettingsTap,
     this.activeTabFocusNode,
     this.searchButtonFocusNode,
@@ -47,6 +49,7 @@ class _TvTopNavBarState extends State<TvTopNavBar> {
   late final Map<String, FocusNode> _tabFocusNodes;
   late final FocusNode _searchFocusNode;
   late final FocusNode _curatedFocusNode;
+  late final FocusNode _libraryFocusNode;
   late final FocusNode _settingsFocusNode;
 
   @override
@@ -59,6 +62,7 @@ class _TvTopNavBarState extends State<TvTopNavBar> {
     };
     _searchFocusNode = FocusNode(debugLabel: 'nav_search');
     _curatedFocusNode = FocusNode(debugLabel: 'nav_curated');
+    _libraryFocusNode = FocusNode(debugLabel: 'nav_library');
     _settingsFocusNode = FocusNode(debugLabel: 'nav_settings');
   }
 
@@ -69,6 +73,7 @@ class _TvTopNavBarState extends State<TvTopNavBar> {
     }
     _searchFocusNode.dispose();
     _curatedFocusNode.dispose();
+    _libraryFocusNode.dispose();
     _settingsFocusNode.dispose();
     super.dispose();
   }
@@ -166,6 +171,16 @@ class _TvTopNavBarState extends State<TvTopNavBar> {
               onTap: widget.onCuratedListsTap,
               onDown: widget.onNavigateDown,
             ),
+            if (widget.onLibraryTap != null) ...[
+              const SizedBox(width: 12),
+              _NavIconButton(
+                focusNode: _libraryFocusNode,
+                icon: Icons.video_library_rounded,
+                label: 'Library',
+                onTap: widget.onLibraryTap!,
+                onDown: widget.onNavigateDown,
+              ),
+            ],
             const SizedBox(width: 12),
             _NavIconButton(
               focusNode: _settingsFocusNode,

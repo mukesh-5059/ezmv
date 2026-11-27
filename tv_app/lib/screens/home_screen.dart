@@ -306,6 +306,16 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _navigateToLibrary() async {
+    final currentFocus = FocusManager.instance.primaryFocus;
+    await Navigator.pushNamed(context, '/library');
+    if (mounted) {
+      _continueWatchingKey.currentState?.refresh();
+      setState(() {});
+      currentFocus?.requestFocus();
+    }
+  }
+
   void _showSettings() async {
     final currentFocus = FocusManager.instance.primaryFocus;
     if (widget.onSettingsTap != null) {
@@ -314,6 +324,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     await Navigator.pushNamed(context, '/settings');
     if (mounted) {
+      _continueWatchingKey.currentState?.refresh();
+      setState(() {});
       currentFocus?.requestFocus();
     }
   }
@@ -538,6 +550,7 @@ class _HomeScreenState extends State<HomeScreen> {
               onDashboardChanged: _onDashboardChanged,
               onSearchTap: _navigateToSearch,
               onCuratedListsTap: _navigateToSearch,
+              onLibraryTap: _navigateToLibrary,
               onSettingsTap: _showSettings,
               onNavigateDown: () {
                 _scrollToTop();

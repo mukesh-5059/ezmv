@@ -16,6 +16,7 @@ export 'models/actor_profile.dart';
 export 'models/trakt_list_summary.dart';
 export 'models/paginated_response.dart';
 export 'models/continue_watching_entry.dart';
+export 'models/library_history_item.dart';
 
 // API Client
 export 'api/api_client.dart';

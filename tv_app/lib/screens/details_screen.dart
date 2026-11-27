@@ -55,6 +55,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
   int _selectedSeasonNumber = 1;
   TvSeason? _currentSeason;
   bool _isLoadingSeason = false;
+  LibraryHistoryItem? _libraryItem;
+  Map<String, EpisodeProgressRecord> _episodeProgress = {};
+
+  String get _effectiveImdbId =>
+      (_details?.imdbId != null && _details!.imdbId.isNotEmpty)
+          ? _details!.imdbId
+          : widget.imdbId;
+
+  int? get _effectiveTmdbId =>
+      _details?.tmdbId ?? widget.tmdbId ?? widget.initialMovie?.tmdbId;
 
   final ScrollController _scrollController = ScrollController();
   final FocusNode _playButtonFocusNode = FocusNode();
@@ -78,14 +88,30 @@ class _DetailsScreenState extends State<DetailsScreen> {
     super.dispose();
   }
 
+  Future<void> _refreshLocalState() async {
+    final imdbId = _effectiveImdbId;
+    final tmdbId = _effectiveTmdbId;
+    final inWatchlist = await StorageService.instance.isWatchlisted(imdbId, tmdbId: tmdbId);
+    final item = await StorageService.instance.getLibraryItem(
+      imdbId,
+      tmdbId: tmdbId,
+      mediaType: widget.mediaType,
+    );
+    final epMap = _isTv
+        ? await StorageService.instance.getShowEpisodeProgressMap(imdbId, tmdbId: tmdbId)
+        : <String, EpisodeProgressRecord>{};
+    if (!mounted) return;
+    setState(() {
+      _isInWatchlist = inWatchlist;
+      _libraryItem = item;
+      _episodeProgress = epMap;
+    });
+  }
+
   Future<void> _loadInitialData() async {
     setState(() => _isLoading = true);
 
-    // Check watchlist status
-    if (widget.imdbId.isNotEmpty) {
-      final isWatchlisted = await StorageService.instance.isWatchlisted(widget.imdbId);
-      if (mounted) setState(() => _isInWatchlist = isWatchlisted);
-    }
+    await _refreshLocalState();
 
     try {
       final id = (widget.tmdbId != null && widget.tmdbId! > 0)
@@ -104,11 +130,21 @@ class _DetailsScreenState extends State<DetailsScreen> {
           _isLoading = false;
         });
 
-        // If TV, load initial season
+        if (_isTv) {
+          await StorageService.instance.syncSeriesMetadata(details);
+        }
+        await _refreshLocalState();
+
+        // If TV, load active/first season
         if (_isTv && details.seasons.isNotEmpty) {
-          final firstSeasonNum = details.seasons.first.seasonNumber;
+          final preferredSeason = _libraryItem?.activeSeason ?? _libraryItem?.lastWatchedSeason;
+          final hasPreferred = preferredSeason != null &&
+              details.seasons.any((s) => s.seasonNumber == preferredSeason);
+          final initialSeasonNum = hasPreferred
+              ? preferredSeason
+              : details.seasons.first.seasonNumber;
           final resolvedTmdbId = details.tmdbId ?? widget.tmdbId ?? widget.initialMovie?.tmdbId ?? 0;
-          _loadSeason(firstSeasonNum, resolvedTmdbId);
+          _loadSeason(initialSeasonNum, resolvedTmdbId);
         }
       }
     } catch (e) {
@@ -135,6 +171,10 @@ class _DetailsScreenState extends State<DetailsScreen> {
           _currentSeason = season;
           _isLoadingSeason = false;
         });
+        if (_details != null) {
+          await StorageService.instance.syncSeriesMetadata(_details!, loadedSeason: season);
+          await _refreshLocalState();
+        }
       }
     } catch (_) {
       if (mounted) setState(() => _isLoadingSeason = false);
@@ -260,20 +300,32 @@ class _DetailsScreenState extends State<DetailsScreen> {
     int? targetSeason = season;
     int? targetEpisode = episode;
     try {
-      final savedEntry = await StorageService.instance.getContinueWatchingEntry(
-        effectiveImdbId,
-        tmdbId: effectiveTmdbId,
-      );
-      if (savedEntry != null && savedEntry.progress < 0.92) {
-        if (_isTv && targetSeason == null && savedEntry.season != null && savedEntry.episode != null) {
-          targetSeason = savedEntry.season;
-          targetEpisode = savedEntry.episode;
+      if (_isTv && targetSeason != null && targetEpisode != null) {
+        final epProg = await StorageService.instance.getEpisodeProgress(
+          effectiveImdbId,
+          tmdbId: effectiveTmdbId,
+          season: targetSeason,
+          episode: targetEpisode,
+        );
+        if (epProg != null && !epProg.isCompleted && epProg.progress < 0.92 && epProg.positionMs >= 10000) {
+          initialPosSec = epProg.positionMs ~/ 1000;
         }
-        if (!_isTv || (savedEntry.season == targetSeason && savedEntry.episode == targetEpisode)) {
-          initialPosSec = savedEntry.positionMs ~/ 1000;
+      } else {
+        final savedEntry = await StorageService.instance.getContinueWatchingEntry(
+          effectiveImdbId,
+          tmdbId: effectiveTmdbId,
+        );
+        if (savedEntry != null && savedEntry.progress < 0.92) {
+          if (_isTv && targetSeason == null && savedEntry.season != null && savedEntry.episode != null) {
+            targetSeason = savedEntry.season;
+            targetEpisode = savedEntry.episode;
+          }
+          if (!_isTv || (savedEntry.season == targetSeason && savedEntry.episode == targetEpisode)) {
+            initialPosSec = savedEntry.positionMs ~/ 1000;
+          }
         }
+        debugPrint('[DETAILS_DEBUG] _launchPlayer: title=$title, effectiveImdbId=$effectiveImdbId, effectiveTmdbId=$effectiveTmdbId, savedEntryPos=${savedEntry?.positionMs}ms, computedInitialPosSec=$initialPosSec');
       }
-      debugPrint('[DETAILS_DEBUG] _launchPlayer: title=$title, effectiveImdbId=$effectiveImdbId, effectiveTmdbId=$effectiveTmdbId, savedEntryPos=${savedEntry?.positionMs}ms, computedInitialPosSec=$initialPosSec');
     } catch (e) {
       debugPrint('[DETAILS_DEBUG] _launchPlayer error reading continue watching: $e');
     }
@@ -308,12 +360,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
             voteCount: _details?.voteCount ?? widget.initialMovie?.voteCount,
             genres: _details?.genres.map((g) => g.name).toList() ?? widget.initialMovie?.genres.map((g) => g.name).toList(),
             originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
+            seriesStatus: _details?.status,
+            isOngoing: _details?.isOngoing ?? false,
           ),
         ),
       );
       _lastResumedFromPlayerAt = DateTime.now();
       if (mounted) {
-        setState(() {});
+        await _refreshLocalState();
       }
     } finally {
       _isLaunchingPlayer = false;
@@ -571,7 +625,27 @@ class _DetailsScreenState extends State<DetailsScreen> {
                                     ),
                                   ),
                                 ),
-                                if (!_isTv && StorageService.instance.isCompletedSync(widget.imdbId))
+                                if (_isTv && (_details?.status?.isNotEmpty ?? false)) ...[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      border: Border.all(
+                                        color: (_details?.isOngoing ?? false) ? Colors.greenAccent : Colors.white38,
+                                      ),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      (_details?.isOngoing ?? false) ? 'ONGOING' : 'ENDED',
+                                      style: TextStyle(
+                                        color: (_details?.isOngoing ?? false) ? Colors.greenAccent : Colors.white70,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                if ((!_isTv && StorageService.instance.isCompletedSync(_effectiveImdbId)) ||
+                                    _libraryItem?.state == LibraryMediaState.completed)
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
@@ -585,6 +659,30 @@ class _DetailsScreenState extends State<DetailsScreen> {
                                         SizedBox(width: 4),
                                         Text(
                                           'WATCHED',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                            letterSpacing: 0.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                else if (_isTv && _libraryItem?.state == LibraryMediaState.caughtUp)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: Colors.teal.shade700,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.done_all_rounded, size: 14, color: Colors.white),
+                                        SizedBox(width: 4),
+                                        Text(
+                                          'CAUGHT UP',
                                           style: TextStyle(
                                             color: Colors.white,
                                             fontSize: 11,
@@ -777,13 +875,17 @@ class _DetailsScreenState extends State<DetailsScreen> {
             itemCount: episodes.length,
             itemBuilder: (context, index) {
               final ep = episodes[index];
+              final epProg = _episodeProgress['$_selectedSeasonNumber:${ep.episodeNumber}'];
+              final completed = (epProg?.isCompleted ?? false) ||
+                  StorageService.instance.isEpisodeCompletedSync(
+                    _effectiveImdbId,
+                    _selectedSeasonNumber,
+                    ep.episodeNumber,
+                  );
               return _EpisodeCard(
                 episode: ep,
-                isCompleted: StorageService.instance.isEpisodeCompletedSync(
-                  widget.imdbId,
-                  _selectedSeasonNumber,
-                  ep.episodeNumber,
-                ),
+                isCompleted: completed,
+                progress: completed ? 0.0 : (epProg?.progress ?? 0.0),
                 onTap: () => _playEpisode(ep),
               );
             },
@@ -797,11 +899,13 @@ class _DetailsScreenState extends State<DetailsScreen> {
 class _EpisodeCard extends StatefulWidget {
   final TvEpisode episode;
   final bool isCompleted;
+  final double progress;
   final VoidCallback onTap;
 
   const _EpisodeCard({
     required this.episode,
     this.isCompleted = false,
+    this.progress = 0.0,
     required this.onTap,
   });
 
@@ -932,6 +1036,18 @@ class _EpisodeCardState extends State<_EpisodeCard> {
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
+                              ),
+                            ),
+                          if (widget.progress > 0.0 && !widget.isCompleted)
+                            Positioned(
+                              bottom: 0,
+                              left: 0,
+                              right: 0,
+                              child: LinearProgressIndicator(
+                                value: widget.progress.clamp(0.0, 1.0),
+                                minHeight: 4,
+                                backgroundColor: Colors.black54,
+                                valueColor: const AlwaysStoppedAnimation<Color>(TVTheme.primary),
                               ),
                             ),
                           Positioned(

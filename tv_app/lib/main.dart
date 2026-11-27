@@ -6,6 +6,7 @@ import 'package:shared_core/shared_core.dart';
 import 'screens/actor_screen.dart';
 import 'screens/details_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/library_screen.dart';
 import 'screens/player_screen.dart';
 import 'screens/search_screen.dart';
 import 'theme.dart';
@@ -104,6 +105,10 @@ class EzMVApp extends StatelessWidget {
             case '/search':
               return MaterialPageRoute(
                 builder: (_) => const SearchScreen(),
+              );
+            case '/library':
+              return MaterialPageRoute(
+                builder: (_) => const LibraryScreen(),
               );
             case '/settings':
               return MaterialPageRoute(

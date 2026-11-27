@@ -59,6 +59,8 @@ class PlayerScreen extends StatefulWidget {
   final int? voteCount;
   final List<String>? genres;
   final String? originalLanguage;
+  final String? seriesStatus;
+  final bool isOngoing;
 
   const PlayerScreen({
     super.key,
@@ -83,6 +85,8 @@ class PlayerScreen extends StatefulWidget {
     this.voteCount,
     this.genres,
     this.originalLanguage,
+    this.seriesStatus,
+    this.isOngoing = false,
   });
 
   factory PlayerScreen.fromMap(Map<String, dynamic> map) {
@@ -110,6 +114,8 @@ class PlayerScreen extends StatefulWidget {
       voteCount: (map['voteCount'] as num?)?.toInt(),
       genres: (map['genres'] as List?)?.map((g) => g.toString()).toList(),
       originalLanguage: map['originalLanguage'] as String?,
+      seriesStatus: map['seriesStatus'] as String?,
+      isOngoing: map['isOngoing'] as bool? ?? false,
     );
   }
 
@@ -401,14 +407,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_pendingResumePosition == null && (widget.imdbId.isNotEmpty || (widget.tmdbId != null && widget.tmdbId! > 0))) {
       try {
         debugPrint('[PLAYER_DEBUG] Querying StorageService: imdbId="${widget.imdbId}", tmdbId=${widget.tmdbId}');
-        final entry = await StorageService.instance.getContinueWatchingEntry(
-          widget.imdbId,
-          tmdbId: widget.tmdbId,
-        );
-        if (!mounted || activeEpoch != _playerEpoch) return;
-        debugPrint('[PLAYER_DEBUG] StorageService result: found=${entry != null}, pos=${entry?.positionMs}ms, progress=${entry?.progress}, isTv=${entry?.isTv}, s=${entry?.season}, e=${entry?.episode}');
-        if (entry != null && entry.progress < 0.92 && entry.positionMs >= 10000) {
-          if (!entry.isTv || (entry.season == _currentSeason && entry.episode == _currentEpisode)) {
+        if (widget.mediaType == 'tv' && _currentSeason != null && _currentEpisode != null) {
+          final epProg = await StorageService.instance.getEpisodeProgress(
+            widget.imdbId,
+            tmdbId: widget.tmdbId,
+            season: _currentSeason!,
+            episode: _currentEpisode!,
+          );
+          if (!mounted || activeEpoch != _playerEpoch) return;
+          if (epProg != null && !epProg.isCompleted && epProg.progress < 0.92 && epProg.positionMs >= 10000) {
+            _pendingResumePosition = Duration(milliseconds: epProg.positionMs);
+          }
+        } else {
+          final entry = await StorageService.instance.getContinueWatchingEntry(
+            widget.imdbId,
+            tmdbId: widget.tmdbId,
+          );
+          if (!mounted || activeEpoch != _playerEpoch) return;
+          debugPrint('[PLAYER_DEBUG] StorageService result: found=${entry != null}, pos=${entry?.positionMs}ms, progress=${entry?.progress}, isTv=${entry?.isTv}, s=${entry?.season}, e=${entry?.episode}');
+          if (entry != null && entry.progress < 0.92 && entry.positionMs >= 10000) {
             _pendingResumePosition = Duration(milliseconds: entry.positionMs);
           }
         }
@@ -538,7 +555,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
               genres: widget.genres,
               originalLanguage: widget.originalLanguage,
             );
-            StorageService.instance.markCompleted(entry);
+            StorageService.instance.markCompleted(
+              entry,
+              seasons: _seasonsList,
+              seriesStatus: widget.seriesStatus,
+              isOngoing: widget.isOngoing,
+            );
           }
           _exitPlayer();
         } else {
@@ -804,7 +826,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final progress = posMs / durMs;
       if (progress >= 0.92) {
         debugPrint('[PLAYER_DEBUG] _saveProgress: markCompleted (progress=${(progress * 100).toStringAsFixed(1)}%)');
-        StorageService.instance.markCompleted(entry);
+        StorageService.instance.markCompleted(
+          entry,
+          seasons: _seasonsList,
+          seriesStatus: widget.seriesStatus,
+          isOngoing: widget.isOngoing,
+        );
       } else if (posMs >= 10000) {
         debugPrint('[PLAYER_DEBUG] _saveProgress: saved posMs=$posMs (${_formatDuration(posMs ~/ 1000)}), durMs=$durMs, playing=${_player.state.playing}');
         StorageService.instance.saveContinueWatching(entry);

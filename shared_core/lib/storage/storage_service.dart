@@ -1,22 +1,22 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
 import '../models/continue_watching_entry.dart';
+import '../models/library_history_item.dart';
+import '../models/movie_details.dart';
 import '../models/movie_summary.dart';
 import '../models/trakt_list_summary.dart';
+import '../models/tv_season.dart';
+import 'library_database.dart';
 
 class StorageService {
   static final StorageService instance = StorageService();
 
-  static const String _continueWatchingKey = 'continue_watching_entries';
-  static const String _completedWatchingKey = 'completed_watching_entries';
-  static const String _completedSeriesKey = 'completed_series_ids';
-  static const String _favoriteActorsKey = 'favorite_actor_ids';
-  static const String _watchlistKey = 'user_watchlist';
-  static const String _starredListsKey = 'starred_trakt_lists';
   static const String _subtitleFontSizeKey = 'subtitle_font_size';
   static const String _apiBaseUrlKey = 'api_base_url';
 
   final SharedPreferences? _prefs;
+  final LibraryDatabase _database = LibraryDatabase();
 
   final Set<String> _completedIds = {};
   final Set<String> _completedEpisodes = {};
@@ -27,27 +27,207 @@ class StorageService {
   Future<SharedPreferences> get _instance async =>
       _prefs ?? await SharedPreferences.getInstance();
 
+  Future<Database> get _db async =>
+      _database.open(prefs: await _instance);
+
+  // --- IDENTITY & CACHE HELPERS ---
+
+  Future<Map<String, Object?>?> _findMediaRow(
+    DatabaseExecutor db, {
+    required String imdbId,
+    int? tmdbId,
+    String? mediaType,
+  }) async {
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (imdbId.isNotEmpty) {
+      whereParts.add('imdb_id = ?');
+      args.add(imdbId);
+    }
+    if (tmdbId != null && tmdbId > 0) {
+      whereParts.add('tmdb_id = ?');
+      args.add(tmdbId);
+    }
+    if (whereParts.isEmpty) return null;
+
+    final typeClause = mediaType != null ? ' AND media_type = ?' : '';
+    if (mediaType != null) args.add(mediaType);
+
+    final rows = await db.query(
+      'media_items',
+      where: '(${whereParts.join(' OR ')})$typeClause',
+      whereArgs: args,
+      orderBy: 'updated_at DESC',
+      limit: 1,
+    );
+    return rows.isNotEmpty ? rows.first : null;
+  }
+
+  Future<String> _resolveOrMergeMediaKey(
+    Database db, {
+    required String mediaType,
+    required String imdbId,
+    int? tmdbId,
+  }) async {
+    final canonicalKey = LibraryDatabase.buildMediaKey(mediaType, imdbId, tmdbId);
+    final existing = await _findMediaRow(
+      db,
+      imdbId: imdbId,
+      tmdbId: tmdbId,
+      mediaType: mediaType,
+    );
+    if (existing == null) return canonicalKey;
+
+    final existingKey = existing['media_key'] as String;
+    if (existingKey == canonicalKey || imdbId.isEmpty) return existingKey;
+
+    // Upgrade a tmdb-only key to canonical imdb key while preserving episode rows
+    await db.transaction((txn) async {
+      await txn.rawUpdate(
+        'UPDATE OR IGNORE episode_progress SET media_key = ? WHERE media_key = ?',
+        [canonicalKey, existingKey],
+      );
+      await txn.delete('episode_progress', where: 'media_key = ?', whereArgs: [existingKey]);
+      await txn.update(
+        'media_items',
+        {'media_key': canonicalKey, 'imdb_id': imdbId},
+        where: 'media_key = ?',
+        whereArgs: [existingKey],
+      );
+    });
+    return canonicalKey;
+  }
+
+  List<SeasonSummary> _decodeSeasons(Object? raw) {
+    if (raw is! String || raw.isEmpty) return const [];
+    try {
+      final list = json.decode(raw) as List? ?? const [];
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(SeasonSummary.fromJson)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Map<int, List<int>> _decodeReleasedMap(Object? raw) {
+    if (raw is! String || raw.isEmpty) return {};
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>? ?? {};
+      final result = <int, List<int>>{};
+      for (final entry in decoded.entries) {
+        final sNum = int.tryParse(entry.key);
+        if (sNum == null || entry.value is! List) continue;
+        result[sNum] = (entry.value as List)
+            .map((e) => (e as num).toInt())
+            .toList()
+          ..sort();
+      }
+      return result;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  List<String> _decodeGenres(Object? raw) {
+    if (raw is! String || raw.isEmpty) return const [];
+    try {
+      return (json.decode(raw) as List? ?? const [])
+          .map((e) => e.toString())
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  LibraryHistoryItem _rowToHistoryItem(
+    Map<String, Object?> row, {
+    int completedEpisodesCount = 0,
+  }) {
+    return LibraryHistoryItem(
+      mediaKey: row['media_key'] as String,
+      imdbId: row['imdb_id'] as String? ?? '',
+      tmdbId: (row['tmdb_id'] as num?)?.toInt(),
+      mediaType: row['media_type'] as String? ?? 'movie',
+      title: row['title'] as String? ?? '',
+      posterPath: row['poster_path'] as String?,
+      backdropPath: row['backdrop_path'] as String?,
+      overview: row['overview'] as String?,
+      releaseDate: row['release_date'] as String?,
+      ratingScore: (row['rating_score'] as num?)?.toDouble(),
+      voteCount: (row['vote_count'] as num?)?.toInt(),
+      genres: _decodeGenres(row['genres_json']),
+      originalLanguage: row['original_language'] as String?,
+      seriesStatus: row['series_status'] as String?,
+      isOngoing: ((row['is_ongoing'] as num?)?.toInt() ?? 0) == 1,
+      seasons: _decodeSeasons(row['seasons_json']),
+      state: LibraryMediaState.fromString(row['library_state'] as String?),
+      activeSeason: (row['active_season'] as num?)?.toInt(),
+      activeEpisode: (row['active_episode'] as num?)?.toInt(),
+      activePositionMs: (row['active_position_ms'] as num?)?.toInt() ?? 0,
+      activeDurationMs: (row['active_duration_ms'] as num?)?.toInt() ?? 0,
+      lastWatchedSeason: (row['last_watched_season'] as num?)?.toInt(),
+      lastWatchedEpisode: (row['last_watched_episode'] as num?)?.toInt(),
+      completedEpisodesCount: completedEpisodesCount,
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(
+        (row['updated_at'] as num?)?.toInt() ?? 0,
+      ),
+    );
+  }
+
   // --- COMPLETED WATCHING CACHE & SYNC ACCESS ---
 
   Future<void> ensureCompletedLoaded() async {
     if (_completedCacheLoaded) return;
-    final prefs = await _instance;
-    final entries = await getCompletedWatching();
+    await _refreshCompletedCache();
+    _completedCacheLoaded = true;
+  }
+
+  Future<void> _refreshCompletedCache() async {
+    final db = await _db;
     _completedIds.clear();
     _completedEpisodes.clear();
-    for (final e in entries) {
-      if (e.imdbId.isNotEmpty) {
-        if (!e.isTv) {
-          _completedIds.add(e.imdbId);
-        }
-        if (e.isTv && e.season != null && e.episode != null) {
-          _completedEpisodes.add('${e.imdbId}:${e.season}:${e.episode}');
-        }
+
+    final mediaRows = await db.query(
+      'media_items',
+      columns: ['media_key', 'imdb_id', 'media_type', 'library_state'],
+      where: 'library_state = ?',
+      whereArgs: ['completed'],
+    );
+    final keyToImdb = <String, String>{};
+    for (final row in mediaRows) {
+      final imdbId = row['imdb_id'] as String? ?? '';
+      if (imdbId.isNotEmpty) {
+        _completedIds.add(imdbId);
+        keyToImdb[row['media_key'] as String] = imdbId;
       }
     }
-    final seriesIds = prefs.getStringList(_completedSeriesKey) ?? [];
-    _completedIds.addAll(seriesIds);
-    _completedCacheLoaded = true;
+
+    final allTvRows = await db.query(
+      'media_items',
+      columns: ['media_key', 'imdb_id'],
+      where: 'media_type = ? AND imdb_id != ?',
+      whereArgs: ['tv', ''],
+    );
+    for (final row in allTvRows) {
+      keyToImdb[row['media_key'] as String] = row['imdb_id'] as String;
+    }
+
+    final epRows = await db.query(
+      'episode_progress',
+      columns: ['media_key', 'season', 'episode'],
+      where: 'is_completed = 1',
+    );
+    for (final ep in epRows) {
+      final imdbId = keyToImdb[ep['media_key'] as String];
+      if (imdbId == null || imdbId.isEmpty) continue;
+      final s = (ep['season'] as num?)?.toInt();
+      final e = (ep['episode'] as num?)?.toInt();
+      if (s != null && e != null) {
+        _completedEpisodes.add('$imdbId:$s:$e');
+      }
+    }
   }
 
   bool isCompletedSync(String? imdbId) {
@@ -56,207 +236,716 @@ class StorageService {
   }
 
   bool isEpisodeCompletedSync(String? imdbId, int? season, int? episode) {
-    if (imdbId == null || imdbId.isEmpty || season == null || episode == null) return false;
+    if (imdbId == null || imdbId.isEmpty || season == null || episode == null) {
+      return false;
+    }
     return _completedEpisodes.contains('$imdbId:$season:$episode');
   }
 
   Future<List<ContinueWatchingEntry>> getCompletedWatching() async {
-    final prefs = await _instance;
-    final jsonStr = prefs.getString(_completedWatchingKey);
-    if (jsonStr == null || jsonStr.isEmpty) return [];
-
-    try {
-      final decoded = json.decode(jsonStr) as List? ?? [];
-      final entries = decoded
-          .map((item) => ContinueWatchingEntry.fromJson(item as Map<String, dynamic>))
-          .toList();
-      entries.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      return entries;
-    } catch (_) {
-      return [];
-    }
+    final db = await _db;
+    final rows = await db.query(
+      'media_items',
+      where: 'library_state = ?',
+      whereArgs: ['completed'],
+      orderBy: 'updated_at DESC',
+    );
+    return rows.map((r) => _rowToHistoryItem(r).toContinueWatchingEntry()).toList();
   }
 
-  Future<void> markCompleted(ContinueWatchingEntry entry) async {
-    final prefs = await _instance;
-    if (!entry.isTv) {
-      await removeContinueWatching(entry.imdbId, tmdbId: entry.tmdbId);
-    }
+  ({int season, int episode})? _findNextReleasedEpisode({
+    required List<SeasonSummary> seasons,
+    required Map<int, List<int>> releasedMap,
+    required Set<String> completedSet,
+    int? afterSeason,
+    int? afterEpisode,
+  }) {
+    final regularSeasons = seasons
+        .where((s) => s.seasonNumber > 0 && s.episodeCount > 0)
+        .toList()
+      ..sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
 
-    final completed = await getCompletedWatching();
-    if (entry.isTv && entry.season != null && entry.episode != null) {
-      completed.removeWhere((e) =>
-          ((entry.imdbId.isNotEmpty && e.imdbId == entry.imdbId) ||
-           (entry.tmdbId != null && entry.tmdbId! > 0 && e.tmdbId == entry.tmdbId)) &&
-          e.season == entry.season &&
-          e.episode == entry.episode);
-    } else {
-      completed.removeWhere((e) =>
-          (entry.imdbId.isNotEmpty && e.imdbId == entry.imdbId) ||
-          (entry.tmdbId != null && entry.tmdbId! > 0 && e.tmdbId == entry.tmdbId));
-    }
-    completed.insert(0, entry);
-
-    // Dynamic data cap: trim oldest only if JSON exceeds 5MB (~15,000 entries)
-    var jsonStr = json.encode(completed.map((e) => e.toJson()).toList());
-    while (jsonStr.length > 5 * 1024 * 1024 && completed.length > 50) {
-      completed.removeLast();
-      jsonStr = json.encode(completed.map((e) => e.toJson()).toList());
-    }
-
-    await prefs.setString(_completedWatchingKey, jsonStr);
-
-    if (entry.imdbId.isNotEmpty) {
-      if (!entry.isTv) {
-        _completedIds.add(entry.imdbId);
+    if (regularSeasons.isEmpty) {
+      // No season metadata cached: only advance within known releasedMap if available
+      if (afterSeason != null && releasedMap.containsKey(afterSeason)) {
+        final nextInSame = releasedMap[afterSeason]!
+            .where((ep) => ep > (afterEpisode ?? 0) && !completedSet.contains('$afterSeason:$ep'))
+            .toList();
+        if (nextInSame.isNotEmpty) {
+          return (season: afterSeason, episode: nextInSame.first);
+        }
       }
-      if (entry.isTv && entry.season != null && entry.episode != null) {
-        _completedEpisodes.add('${entry.imdbId}:${entry.season}:${entry.episode}');
+      return null;
+    }
+
+    final startSeason = afterSeason ?? regularSeasons.first.seasonNumber;
+    final startEp = afterEpisode ?? 0;
+
+    for (final s in regularSeasons) {
+      if (s.seasonNumber < startSeason) continue;
+      final minEp = s.seasonNumber == startSeason ? startEp + 1 : 1;
+
+      if (releasedMap.containsKey(s.seasonNumber)) {
+        final releasedEps = releasedMap[s.seasonNumber]!;
+        for (final epNum in releasedEps) {
+          if (epNum >= minEp && !completedSet.contains('${s.seasonNumber}:$epNum')) {
+            return (season: s.seasonNumber, episode: epNum);
+          }
+        }
+      } else {
+        for (int epNum = minEp; epNum <= s.episodeCount; epNum++) {
+          if (!completedSet.contains('${s.seasonNumber}:$epNum')) {
+            return (season: s.seasonNumber, episode: epNum);
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<Set<String>> _getCompletedEpisodeKeys(Database db, String mediaKey) async {
+    final rows = await db.query(
+      'episode_progress',
+      columns: ['season', 'episode'],
+      where: 'media_key = ? AND is_completed = 1',
+      whereArgs: [mediaKey],
+    );
+    return rows
+        .map((r) => '${(r['season'] as num).toInt()}:${(r['episode'] as num).toInt()}')
+        .toSet();
+  }
+
+  Future<void> markCompleted(
+    ContinueWatchingEntry entry, {
+    List<SeasonSummary>? seasons,
+    String? seriesStatus,
+    bool? isOngoing,
+  }) async {
+    final db = await _db;
+    final key = await _resolveOrMergeMediaKey(
+      db,
+      mediaType: entry.mediaType,
+      imdbId: entry.imdbId,
+      tmdbId: entry.tmdbId,
+    );
+    final nowMs = entry.updatedAt.millisecondsSinceEpoch;
+    final existing = await _findMediaRow(
+      db,
+      imdbId: entry.imdbId,
+      tmdbId: entry.tmdbId,
+      mediaType: entry.mediaType,
+    );
+
+    if (!entry.isTv) {
+      await db.insert(
+        'media_items',
+        {
+          'media_key': key,
+          'imdb_id': entry.imdbId.isNotEmpty ? entry.imdbId : (existing?['imdb_id'] ?? ''),
+          'tmdb_id': entry.tmdbId ?? existing?['tmdb_id'],
+          'media_type': 'movie',
+          'title': entry.title,
+          'poster_path': entry.posterPath ?? existing?['poster_path'],
+          'backdrop_path': entry.backdropPath ?? existing?['backdrop_path'],
+          'overview': entry.overview ?? existing?['overview'],
+          'release_date': entry.releaseDate ?? existing?['release_date'],
+          'rating_score': entry.ratingScore ?? existing?['rating_score'],
+          'vote_count': entry.voteCount ?? existing?['vote_count'],
+          'genres_json': entry.genres != null ? json.encode(entry.genres) : existing?['genres_json'],
+          'original_language': entry.originalLanguage ?? existing?['original_language'],
+          'library_state': 'completed',
+          'active_season': null,
+          'active_episode': null,
+          'active_position_ms': entry.durationMs,
+          'active_duration_ms': entry.durationMs,
+          'updated_at': nowMs,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      if (entry.imdbId.isNotEmpty) _completedIds.add(entry.imdbId);
+      return;
+    }
+
+    // TV Episode completion + auto-advance to N+1 / Caught Up / Completed
+    final seasonNum = entry.season ?? 1;
+    final epNum = entry.episode ?? 1;
+
+    await db.insert(
+      'episode_progress',
+      {
+        'media_key': key,
+        'season': seasonNum,
+        'episode': epNum,
+        'position_ms': entry.durationMs,
+        'duration_ms': entry.durationMs,
+        'is_completed': 1,
+        'updated_at': nowMs,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    if (entry.imdbId.isNotEmpty) {
+      _completedEpisodes.add('${entry.imdbId}:$seasonNum:$epNum');
+    }
+
+    final effectiveSeasons = (seasons != null && seasons.isNotEmpty)
+        ? seasons
+        : _decodeSeasons(existing?['seasons_json']);
+    final effectiveOngoing =
+        isOngoing ?? (((existing?['is_ongoing'] as num?)?.toInt() ?? 0) == 1);
+    final effectiveStatus = seriesStatus ?? existing?['series_status'] as String?;
+    final releasedMap = _decodeReleasedMap(existing?['released_episodes_json']);
+    final completedSet = await _getCompletedEpisodeKeys(db, key);
+
+    final nextEp = _findNextReleasedEpisode(
+      seasons: effectiveSeasons,
+      releasedMap: releasedMap,
+      completedSet: completedSet,
+      afterSeason: seasonNum,
+      afterEpisode: epNum,
+    );
+
+    final String nextState;
+    int? activeSeason;
+    int? activeEpisode;
+    int activePosMs = 0;
+    int activeDurMs = 0;
+
+    if (nextEp != null) {
+      nextState = 'watching';
+      activeSeason = nextEp.season;
+      activeEpisode = nextEp.episode;
+      final existingNextEp = await db.query(
+        'episode_progress',
+        where: 'media_key = ? AND season = ? AND episode = ?',
+        whereArgs: [key, activeSeason, activeEpisode],
+        limit: 1,
+      );
+      if (existingNextEp.isNotEmpty) {
+        activePosMs = (existingNextEp.first['position_ms'] as num?)?.toInt() ?? 0;
+        activeDurMs = (existingNextEp.first['duration_ms'] as num?)?.toInt() ?? 0;
+      }
+      if (entry.imdbId.isNotEmpty) _completedIds.remove(entry.imdbId);
+    } else if (effectiveOngoing) {
+      nextState = 'caught_up';
+      if (entry.imdbId.isNotEmpty) _completedIds.remove(entry.imdbId);
+    } else {
+      nextState = 'completed';
+      if (entry.imdbId.isNotEmpty) _completedIds.add(entry.imdbId);
+    }
+
+    await db.insert(
+      'media_items',
+      {
+        'media_key': key,
+        'imdb_id': entry.imdbId.isNotEmpty ? entry.imdbId : (existing?['imdb_id'] ?? ''),
+        'tmdb_id': entry.tmdbId ?? existing?['tmdb_id'],
+        'media_type': 'tv',
+        'title': entry.title,
+        'poster_path': entry.posterPath ?? existing?['poster_path'],
+        'backdrop_path': entry.backdropPath ?? existing?['backdrop_path'],
+        'overview': entry.overview ?? existing?['overview'],
+        'release_date': entry.releaseDate ?? existing?['release_date'],
+        'rating_score': entry.ratingScore ?? existing?['rating_score'],
+        'vote_count': entry.voteCount ?? existing?['vote_count'],
+        'genres_json': entry.genres != null ? json.encode(entry.genres) : existing?['genres_json'],
+        'original_language': entry.originalLanguage ?? existing?['original_language'],
+        'series_status': effectiveStatus,
+        'is_ongoing': effectiveOngoing ? 1 : 0,
+        'seasons_json': effectiveSeasons.isNotEmpty
+            ? json.encode(effectiveSeasons.map((s) => s.toJson()).toList())
+            : existing?['seasons_json'],
+        'released_episodes_json': existing?['released_episodes_json'],
+        'library_state': nextState,
+        'active_season': activeSeason,
+        'active_episode': activeEpisode,
+        'active_position_ms': activePosMs,
+        'active_duration_ms': activeDurMs,
+        'last_watched_season': seasonNum,
+        'last_watched_episode': epNum,
+        'updated_at': nowMs,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> syncSeriesMetadata(MovieDetails details, {TvSeason? loadedSeason}) async {
+    if (!details.isTv) return;
+    final db = await _db;
+    final existing = await _findMediaRow(
+      db,
+      imdbId: details.imdbId,
+      tmdbId: details.tmdbId,
+      mediaType: 'tv',
+    );
+    if (existing == null) return;
+
+    final key = await _resolveOrMergeMediaKey(
+      db,
+      mediaType: 'tv',
+      imdbId: details.imdbId,
+      tmdbId: details.tmdbId,
+    );
+
+    final releasedMap = _decodeReleasedMap(existing['released_episodes_json']);
+    if (loadedSeason != null) {
+      releasedMap[loadedSeason.seasonNumber] = loadedSeason.episodes
+          .where((ep) => !ep.isUpcoming)
+          .map((ep) => ep.episodeNumber)
+          .toList()
+        ..sort();
+    }
+
+    final effectiveSeasons = details.seasons.isNotEmpty
+        ? details.seasons
+        : _decodeSeasons(existing['seasons_json']);
+    final currentState = LibraryMediaState.fromString(existing['library_state'] as String?);
+    final activeSeason = (existing['active_season'] as num?)?.toInt();
+    final activeEpisode = (existing['active_episode'] as num?)?.toInt();
+    final lastS = (existing['last_watched_season'] as num?)?.toInt();
+    final lastE = (existing['last_watched_episode'] as num?)?.toInt();
+
+    var nextState = currentState;
+    var nextActiveS = activeSeason;
+    var nextActiveE = activeEpisode;
+    var nextActivePos = (existing['active_position_ms'] as num?)?.toInt() ?? 0;
+    var nextActiveDur = (existing['active_duration_ms'] as num?)?.toInt() ?? 0;
+
+    final completedSet = await _getCompletedEpisodeKeys(db, key);
+
+    if (currentState == LibraryMediaState.watching &&
+        loadedSeason != null &&
+        activeSeason == loadedSeason.seasonNumber &&
+        activeEpisode != null) {
+      final isUpcoming = loadedSeason.episodes.any(
+        (ep) => ep.episodeNumber == activeEpisode && ep.isUpcoming,
+      );
+      if (isUpcoming) {
+        final nextEp = _findNextReleasedEpisode(
+          seasons: effectiveSeasons,
+          releasedMap: releasedMap,
+          completedSet: completedSet,
+          afterSeason: lastS,
+          afterEpisode: lastE,
+        );
+        if (nextEp != null) {
+          nextActiveS = nextEp.season;
+          nextActiveE = nextEp.episode;
+          nextActivePos = 0;
+          nextActiveDur = 0;
+        } else {
+          nextState = details.isOngoing
+              ? LibraryMediaState.caughtUp
+              : LibraryMediaState.completed;
+          nextActiveS = null;
+          nextActiveE = null;
+          nextActivePos = 0;
+          nextActiveDur = 0;
+        }
+      }
+    } else if (currentState == LibraryMediaState.caughtUp ||
+        currentState == LibraryMediaState.completed) {
+      final nextEp = _findNextReleasedEpisode(
+        seasons: effectiveSeasons,
+        releasedMap: releasedMap,
+        completedSet: completedSet,
+        afterSeason: lastS,
+        afterEpisode: lastE,
+      );
+      if (nextEp != null) {
+        nextState = LibraryMediaState.watching;
+        nextActiveS = nextEp.season;
+        nextActiveE = nextEp.episode;
+        nextActivePos = 0;
+        nextActiveDur = 0;
+      } else {
+        nextState = details.isOngoing
+            ? LibraryMediaState.caughtUp
+            : LibraryMediaState.completed;
+      }
+    }
+
+    await db.update(
+      'media_items',
+      {
+        'imdb_id': details.imdbId.isNotEmpty ? details.imdbId : (existing['imdb_id'] ?? ''),
+        'tmdb_id': details.tmdbId ?? existing['tmdb_id'],
+        'title': details.title.isNotEmpty ? details.title : (existing['title'] ?? ''),
+        'poster_path': details.posterPath.isNotEmpty ? details.posterPath : existing['poster_path'],
+        'backdrop_path': details.backdropPath.isNotEmpty ? details.backdropPath : existing['backdrop_path'],
+        'series_status': details.status,
+        'is_ongoing': details.isOngoing ? 1 : 0,
+        'seasons_json': effectiveSeasons.isNotEmpty
+            ? json.encode(effectiveSeasons.map((s) => s.toJson()).toList())
+            : existing['seasons_json'],
+        'released_episodes_json': json.encode(
+          releasedMap.map((k, v) => MapEntry(k.toString(), v)),
+        ),
+        'library_state': nextState.storageValue,
+        'active_season': nextActiveS,
+        'active_episode': nextActiveE,
+        'active_position_ms': nextActivePos,
+        'active_duration_ms': nextActiveDur,
+      },
+      where: 'media_key = ?',
+      whereArgs: [key],
+    );
+
+    if (details.imdbId.isNotEmpty) {
+      if (nextState == LibraryMediaState.completed) {
+        _completedIds.add(details.imdbId);
+      } else {
+        _completedIds.remove(details.imdbId);
       }
     }
   }
 
   Future<void> markSeriesCompleted(String imdbId, ContinueWatchingEntry entry) async {
-    final prefs = await _instance;
-    await removeContinueWatching(imdbId);
-    await markCompleted(entry);
-
-    if (imdbId.isNotEmpty) {
-      _completedIds.add(imdbId);
-      final seriesIds = prefs.getStringList(_completedSeriesKey) ?? [];
-      if (!seriesIds.contains(imdbId)) {
-        seriesIds.add(imdbId);
-        await prefs.setStringList(_completedSeriesKey, seriesIds);
-      }
-    }
+    await markCompleted(entry, isOngoing: false);
   }
 
   Future<void> removeCompleted(String imdbId) async {
-    final prefs = await _instance;
-    final completed = await getCompletedWatching();
-    completed.removeWhere((e) => e.imdbId == imdbId);
-    final jsonStr = json.encode(completed.map((e) => e.toJson()).toList());
-    await prefs.setString(_completedWatchingKey, jsonStr);
-
-    final seriesIds = prefs.getStringList(_completedSeriesKey) ?? [];
-    if (seriesIds.contains(imdbId)) {
-      seriesIds.remove(imdbId);
-      await prefs.setStringList(_completedSeriesKey, seriesIds);
+    if (imdbId.isEmpty) return;
+    final db = await _db;
+    final rows = await db.query(
+      'media_items',
+      columns: ['media_key'],
+      where: 'imdb_id = ?',
+      whereArgs: [imdbId],
+    );
+    for (final row in rows) {
+      final key = row['media_key'] as String;
+      await db.delete('episode_progress', where: 'media_key = ?', whereArgs: [key]);
+      await db.delete('media_items', where: 'media_key = ?', whereArgs: [key]);
     }
-
     _completedIds.remove(imdbId);
-    _completedEpisodes.removeWhere((key) => key.startsWith('$imdbId:'));
+    _completedEpisodes.removeWhere((k) => k.startsWith('$imdbId:'));
   }
 
   Future<void> clearCompletedWatching() async {
-    final prefs = await _instance;
-    await prefs.remove(_completedWatchingKey);
-    await prefs.remove(_completedSeriesKey);
+    final db = await _db;
+    final rows = await db.query(
+      'media_items',
+      columns: ['media_key'],
+      where: 'library_state IN (?, ?)',
+      whereArgs: ['completed', 'caught_up'],
+    );
+    for (final row in rows) {
+      final key = row['media_key'] as String;
+      await db.delete('episode_progress', where: 'media_key = ?', whereArgs: [key]);
+      await db.delete('media_items', where: 'media_key = ?', whereArgs: [key]);
+    }
+    _completedIds.clear();
+    _completedEpisodes.clear();
+    await _refreshCompletedCache();
+  }
+
+  Future<void> clearAllHistory() async {
+    final db = await _db;
+    await db.delete('episode_progress');
+    await db.delete('media_items');
     _completedIds.clear();
     _completedEpisodes.clear();
   }
 
-  // --- CONTINUE WATCHING ---
+  // --- CONTINUE WATCHING & EPISODE PROGRESS ---
 
   Future<List<ContinueWatchingEntry>> getContinueWatching() async {
-    final prefs = await _instance;
-    final jsonStr = prefs.getString(_continueWatchingKey);
-    if (jsonStr == null || jsonStr.isEmpty) return [];
-
-    try {
-      final decoded = json.decode(jsonStr) as List? ?? [];
-      final entries = decoded
-          .map((item) => ContinueWatchingEntry.fromJson(item as Map<String, dynamic>))
-          .toList();
-      entries.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      return entries;
-    } catch (_) {
-      return [];
-    }
+    final db = await _db;
+    final rows = await db.query(
+      'media_items',
+      where: 'library_state = ?',
+      whereArgs: ['watching'],
+      orderBy: 'updated_at DESC',
+    );
+    return rows.map((r) => _rowToHistoryItem(r).toContinueWatchingEntry()).toList();
   }
 
-  Future<ContinueWatchingEntry?> getContinueWatchingEntry(String imdbId, {int? tmdbId}) async {
-    final entries = await getContinueWatching();
-    try {
-      return entries.firstWhere((e) =>
-          (imdbId.isNotEmpty && e.imdbId == imdbId) ||
-          (tmdbId != null && tmdbId > 0 && e.tmdbId == tmdbId));
-    } catch (_) {
-      return null;
+  Future<ContinueWatchingEntry?> getContinueWatchingEntry(
+    String imdbId, {
+    int? tmdbId,
+  }) async {
+    final db = await _db;
+    final row = await _findMediaRow(db, imdbId: imdbId, tmdbId: tmdbId);
+    if (row == null) return null;
+    if (row['library_state'] != 'watching') return null;
+    return _rowToHistoryItem(row).toContinueWatchingEntry();
+  }
+
+  Future<EpisodeProgressRecord?> getEpisodeProgress(
+    String imdbId, {
+    int? tmdbId,
+    required int season,
+    required int episode,
+  }) async {
+    final db = await _db;
+    final row = await _findMediaRow(db, imdbId: imdbId, tmdbId: tmdbId, mediaType: 'tv');
+    if (row == null) return null;
+    final key = row['media_key'] as String;
+    final epRows = await db.query(
+      'episode_progress',
+      where: 'media_key = ? AND season = ? AND episode = ?',
+      whereArgs: [key, season, episode],
+      limit: 1,
+    );
+    if (epRows.isEmpty) return null;
+    final ep = epRows.first;
+    return EpisodeProgressRecord(
+      season: (ep['season'] as num).toInt(),
+      episode: (ep['episode'] as num).toInt(),
+      positionMs: (ep['position_ms'] as num?)?.toInt() ?? 0,
+      durationMs: (ep['duration_ms'] as num?)?.toInt() ?? 0,
+      isCompleted: ((ep['is_completed'] as num?)?.toInt() ?? 0) == 1,
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(
+        (ep['updated_at'] as num?)?.toInt() ?? 0,
+      ),
+    );
+  }
+
+  Future<Map<String, EpisodeProgressRecord>> getShowEpisodeProgressMap(
+    String imdbId, {
+    int? tmdbId,
+  }) async {
+    final db = await _db;
+    final row = await _findMediaRow(db, imdbId: imdbId, tmdbId: tmdbId, mediaType: 'tv');
+    if (row == null) return {};
+    final key = row['media_key'] as String;
+    final epRows = await db.query(
+      'episode_progress',
+      where: 'media_key = ?',
+      whereArgs: [key],
+    );
+    final result = <String, EpisodeProgressRecord>{};
+    for (final ep in epRows) {
+      final s = (ep['season'] as num).toInt();
+      final e = (ep['episode'] as num).toInt();
+      result['$s:$e'] = EpisodeProgressRecord(
+        season: s,
+        episode: e,
+        positionMs: (ep['position_ms'] as num?)?.toInt() ?? 0,
+        durationMs: (ep['duration_ms'] as num?)?.toInt() ?? 0,
+        isCompleted: ((ep['is_completed'] as num?)?.toInt() ?? 0) == 1,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(
+          (ep['updated_at'] as num?)?.toInt() ?? 0,
+        ),
+      );
     }
+    return result;
   }
 
   Future<void> saveContinueWatching(ContinueWatchingEntry entry) async {
-    final prefs = await _instance;
-    final entries = await getContinueWatching();
+    final db = await _db;
+    final key = await _resolveOrMergeMediaKey(
+      db,
+      mediaType: entry.mediaType,
+      imdbId: entry.imdbId,
+      tmdbId: entry.tmdbId,
+    );
+    final existing = await _findMediaRow(
+      db,
+      imdbId: entry.imdbId,
+      tmdbId: entry.tmdbId,
+      mediaType: entry.mediaType,
+    );
+    final nowMs = entry.updatedAt.millisecondsSinceEpoch;
 
-    entries.removeWhere((e) =>
-        (entry.imdbId.isNotEmpty && e.imdbId == entry.imdbId) ||
-        (entry.tmdbId != null && entry.tmdbId! > 0 && e.tmdbId == entry.tmdbId));
-    entries.insert(0, entry);
-
-    if (entries.length > 50) {
-      entries.removeRange(50, entries.length);
+    if (entry.isTv && entry.season != null && entry.episode != null) {
+      await db.insert(
+        'episode_progress',
+        {
+          'media_key': key,
+          'season': entry.season!,
+          'episode': entry.episode!,
+          'position_ms': entry.positionMs,
+          'duration_ms': entry.durationMs,
+          'is_completed': entry.isCompleted ? 1 : 0,
+          'updated_at': nowMs,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     }
 
-    final jsonStr = json.encode(entries.map((e) => e.toJson()).toList());
-    await prefs.setString(_continueWatchingKey, jsonStr);
+    await db.insert(
+      'media_items',
+      {
+        'media_key': key,
+        'imdb_id': entry.imdbId.isNotEmpty ? entry.imdbId : (existing?['imdb_id'] ?? ''),
+        'tmdb_id': entry.tmdbId ?? existing?['tmdb_id'],
+        'media_type': entry.mediaType,
+        'title': entry.title,
+        'poster_path': entry.posterPath ?? existing?['poster_path'],
+        'backdrop_path': entry.backdropPath ?? existing?['backdrop_path'],
+        'overview': entry.overview ?? existing?['overview'],
+        'release_date': entry.releaseDate ?? existing?['release_date'],
+        'rating_score': entry.ratingScore ?? existing?['rating_score'],
+        'vote_count': entry.voteCount ?? existing?['vote_count'],
+        'genres_json': entry.genres != null ? json.encode(entry.genres) : existing?['genres_json'],
+        'original_language': entry.originalLanguage ?? existing?['original_language'],
+        'series_status': existing?['series_status'],
+        'is_ongoing': existing?['is_ongoing'] ?? 0,
+        'seasons_json': existing?['seasons_json'],
+        'released_episodes_json': existing?['released_episodes_json'],
+        'library_state': 'watching',
+        'active_season': entry.season,
+        'active_episode': entry.episode,
+        'active_position_ms': entry.positionMs,
+        'active_duration_ms': entry.durationMs,
+        'last_watched_season': entry.season ?? existing?['last_watched_season'],
+        'last_watched_episode': entry.episode ?? existing?['last_watched_episode'],
+        'updated_at': nowMs,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   Future<void> removeContinueWatching(String imdbId, {int? tmdbId}) async {
-    final prefs = await _instance;
-    final entries = await getContinueWatching();
-    entries.removeWhere((e) =>
-        (imdbId.isNotEmpty && e.imdbId == imdbId) ||
-        (tmdbId != null && tmdbId > 0 && e.tmdbId == tmdbId));
-
-    final jsonStr = json.encode(entries.map((e) => e.toJson()).toList());
-    await prefs.setString(_continueWatchingKey, jsonStr);
+    final db = await _db;
+    final row = await _findMediaRow(db, imdbId: imdbId, tmdbId: tmdbId);
+    if (row == null) return;
+    final key = row['media_key'] as String;
+    if (row['library_state'] == 'watching') {
+      await db.update(
+        'media_items',
+        {
+          'library_state': 'none',
+          'active_position_ms': 0,
+          'active_duration_ms': 0,
+        },
+        where: 'media_key = ?',
+        whereArgs: [key],
+      );
+    }
   }
 
   Future<void> clearContinueWatching() async {
-    final prefs = await _instance;
-    await prefs.remove(_continueWatchingKey);
+    final db = await _db;
+    await db.update(
+      'media_items',
+      {
+        'library_state': 'none',
+        'active_position_ms': 0,
+        'active_duration_ms': 0,
+      },
+      where: 'library_state = ?',
+      whereArgs: ['watching'],
+    );
+  }
+
+  // --- LIBRARY HISTORY ---
+
+  Future<LibraryHistoryItem?> getLibraryItem(
+    String imdbId, {
+    int? tmdbId,
+    String? mediaType,
+  }) async {
+    final db = await _db;
+    final row = await _findMediaRow(
+      db,
+      imdbId: imdbId,
+      tmdbId: tmdbId,
+      mediaType: mediaType,
+    );
+    if (row == null) return null;
+    final key = row['media_key'] as String;
+    final countRes = Sqflite.firstIntValue(
+      await db.rawQuery(
+        'SELECT COUNT(*) FROM episode_progress WHERE media_key = ? AND is_completed = 1',
+        [key],
+      ),
+    );
+    return _rowToHistoryItem(row, completedEpisodesCount: countRes ?? 0);
+  }
+
+  Future<List<LibraryHistoryItem>> getLibraryHistory({
+    String? mediaType,
+    LibraryMediaState? state,
+  }) async {
+    final db = await _db;
+    final whereParts = <String>["library_state != 'none'"];
+    final args = <Object?>[];
+
+    if (mediaType != null && mediaType.isNotEmpty) {
+      whereParts.add('media_type = ?');
+      args.add(mediaType);
+    }
+    if (state != null && state != LibraryMediaState.none) {
+      whereParts.add('library_state = ?');
+      args.add(state.storageValue);
+    }
+
+    final rows = await db.query(
+      'media_items',
+      where: whereParts.join(' AND '),
+      whereArgs: args,
+      orderBy: 'updated_at DESC',
+    );
+
+    final countRows = await db.rawQuery(
+      'SELECT media_key, COUNT(*) AS cnt FROM episode_progress WHERE is_completed = 1 GROUP BY media_key',
+    );
+    final counts = <String, int>{};
+    for (final cr in countRows) {
+      counts[cr['media_key'] as String] = (cr['cnt'] as num?)?.toInt() ?? 0;
+    }
+
+    return rows
+        .map((r) => _rowToHistoryItem(
+              r,
+              completedEpisodesCount: counts[r['media_key'] as String] ?? 0,
+            ))
+        .toList();
+  }
+
+  Future<void> removeHistoryItem(String mediaKey) async {
+    final db = await _db;
+    final rows = await db.query(
+      'media_items',
+      columns: ['imdb_id'],
+      where: 'media_key = ?',
+      whereArgs: [mediaKey],
+      limit: 1,
+    );
+    await db.delete('episode_progress', where: 'media_key = ?', whereArgs: [mediaKey]);
+    await db.delete('media_items', where: 'media_key = ?', whereArgs: [mediaKey]);
+    if (rows.isNotEmpty) {
+      final imdbId = rows.first['imdb_id'] as String? ?? '';
+      if (imdbId.isNotEmpty) {
+        _completedIds.remove(imdbId);
+        _completedEpisodes.removeWhere((k) => k.startsWith('$imdbId:'));
+      }
+    }
   }
 
   // --- FAVORITE ACTORS ---
 
   Future<Set<int>> getFavoriteActorIds() async {
-    final prefs = await _instance;
-    final list = prefs.getStringList(_favoriteActorsKey) ?? [];
-    return list
-        .map((s) => int.tryParse(s))
-        .whereType<int>()
-        .toSet();
+    final db = await _db;
+    final rows = await db.query('favorite_actors', columns: ['tmdb_id']);
+    return rows.map((r) => (r['tmdb_id'] as num).toInt()).toSet();
   }
 
   Future<bool> isActorFavorite(int tmdbId) async {
-    final set = await getFavoriteActorIds();
-    return set.contains(tmdbId);
+    final db = await _db;
+    final rows = await db.query(
+      'favorite_actors',
+      where: 'tmdb_id = ?',
+      whereArgs: [tmdbId],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
   }
 
   Future<void> addFavoriteActor(int tmdbId) async {
-    final prefs = await _instance;
-    final set = await getFavoriteActorIds();
-    if (!set.contains(tmdbId)) {
-      set.add(tmdbId);
-      await prefs.setStringList(
-        _favoriteActorsKey,
-        set.map((id) => id.toString()).toList(),
-      );
-    }
+    final db = await _db;
+    await db.insert(
+      'favorite_actors',
+      {'tmdb_id': tmdbId, 'added_at': DateTime.now().millisecondsSinceEpoch},
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
   }
 
   Future<void> removeFavoriteActor(int tmdbId) async {
-    final prefs = await _instance;
-    final set = await getFavoriteActorIds();
-    if (set.contains(tmdbId)) {
-      set.remove(tmdbId);
-      await prefs.setStringList(
-        _favoriteActorsKey,
-        set.map((id) => id.toString()).toList(),
-      );
-    }
+    final db = await _db;
+    await db.delete('favorite_actors', where: 'tmdb_id = ?', whereArgs: [tmdbId]);
   }
 
   Future<bool> toggleFavoriteActor(int tmdbId) async {
@@ -273,48 +962,79 @@ class StorageService {
   // --- WATCHLIST ---
 
   Future<List<MovieSummary>> getWatchlist() async {
-    final prefs = await _instance;
-    final jsonStr = prefs.getString(_watchlistKey);
-    if (jsonStr == null || jsonStr.isEmpty) return [];
-
-    try {
-      final decoded = json.decode(jsonStr) as List? ?? [];
-      return decoded
-          .map((item) => MovieSummary.fromJson(item as Map<String, dynamic>))
-          .toList();
-    } catch (_) {
-      return [];
+    final db = await _db;
+    final rows = await db.query('watchlist', orderBy: 'added_at DESC');
+    final result = <MovieSummary>[];
+    for (final row in rows) {
+      try {
+        final decoded = json.decode(row['movie_json'] as String) as Map<String, dynamic>;
+        result.add(MovieSummary.fromJson(decoded));
+      } catch (_) {}
     }
+    return result;
   }
 
-  Future<bool> isWatchlisted(String imdbId) async {
-    final list = await getWatchlist();
-    return list.any((item) => item.imdbId == imdbId);
+  Future<bool> isWatchlisted(String imdbId, {int? tmdbId}) async {
+    if (imdbId.isEmpty && (tmdbId == null || tmdbId <= 0)) return false;
+    final db = await _db;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (imdbId.isNotEmpty) {
+      whereParts.add('imdb_id = ?');
+      args.add(imdbId);
+    }
+    if (tmdbId != null && tmdbId > 0) {
+      whereParts.add('tmdb_id = ?');
+      args.add(tmdbId);
+    }
+    final rows = await db.query(
+      'watchlist',
+      columns: ['media_key'],
+      where: whereParts.join(' OR '),
+      whereArgs: args,
+      limit: 1,
+    );
+    return rows.isNotEmpty;
   }
 
   Future<void> addToWatchlist(MovieSummary movie) async {
-    final prefs = await _instance;
-    final list = await getWatchlist();
-    list.removeWhere((item) => item.imdbId == movie.imdbId);
-    list.insert(0, movie);
-
-    final jsonStr = json.encode(list.map((m) => m.toJson()).toList());
-    await prefs.setString(_watchlistKey, jsonStr);
+    final db = await _db;
+    final key = LibraryDatabase.buildMediaKey(movie.mediaType, movie.imdbId, movie.tmdbId);
+    await removeFromWatchlist(movie.imdbId, tmdbId: movie.tmdbId);
+    await db.insert(
+      'watchlist',
+      {
+        'media_key': key,
+        'imdb_id': movie.imdbId,
+        'tmdb_id': movie.tmdbId,
+        'media_type': movie.mediaType,
+        'movie_json': json.encode(movie.toJson()),
+        'added_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
-  Future<void> removeFromWatchlist(String imdbId) async {
-    final prefs = await _instance;
-    final list = await getWatchlist();
-    list.removeWhere((item) => item.imdbId == imdbId);
-
-    final jsonStr = json.encode(list.map((m) => m.toJson()).toList());
-    await prefs.setString(_watchlistKey, jsonStr);
+  Future<void> removeFromWatchlist(String imdbId, {int? tmdbId}) async {
+    if (imdbId.isEmpty && (tmdbId == null || tmdbId <= 0)) return;
+    final db = await _db;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+    if (imdbId.isNotEmpty) {
+      whereParts.add('imdb_id = ?');
+      args.add(imdbId);
+    }
+    if (tmdbId != null && tmdbId > 0) {
+      whereParts.add('tmdb_id = ?');
+      args.add(tmdbId);
+    }
+    await db.delete('watchlist', where: whereParts.join(' OR '), whereArgs: args);
   }
 
   Future<bool> toggleWatchlist(MovieSummary movie) async {
-    final isPresent = await isWatchlisted(movie.imdbId);
+    final isPresent = await isWatchlisted(movie.imdbId, tmdbId: movie.tmdbId);
     if (isPresent) {
-      await removeFromWatchlist(movie.imdbId);
+      await removeFromWatchlist(movie.imdbId, tmdbId: movie.tmdbId);
       return false;
     } else {
       await addToWatchlist(movie);
@@ -325,42 +1045,46 @@ class StorageService {
   // --- STARRED LISTS ---
 
   Future<List<TraktListSummary>> getStarredLists() async {
-    final prefs = await _instance;
-    final jsonStr = prefs.getString(_starredListsKey);
-    if (jsonStr == null || jsonStr.isEmpty) return [];
-
-    try {
-      final decoded = json.decode(jsonStr) as List? ?? [];
-      return decoded
-          .map((item) => TraktListSummary.fromJson(item as Map<String, dynamic>))
-          .toList();
-    } catch (_) {
-      return [];
+    final db = await _db;
+    final rows = await db.query('starred_lists', orderBy: 'added_at DESC');
+    final result = <TraktListSummary>[];
+    for (final row in rows) {
+      try {
+        final decoded = json.decode(row['list_json'] as String) as Map<String, dynamic>;
+        result.add(TraktListSummary.fromJson(decoded));
+      } catch (_) {}
     }
+    return result;
   }
 
   Future<bool> isListStarred(int listId) async {
-    final list = await getStarredLists();
-    return list.any((item) => item.id == listId);
+    final db = await _db;
+    final rows = await db.query(
+      'starred_lists',
+      columns: ['id'],
+      where: 'id = ?',
+      whereArgs: [listId],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
   }
 
   Future<void> addStarredList(TraktListSummary listSummary) async {
-    final prefs = await _instance;
-    final list = await getStarredLists();
-    list.removeWhere((item) => item.id == listSummary.id);
-    list.insert(0, listSummary);
-
-    final jsonStr = json.encode(list.map((l) => l.toJson()).toList());
-    await prefs.setString(_starredListsKey, jsonStr);
+    final db = await _db;
+    await db.insert(
+      'starred_lists',
+      {
+        'id': listSummary.id,
+        'list_json': json.encode(listSummary.toJson()),
+        'added_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   Future<void> removeStarredList(int listId) async {
-    final prefs = await _instance;
-    final list = await getStarredLists();
-    list.removeWhere((item) => item.id == listId);
-
-    final jsonStr = json.encode(list.map((l) => l.toJson()).toList());
-    await prefs.setString(_starredListsKey, jsonStr);
+    final db = await _db;
+    await db.delete('starred_lists', where: 'id = ?', whereArgs: [listId]);
   }
 
   Future<bool> toggleStarredList(TraktListSummary listSummary) async {
@@ -374,7 +1098,7 @@ class StorageService {
     }
   }
 
-  // --- SUBTITLES ---
+  // --- SUBTITLES & CONFIG (PREFS) ---
 
   Future<double> getSubtitleFontSize({double defaultSize = 20.0}) async {
     final prefs = await _instance;

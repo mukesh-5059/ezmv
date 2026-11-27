@@ -230,7 +230,9 @@ class TvContinueWatchingLaneState extends State<TvContinueWatchingLane> with Aut
               itemBuilder: (context, index) {
                 final entry = _entries[index];
                 final subtitle = entry.isTv && entry.season != null
-                    ? 'S${entry.season} E${entry.episode ?? 1}'
+                    ? (entry.positionMs == 0
+                        ? 'UP NEXT • S${entry.season} E${entry.episode ?? 1}'
+                        : 'S${entry.season} E${entry.episode ?? 1}')
                     : null;
 
                 return Padding(

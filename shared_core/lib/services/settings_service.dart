@@ -286,7 +286,7 @@ class AppSettingsService {
   }
 
   Future<void> clearWatchHistory() async {
-    await StorageService.instance.clearContinueWatching();
+    await StorageService.instance.clearAllHistory();
   }
 
   Future<void> resetAllSettings() async {
