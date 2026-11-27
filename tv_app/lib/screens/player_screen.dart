@@ -10,6 +10,7 @@ import '../widgets/player_dialogs.dart';
 import '../widgets/player_hud.dart';
 import '../widgets/stream_selector.dart';
 import '../widgets/subtitle_picker_dialog.dart';
+import '../widgets/tv_focus_button.dart';
 import '../widgets/tv_shortcuts.dart';
 
 String _formatDuration(int totalSeconds) {
@@ -26,6 +27,17 @@ String _formatDuration(int totalSeconds) {
 }
 
 class PlayerScreen extends StatefulWidget {
+  static bool isEmulator = false;
+
+  static Future<void> detectEmulator() async {
+    try {
+      const channel = MethodChannel('com.alexmercerind/media_kit_video');
+      isEmulator = await channel.invokeMethod<bool>('Utils.IsEmulator') ?? false;
+    } catch (_) {
+      isEmulator = false;
+    }
+  }
+
   final String streamUrl;
   final Map<String, String>? headers;
   final String movieTitle;
@@ -88,7 +100,9 @@ class PlayerScreen extends StatefulWidget {
       initialPositionSeconds: (map['initialPositionSeconds'] as num?)?.toInt() ?? 0,
       posterPath: map['posterPath'] as String?,
       backdropPath: map['backdropPath'] as String?,
-      availableStreams: (map['availableStreams'] as List?)?.cast<StreamSource>(),
+      availableStreams: (map['availableStreams'] as List?)
+          ?.map((s) => s is StreamSource ? s : StreamSource.fromJson(Map<String, dynamic>.from(s as Map)))
+          .toList(),
       seasons: (map['seasons'] as List?)?.map((s) => s is SeasonSummary ? s : SeasonSummary.fromJson(s as Map<String, dynamic>)).toList(),
       overview: map['overview'] as String?,
       releaseDate: map['releaseDate'] as String?,
@@ -116,6 +130,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final ValueNotifier<Duration> _bufferNotifier = ValueNotifier(Duration.zero);
 
   // OSD Focus Nodes
+  final FocusNode _backButtonFocus = FocusNode(canRequestFocus: false);
   final FocusNode _playPauseButtonFocus = FocusNode();
   final FocusNode _subtitlesButtonFocus = FocusNode();
   final FocusNode _audioTrackButtonFocus = FocusNode();
@@ -126,6 +141,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _osdHideTimer;
   Timer? _seekCommitTimer;
   Timer? _playbackWatchdogTimer;
+  Timer? _resumeSafetyTimer;
+  Timer? _errorDebounceTimer;
   Duration? _pendingSeekPosition;
   int _accumulatedSeekDelta = 0;
   final List<StreamSubscription> _subscriptions = [];
@@ -155,6 +172,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _subtitleFontSize = 42.0;
   double _subtitleDelaySeconds = 0.0;
   bool _tamilAudioSelectedForCurrentMedia = false;
+  bool _userManuallySelectedAudio = false;
   DateTime? _lastBackPressTime;
 
   late String _currentStreamUrl;
@@ -163,8 +181,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Map<String, String>? _currentHeaders;
   List<StreamSource> _availableStreams = [];
   Duration? _pendingResumePosition;
-  bool _isSeekingToResume = false;
+  bool _isResumeSeekDispatched = false;
+  bool _surfaceAttachedForCurrentPlayer = false;
   int _resumeSeekAttempts = 0;
+  int _playerEpoch = 0;
   int _lastLoggedPositionSecond = -1;
 
   Map<String, String> get _requestHeaders {
@@ -183,8 +203,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _currentProvider = widget.provider;
     _currentHeaders = widget.headers;
     _availableStreams = widget.availableStreams != null ? List<StreamSource>.from(widget.availableStreams!) : [];
-    _currentSeason = widget.season ?? 1;
-    _currentEpisode = widget.episode ?? 1;
+    _currentSeason = widget.mediaType == 'tv' ? (widget.season ?? 1) : widget.season;
+    _currentEpisode = widget.mediaType == 'tv' ? (widget.episode ?? 1) : widget.episode;
     _seasonsList = widget.seasons ?? [];
 
     if (widget.initialPositionSeconds > 0) {
@@ -200,49 +220,102 @@ class _PlayerScreenState extends State<PlayerScreen> {
       DeviceOrientation.landscapeRight,
     ]);
 
-    // Initialize media_kit Player with hardware decoding & buffering configuration
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 16 * 1024 * 1024,
-      ),
-    );
+    _createPlayerAndController();
 
-    _configureHardwareAndBuffer();
-
-    _videoController = VideoController(
-      _player,
-      configuration: const VideoControllerConfiguration(
-        enableHardwareAcceleration: true,
-        androidAttachSurfaceAfterVideoParameters: true,
-      ),
-    );
-
-    StorageService.instance.getSubtitleFontSize().then((size) {
-      if (mounted) setState(() => _subtitleFontSize = size);
+    StorageService.instance.getSubtitleFontSize(defaultSize: 42.0).then((size) {
+      if (mounted) setState(() => _subtitleFontSize = size.clamp(28.0, 68.0));
     });
 
     _initPlayerListenersAndOpen();
   }
 
-  void _configureHardwareAndBuffer() {
+  void _createPlayerAndController() {
+    _surfaceAttachedForCurrentPlayer = false;
+    final expectedEpoch = _playerEpoch;
+    final player = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 16 * 1024 * 1024,
+      ),
+    );
+    _configureHardwareAndBuffer(player);
+    _player = player;
+    final controller = VideoController(
+      player,
+      configuration: VideoControllerConfiguration(
+        enableHardwareAcceleration: true,
+        vo: PlayerScreen.isEmulator ? 'mediacodec_embed' : null,
+        hwdec: PlayerScreen.isEmulator ? 'mediacodec' : null,
+      ),
+    );
+    _videoController = controller;
+    _waitForSurfaceAttachAndSyncResume(controller, expectedEpoch);
+  }
+
+  Future<void> _waitForSurfaceAttachAndSyncResume(VideoController controller, int expectedEpoch) async {
     try {
-      final p = (_player.platform as dynamic);
-      p?.setProperty('vd-lavc-threads', '2');
-
-      // Network & Buffer Stability for Android TVs
-      p?.setProperty('demuxer-readahead-secs', '15');
-      p?.setProperty('demuxer-max-back-bytes', '${4 * 1024 * 1024}');
-      p?.setProperty('network-timeout', '25');
-
-      // Downmix audio for stereo TV outputs / OpenSLES
-      p?.setProperty('audio-channels', 'auto-safe');
-
-      // Reconnect & HTTP resilience
-      p?.setProperty(
-        'stream-lavf-o',
-        'reconnect=1,reconnect_on_network_error=1,reconnect_delay_max=10',
-      );
+      final platformCtrl = await controller.platform.future;
+      if (!mounted || expectedEpoch != _playerEpoch) return;
+      final dynamic dyn = platformCtrl;
+      final ValueNotifier<int?>? widNotifier = dyn.wid as ValueNotifier<int?>?;
+      if (widNotifier != null) {
+        if (widNotifier.value == null || widNotifier.value == 0) {
+          final completer = Completer<void>();
+          void onWid() {
+            if (widNotifier.value != null && widNotifier.value != 0 && !completer.isCompleted) {
+              completer.complete();
+            }
+          }
+          widNotifier.addListener(onWid);
+          await completer.future.timeout(const Duration(seconds: 10), onTimeout: () {});
+          try {
+            widNotifier.removeListener(onWid);
+          } catch (_) {}
+        }
+        if (!mounted || expectedEpoch != _playerEpoch) return;
+        // Wait for AndroidVideoController.widListener (which calls player.seek(Duration.zero)) to finish.
+        await dyn.lock.synchronized(() async {});
+      }
     } catch (_) {}
+
+    if (!mounted || expectedEpoch != _playerEpoch) return;
+    _surfaceAttachedForCurrentPlayer = true;
+    debugPrint('[PLAYER_DEBUG] Surface attached & widListener settled (epoch=$expectedEpoch, pendingResume=$_pendingResumePosition)');
+    if (_pendingResumePosition != null && !_isSwitchingStream) {
+      _isResumeSeekDispatched = false;
+      _resumeSeekAttempts = 0;
+      final dur = _player.state.duration;
+      if (dur > Duration.zero) {
+        _checkAndTriggerResumeSeek(dur);
+      }
+    }
+  }
+
+  void _setPlayerPropertySafe(dynamic platform, String key, String value) {
+    try {
+      final res = platform?.setProperty(key, value);
+      if (res is Future) res.catchError((_) {});
+    } catch (_) {}
+  }
+
+  void _configureHardwareAndBuffer(Player player) {
+    final p = player.platform as dynamic;
+    if (p == null) return;
+    _setPlayerPropertySafe(p, 'vd-lavc-threads', '2');
+    _setPlayerPropertySafe(p, 'demuxer-readahead-secs', '30');
+    _setPlayerPropertySafe(p, 'demuxer-max-bytes', '${32 * 1024 * 1024}');
+    _setPlayerPropertySafe(p, 'demuxer-max-back-bytes', '${8 * 1024 * 1024}');
+    _setPlayerPropertySafe(p, 'network-timeout', '45');
+    _setPlayerPropertySafe(p, 'audio-channels', 'auto-safe');
+    _setPlayerPropertySafe(
+      p,
+      'demuxer-lavf-o',
+      'reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=4xx,5xx,reconnect_delay_max=10',
+    );
+    _setPlayerPropertySafe(
+      p,
+      'stream-lavf-o',
+      'reconnect=1,reconnect_on_network_error=1,reconnect_delay_max=10',
+    );
   }
 
   void _startPlaybackWatchdog() {
@@ -259,48 +332,72 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _playbackWatchdogTimer = null;
   }
 
-  Future<void> _checkAndTriggerResumeSeek() async {
-    if (_pendingResumePosition == null || _isSeekingToResume || _isSwitchingStream) return;
-    if (_player.state.duration <= Duration.zero) return;
+  void _checkAndTriggerResumeSeek(Duration dur) {
+    if (_pendingResumePosition == null || _isResumeSeekDispatched || _isSwitchingStream) return;
+    if (!_surfaceAttachedForCurrentPlayer) return;
+    if (dur <= Duration.zero) return;
 
     final target = _pendingResumePosition!;
-    final pos = _player.state.position;
-    final diffSec = (pos - target).inSeconds.abs();
-
-    if (diffSec <= 5) {
-      debugPrint('[PLAYER_DEBUG] Resume confirmed: pos=$pos is within 5s of target=$target. Calling _player.play()');
+    if (target <= Duration.zero || target >= dur) {
       _pendingResumePosition = null;
-      _isSeekingToResume = false;
+      _isResumeSeekDispatched = false;
       _resumeSeekAttempts = 0;
-      if (mounted) setState(() => _isBuffering = false);
-      await _player.play();
-      _hudController.triggerInfo('Resumed from ${_formatDuration(target.inSeconds)}');
-      _autoSelectTamilAudio(_player.state.tracks.audio);
-      _mergeEmbeddedSubtitles();
-    } else if (_resumeSeekAttempts < 3) {
-      _isSeekingToResume = true;
-      _resumeSeekAttempts++;
-      debugPrint('[PLAYER_DEBUG] Triggering seek attempt #$_resumeSeekAttempts to $target (pos=$pos, dur=${_player.state.duration})');
-      try {
-        await _player.seek(target);
-        await _player.play();
-        debugPrint('[PLAYER_DEBUG] Seek dispatched successfully');
-      } catch (e) {
-        debugPrint('[PLAYER_DEBUG] Seek error: $e');
-      } finally {
-        _isSeekingToResume = false;
-      }
-    } else if (_resumeSeekAttempts >= 3 && pos.inSeconds >= 10) {
-      debugPrint('[PLAYER_DEBUG] Max seek attempts (3) exceeded, playback at $pos. Abandoning pending target $target');
-      _pendingResumePosition = null;
-      _isSeekingToResume = false;
-      if (mounted) setState(() => _isBuffering = false);
-      _autoSelectTamilAudio(_player.state.tracks.audio);
-      _mergeEmbeddedSubtitles();
+      return;
     }
+
+    final pos = _player.state.position;
+    if ((pos - target).inSeconds.abs() <= 5) {
+      _finishResume(target, notify: true);
+      return;
+    }
+
+    if (_resumeSeekAttempts >= 4) {
+      debugPrint('[PLAYER_DEBUG] Max resume seek attempts reached at pos=$pos. Clearing pending target $target');
+      _finishResume(null, notify: false);
+      return;
+    }
+
+    _isResumeSeekDispatched = true;
+    _resumeSeekAttempts++;
+    final expectedEpoch = _playerEpoch;
+    debugPrint('[PLAYER_DEBUG] Triggering seek attempt #$_resumeSeekAttempts to $target (pos=$pos, dur=$dur)');
+    _player.seek(target).catchError((e) {
+      debugPrint('[PLAYER_DEBUG] Seek error: $e');
+    });
+
+    _resumeSafetyTimer?.cancel();
+    _resumeSafetyTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (!mounted || expectedEpoch != _playerEpoch) return;
+      if (_pendingResumePosition == null) return;
+      _isResumeSeekDispatched = false;
+      final currentDur = _player.state.duration;
+      if (_resumeSeekAttempts >= 4) {
+        _finishResume(null, notify: false);
+      } else if (currentDur > Duration.zero) {
+        _checkAndTriggerResumeSeek(currentDur);
+      }
+    });
+  }
+
+  void _finishResume(Duration? target, {required bool notify}) {
+    _resumeSafetyTimer?.cancel();
+    _pendingResumePosition = null;
+    _isResumeSeekDispatched = false;
+    _resumeSeekAttempts = 0;
+    if (mounted && _isBuffering && !_player.state.buffering) {
+      setState(() => _isBuffering = false);
+    }
+    if (notify && target != null) {
+      _hudController.triggerInfo('Resumed from ${_formatDuration(target.inSeconds)}');
+    }
+    _autoSelectTamilAudio(_player.state.tracks.audio);
+    _mergeEmbeddedSubtitles();
   }
 
   Future<void> _initPlayerListenersAndOpen() async {
+    final activeEpoch = _playerEpoch;
+    final activePlayer = _player;
+
     if (_pendingResumePosition == null && (widget.imdbId.isNotEmpty || (widget.tmdbId != null && widget.tmdbId! > 0))) {
       try {
         debugPrint('[PLAYER_DEBUG] Querying StorageService: imdbId="${widget.imdbId}", tmdbId=${widget.tmdbId}');
@@ -308,6 +405,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           widget.imdbId,
           tmdbId: widget.tmdbId,
         );
+        if (!mounted || activeEpoch != _playerEpoch) return;
         debugPrint('[PLAYER_DEBUG] StorageService result: found=${entry != null}, pos=${entry?.positionMs}ms, progress=${entry?.progress}, isTv=${entry?.isTv}, s=${entry?.season}, e=${entry?.episode}');
         if (entry != null && entry.progress < 0.92 && entry.positionMs >= 10000) {
           if (!entry.isTv || (entry.season == _currentSeason && entry.episode == _currentEpisode)) {
@@ -327,29 +425,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
         season: _currentSeason,
         episode: _currentEpisode,
       );
+      if (!mounted || activeEpoch != _playerEpoch) return;
       _subtitleDelaySeconds = savedDelay;
+      if (savedDelay != 0.0) {
+        _setPlayerPropertySafe(activePlayer.platform, 'sub-delay', savedDelay.toStringAsFixed(3));
+      }
       debugPrint('[PLAYER_DEBUG] Loaded subtitle delay: ${savedDelay}s');
     } catch (e) {
       debugPrint('[PLAYER_DEBUG] Subtitle delay load error: $e');
     }
 
     _subscriptions.add(
-      _player.stream.position.listen((pos) async {
-        if (_isSwitchingStream) return;
-        if (_player.state.duration > Duration.zero) {
+      activePlayer.stream.position.listen((pos) {
+        if (!mounted || activeEpoch != _playerEpoch || _isSwitchingStream) return;
+        final dur = activePlayer.state.duration;
+        if (pos > Duration.zero) {
           _cancelPlaybackWatchdog();
-          if (_isBuffering && !_player.state.buffering && mounted && _pendingResumePosition == null) {
+        }
+        if (dur > Duration.zero) {
+          if (_isBuffering && !activePlayer.state.buffering && _pendingResumePosition == null) {
             setState(() => _isBuffering = false);
           }
-          if (_pendingResumePosition != null) {
-            _checkAndTriggerResumeSeek();
+          if (_pendingResumePosition != null && _surfaceAttachedForCurrentPlayer) {
+            if (!_isResumeSeekDispatched) {
+              _checkAndTriggerResumeSeek(dur);
+            } else if ((pos - _pendingResumePosition!).inSeconds.abs() <= 5) {
+              _finishResume(_pendingResumePosition, notify: true);
+            }
           }
         }
 
         if (_pendingResumePosition != null || pos.inSeconds != _lastLoggedPositionSecond) {
           _lastLoggedPositionSecond = pos.inSeconds;
           if (_pendingResumePosition != null || pos.inSeconds % 10 == 0) {
-            debugPrint('[PLAYER_DEBUG] pos: ${_formatDuration(pos.inSeconds)} / ${_formatDuration(_player.state.duration.inSeconds)} (pendingResume=$_pendingResumePosition, buf=${_player.state.buffering})');
+            debugPrint('[PLAYER_DEBUG] pos: ${_formatDuration(pos.inSeconds)} / ${_formatDuration(dur.inSeconds)} (pendingResume=$_pendingResumePosition, buf=${activePlayer.state.buffering})');
           }
         }
 
@@ -359,33 +468,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }),
     );
     _subscriptions.add(
-      _player.stream.duration.listen((dur) {
+      activePlayer.stream.duration.listen((dur) {
+        if (!mounted || activeEpoch != _playerEpoch) return;
         debugPrint('[PLAYER_DEBUG] Duration updated: $dur');
         _durationNotifier.value = dur;
         if (dur > Duration.zero && _isSwitchingStream) {
           debugPrint('[PLAYER_DEBUG] New stream duration detected ($dur). Clearing _isSwitchingStream');
           _isSwitchingStream = false;
         }
-        if (dur > Duration.zero && _pendingResumePosition != null) {
-          Future.delayed(const Duration(milliseconds: 300), () {
-            if (mounted && _pendingResumePosition != null && !_isSeekingToResume && !_isSwitchingStream) {
-              _checkAndTriggerResumeSeek();
-            }
-          });
+        if (dur > Duration.zero && _pendingResumePosition != null && !_isResumeSeekDispatched && !_isSwitchingStream) {
+          _checkAndTriggerResumeSeek(dur);
         }
       }),
     );
     _subscriptions.add(
-      _player.stream.buffer.listen((buf) {
+      activePlayer.stream.buffer.listen((buf) {
+        if (!mounted || activeEpoch != _playerEpoch) return;
         if (_showOsd) {
           _bufferNotifier.value = buf;
         }
       }),
     );
     _subscriptions.add(
-      _player.stream.playing.listen((playing) {
+      activePlayer.stream.playing.listen((playing) {
+        if (!mounted || activeEpoch != _playerEpoch) return;
         debugPrint('[PLAYER_DEBUG] Playing state changed: $playing');
-        if (mounted && _isPlaying != playing) {
+        if (_isPlaying != playing) {
           setState(() => _isPlaying = playing);
           if (!playing) {
             _cancelPlaybackWatchdog();
@@ -394,19 +502,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }),
     );
     _subscriptions.add(
-      _player.stream.buffering.listen((buffering) {
+      activePlayer.stream.buffering.listen((buffering) {
+        if (!mounted || activeEpoch != _playerEpoch) return;
         debugPrint('[PLAYER_DEBUG] Buffering state changed: $buffering');
-        if (mounted && _isBuffering != buffering) {
+        if (_isBuffering != buffering) {
           setState(() => _isBuffering = buffering);
         }
       }),
     );
     _subscriptions.add(
-      _player.stream.completed.listen((completed) {
-        final dur = _player.state.duration;
-        final pos = _player.state.position;
+      activePlayer.stream.completed.listen((completed) {
+        if (!completed || !mounted || activeEpoch != _playerEpoch || _isSwitchingStream) return;
+        final dur = activePlayer.state.duration;
+        final pos = activePlayer.state.position;
         debugPrint('[PLAYER_DEBUG] Completed event: completed=$completed, pos=$pos, dur=$dur, isSwitching=$_isSwitchingStream');
-        if (!completed || !mounted || _isSwitchingStream) return;
         if (dur > const Duration(seconds: 30) && pos >= dur - const Duration(seconds: 20)) {
           debugPrint('[PLAYER_DEBUG] Legitimate end of media reached. Marking completed.');
           if (widget.imdbId.isNotEmpty || (widget.tmdbId != null && widget.tmdbId! > 0)) {
@@ -438,17 +547,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }),
     );
     _subscriptions.add(
-      _player.stream.error.listen((err) {
+      activePlayer.stream.error.listen((err) {
+        if (!mounted || activeEpoch != _playerEpoch || err.isEmpty) return;
         debugPrint('[PLAYER_DEBUG] Player error: $err');
-        if (mounted && err.isNotEmpty) {
-          _handlePlaybackFailure(err);
-        }
+        _errorDebounceTimer?.cancel();
+        _errorDebounceTimer = Timer(const Duration(milliseconds: 3500), () {
+          if (!mounted || activeEpoch != _playerEpoch || _isSwitchingStream) return;
+          if (!activePlayer.state.playing && activePlayer.state.buffering) {
+            _handlePlaybackFailure(err);
+          }
+        });
       }),
     );
     _subscriptions.add(
-      _player.stream.tracks.listen((tracks) {
+      activePlayer.stream.tracks.listen((tracks) {
+        if (!mounted || activeEpoch != _playerEpoch) return;
         debugPrint('[PLAYER_DEBUG] Tracks discovered: audio=${tracks.audio.length}, sub=${tracks.subtitle.length}');
-        if (_isSwitchingStream || _isSeekingToResume || _pendingResumePosition != null) return;
+        if (_isSwitchingStream || _isResumeSeekDispatched || _pendingResumePosition != null) return;
         _autoSelectTamilAudio(tracks.audio);
         _mergeEmbeddedSubtitles();
       }),
@@ -458,28 +573,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _startPlaybackWatchdog();
       _tamilAudioSelectedForCurrentMedia = false;
       _userManuallySelectedSubtitle = false;
+      _userManuallySelectedAudio = false;
       debugPrint('[PLAYER_DEBUG] Opening stream: url=${_currentStreamUrl.split("?").first}, resumeTarget=$_pendingResumePosition');
-      await _player.open(
+      await activePlayer.open(
         Media(
           _currentStreamUrl,
           httpHeaders: _requestHeaders,
         ),
         play: true,
       );
-      await _player.play();
+      if (!mounted || activeEpoch != _playerEpoch) return;
       debugPrint('[PLAYER_DEBUG] _player.open returned successfully');
     } catch (e) {
       debugPrint('[PLAYER_DEBUG] _player.open exception: $e');
-      if (mounted) {
+      if (mounted && activeEpoch == _playerEpoch) {
         await _handlePlaybackFailure(e.toString());
       }
+      return;
     }
 
+    if (!mounted || activeEpoch != _playerEpoch) return;
     _loadSubtitlesAsync();
+    _progressSaveTimer?.cancel();
     _progressSaveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _mainFocusNode.requestFocus();
+      if (mounted && activeEpoch == _playerEpoch) _mainFocusNode.requestFocus();
     });
   }
 
@@ -573,8 +692,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           tracks = await ApiClient.instance.getSubtitles(
             widget.mediaType,
             widget.imdbId,
-            season: widget.season,
-            episode: widget.episode,
+            season: _currentSeason,
+            episode: _currentEpisode,
           );
         } catch (_) {}
       }
@@ -644,16 +763,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
         );
       }
       if (_subtitleDelaySeconds != 0.0) {
-        try {
-          (_player.platform as dynamic).setProperty('sub-delay', _subtitleDelaySeconds.toString());
-        } catch (_) {}
+        _setPlayerPropertySafe(_player.platform, 'sub-delay', _subtitleDelaySeconds.toStringAsFixed(3));
       }
-      _hudController.triggerSubtitle('Subtitles: ${target.label}');
+      if (mounted) {
+        _hudController.triggerSubtitle('Subtitles: ${target.label}');
+      }
     } catch (_) {}
   }
 
   void _saveProgress() {
-    if (_isSeekingToResume || _isSwitchingStream) {
+    if (_pendingResumePosition != null || _isResumeSeekDispatched || _isSwitchingStream) {
       debugPrint('[PLAYER_DEBUG] _saveProgress skipped: currently seeking to resume position or switching stream');
       return;
     }
@@ -686,11 +805,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (progress >= 0.92) {
         debugPrint('[PLAYER_DEBUG] _saveProgress: markCompleted (progress=${(progress * 100).toStringAsFixed(1)}%)');
         StorageService.instance.markCompleted(entry);
-      } else if (posMs >= 15000) {
+      } else if (posMs >= 10000) {
         debugPrint('[PLAYER_DEBUG] _saveProgress: saved posMs=$posMs (${_formatDuration(posMs ~/ 1000)}), durMs=$durMs, playing=${_player.state.playing}');
         StorageService.instance.saveContinueWatching(entry);
       } else {
-        debugPrint('[PLAYER_DEBUG] _saveProgress skipped: posMs=$posMs < 15000ms');
+        debugPrint('[PLAYER_DEBUG] _saveProgress skipped: posMs=$posMs < 10000ms');
       }
     } else {
       debugPrint('[PLAYER_DEBUG] _saveProgress skipped: durMs=$durMs <= 30000ms or invalid id');
@@ -729,23 +848,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _autoSelectTamilAudio(List<AudioTrack> tracks) async {
-    if (_tamilAudioSelectedForCurrentMedia || tracks.isEmpty) return;
+    if (_tamilAudioSelectedForCurrentMedia || _userManuallySelectedAudio || tracks.isEmpty) return;
+    final activeEpoch = _playerEpoch;
     final prefLang = await AppSettingsService.instance.getPreferredAudioLanguage();
-    final prefClean = prefLang.toLowerCase();
+    if (!mounted || activeEpoch != _playerEpoch || _tamilAudioSelectedForCurrentMedia || _userManuallySelectedAudio) return;
+    final prefClean = prefLang.trim().toLowerCase();
+    if (prefClean.isEmpty) return;
 
     for (final track in tracks) {
-      final lang = track.language?.toLowerCase() ?? '';
-      final title = track.title?.toLowerCase() ?? '';
-      if (lang == prefClean ||
-          lang.startsWith(prefClean.substring(0, prefClean.length >= 2 ? 2 : prefClean.length)) ||
-          lang.contains(prefClean) ||
-          title.contains(prefClean) ||
-          title.contains('[$prefClean]') ||
-          title.contains('($prefClean)')) {
+      if (track.id == 'no' || track.id == 'auto') continue;
+      final lang = track.language?.trim().toLowerCase() ?? '';
+      final title = track.title?.trim().toLowerCase() ?? '';
+      final matches = lang == prefClean ||
+          (prefClean.length >= 3 && lang == prefClean.substring(0, 3)) ||
+          (prefClean.length >= 2 && lang == prefClean.substring(0, 2)) ||
+          title.contains(prefClean);
+      if (matches) {
+        _tamilAudioSelectedForCurrentMedia = true;
         if (_player.state.track.audio.id != track.id) {
           _player.setAudioTrack(track);
         }
-        _tamilAudioSelectedForCurrentMedia = true;
         _hudController.triggerInfo('Audio: $prefLang');
         break;
       }
@@ -791,6 +913,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         key == LogicalKeyboardKey.mediaPlay ||
         key == LogicalKeyboardKey.mediaPause) {
       if (event is KeyRepeatEvent) return KeyEventResult.handled;
+      if (_showOsd) _resetOsdTimer();
       if (key == LogicalKeyboardKey.mediaPlay) {
         _player.play();
         _hudController.triggerPlay();
@@ -798,7 +921,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _player.pause();
         _hudController.triggerPause();
       } else {
-        final wasPlaying = _isPlaying;
+        final wasPlaying = _player.state.playing;
         _player.playOrPause();
         if (wasPlaying) {
           _hudController.triggerPause();
@@ -817,19 +940,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }
 
-    // D-Pad Left / Right seeks -10s / +10s
-    if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.mediaRewind) {
-      if (!_showOsd) {
-        _seekDelta(-1);
-        return KeyEventResult.handled;
-      }
+    // D-Pad Left / Right seeks -10s / +10s (media rewind/ff work even with OSD open)
+    if (key == LogicalKeyboardKey.mediaRewind ||
+        (key == LogicalKeyboardKey.arrowLeft && !_showOsd)) {
+      if (_showOsd) _resetOsdTimer();
+      _seekDelta(-1);
+      return KeyEventResult.handled;
     }
 
-    if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.mediaFastForward) {
-      if (!_showOsd) {
-        _seekDelta(1);
-        return KeyEventResult.handled;
-      }
+    if (key == LogicalKeyboardKey.mediaFastForward ||
+        (key == LogicalKeyboardKey.arrowRight && !_showOsd)) {
+      if (_showOsd) _resetOsdTimer();
+      _seekDelta(1);
+      return KeyEventResult.handled;
     }
 
     return KeyEventResult.ignored;
@@ -854,7 +977,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
 
     _seekCommitTimer?.cancel();
+    final expectedEpoch = _playerEpoch;
     _seekCommitTimer = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted || expectedEpoch != _playerEpoch) return;
       if (_pendingSeekPosition != null) {
         _player.seek(_pendingSeekPosition!);
         _pendingSeekPosition = null;
@@ -952,7 +1077,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _showAudioDialog() async {
     _hideOsdControls();
-    final tracks = _player.state.tracks.audio;
+    final tracks = _player.state.tracks.audio
+        .where((t) => t.id != 'no' && t.id != 'auto')
+        .toList();
     final currentTrack = _player.state.track.audio;
 
     final selected = await AudioPickerDialog.show(
@@ -962,9 +1089,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
 
     if (selected != null && mounted) {
+      _userManuallySelectedAudio = true;
       if (_player.state.track.audio.id != selected.id) {
         await _player.setAudioTrack(selected);
-        _hudController.triggerInfo('Audio: ${AudioPickerDialog.formatAudioTrackLabel(selected)}');
+        if (mounted) {
+          _hudController.triggerInfo('Audio: ${AudioPickerDialog.formatAudioTrackLabel(selected)}');
+        }
       }
     }
     if (mounted) {
@@ -1154,45 +1284,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_isSwitchingStream) return;
     _isSwitchingStream = true;
     final pos = preservePosition ? _player.state.position : Duration.zero;
-    final resumeTarget = pos > const Duration(seconds: 5) ? pos : _pendingResumePosition;
+    final resumeTarget = preservePosition
+        ? (pos > const Duration(seconds: 5) ? pos : _pendingResumePosition)
+        : null;
 
     debugPrint('[PLAYER_DEBUG] _switchStream (recreating player): newStream=${stream.quality} (${stream.provider}), preservePosition=$preservePosition, currentPos=$pos, resumeTarget=$resumeTarget');
 
-    if (pos > const Duration(seconds: 5)) {
+    if (preservePosition && pos > const Duration(seconds: 5)) {
       _saveProgress();
     }
 
     _playbackWatchdogTimer?.cancel();
     _progressSaveTimer?.cancel();
+    _seekCommitTimer?.cancel();
+    _resumeSafetyTimer?.cancel();
+    _errorDebounceTimer?.cancel();
+    _pendingSeekPosition = null;
+    _accumulatedSeekDelta = 0;
     for (final sub in _subscriptions) {
       sub.cancel();
     }
     _subscriptions.clear();
 
     final oldPlayer = _player;
+    _playerEpoch++;
+
+    if (!mounted) {
+      _isSwitchingStream = false;
+      return;
+    }
+
     try {
-      await oldPlayer.stop();
-      await oldPlayer.dispose();
-    } catch (_) {}
+      _createPlayerAndController();
 
-    if (!mounted) return;
-
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 16 * 1024 * 1024,
-      ),
-    );
-    _configureHardwareAndBuffer();
-
-    _videoController = VideoController(
-      _player,
-      configuration: const VideoControllerConfiguration(
-        enableHardwareAcceleration: true,
-        androidAttachSurfaceAfterVideoParameters: true,
-      ),
-    );
-
-    if (mounted) {
       setState(() {
         _currentStreamUrl = stream.url;
         _currentQuality = stream.quality;
@@ -1201,27 +1325,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _errorMessage = null;
         _isBuffering = true;
         _pendingResumePosition = resumeTarget;
-        _isSeekingToResume = false;
+        _isResumeSeekDispatched = false;
         _resumeSeekAttempts = 0;
-        _isSwitchingStream = false;
         _tamilAudioSelectedForCurrentMedia = false;
+        _userManuallySelectedAudio = false;
         _userManuallySelectedSubtitle = false;
         _selectedSubtitle = null;
         _subtitles.clear();
       });
-    }
 
-    _initPlayerListenersAndOpen();
-    _hudController.triggerInfo('Playing: ${stream.quality} (${stream.provider})');
+      // Dispose the previous player only after the frame swaps Video's ValueKey(_videoController).
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        oldPlayer.stop().catchError((_) {}).whenComplete(() {
+          oldPlayer.dispose().catchError((_) {});
+        });
+      });
+
+      await _initPlayerListenersAndOpen();
+      if (mounted) {
+        _hudController.triggerInfo('Playing: ${stream.quality} (${stream.provider})');
+      }
+    } finally {
+      _isSwitchingStream = false;
+    }
   }
 
   Future<void> _loadDrawerSeasonEpisodes([int? seasonNum]) async {
     final targetSeason = seasonNum ?? _currentSeason ?? 1;
-    if (mounted) {
-      setState(() {
-        _currentSeason = targetSeason;
-      });
-    }
     try {
       int? tmdbId = widget.tmdbId;
       if ((tmdbId == null || tmdbId == 0) && widget.imdbId.isNotEmpty) {
@@ -1288,21 +1418,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _isLoadingDrawerEpisodeStreams = false;
     });
 
-    if (selectedStream != null) {
+    if (selectedStream != null || newStreams.isNotEmpty) {
+      if (_player.state.position > const Duration(seconds: 5)) {
+        _saveProgress();
+      }
+      final nextStream = selectedStream ?? newStreams.first;
       _currentSeason = seasonNum;
       _currentEpisode = epNum;
-      _availableStreams = newStreams.isNotEmpty ? newStreams : [selectedStream];
+      _pendingResumePosition = null;
+      _availableStreams = newStreams.isNotEmpty ? newStreams : [nextStream];
       _failedStreamUrls.clear();
       _hudController.triggerInfo('Playing S${seasonNum}E$epNum: ${episode.name}');
-      await _switchStream(selectedStream, preservePosition: false);
-      _probeUnprobedAvailableStreams();
-    } else if (newStreams.isNotEmpty) {
-      _currentSeason = seasonNum;
-      _currentEpisode = epNum;
-      _availableStreams = newStreams;
-      _failedStreamUrls.clear();
-      _hudController.triggerInfo('Playing S${seasonNum}E$epNum: ${episode.name}');
-      await _switchStream(newStreams.first, preservePosition: false);
+      await _switchStream(nextStream, preservePosition: false);
       _probeUnprobedAvailableStreams();
     } else {
       _hudController.triggerInfo('No streams available for S${seasonNum}E$epNum');
@@ -1329,6 +1456,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _progressSaveTimer?.cancel();
     _seekCommitTimer?.cancel();
     _playbackWatchdogTimer?.cancel();
+    _resumeSafetyTimer?.cancel();
+    _errorDebounceTimer?.cancel();
 
     for (final sub in _subscriptions) {
       sub.cancel();
@@ -1337,12 +1466,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _drawerSseSubscription?.cancel();
     _drawerOrchestrator?.cancel();
 
-    _saveProgress();
+    if (!_isExiting) {
+      _saveProgress();
+      _player.stop().catchError((_) {});
+    }
+    _player.dispose().catchError((_) {});
 
-    // Critical Hardware Guardrail for Amlogic & TV Decoders:
-    _player.stop();
-    _player.dispose();
-
+    _backButtonFocus.dispose();
     _mainFocusNode.dispose();
     _playPauseButtonFocus.dispose();
     _subtitlesButtonFocus.dispose();
@@ -1406,7 +1536,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
 
               // Buffering indicator
-              if (_isBuffering && !_showOsd)
+              if (_isBuffering && !_showOsd && _errorMessage == null)
                 const Center(
                   child: CircularProgressIndicator(color: TVTheme.primary, strokeWidth: 3),
                 ),
@@ -1415,15 +1545,41 @@ class _PlayerScreenState extends State<PlayerScreen> {
               if (_errorMessage != null)
                 Center(
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
                     decoration: BoxDecoration(
                       color: Colors.black87,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: TVTheme.primary),
                     ),
-                    child: Text(
-                      _errorMessage!,
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _errorMessage!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                        const SizedBox(height: 18),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TvFocusButton(
+                              label: 'Switch Source',
+                              icon: Icons.tune_rounded,
+                              autofocus: true,
+                              onPressed: _showSourcesDialog,
+                            ),
+                            const SizedBox(width: 14),
+                            TvFocusButton(
+                              label: 'Back',
+                              icon: Icons.arrow_back_rounded,
+                              isPrimary: false,
+                              onPressed: _exitPlayer,
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1455,7 +1611,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Row(
               children: [
                 IconButton(
-                  focusNode: FocusNode(canRequestFocus: false),
+                  focusNode: _backButtonFocus,
                   onPressed: _exitPlayer,
                   icon: const Icon(Icons.arrow_back, color: Colors.white, size: 28),
                 ),
@@ -1476,7 +1632,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '$_currentProvider • $_currentQuality${widget.season != null ? " • S${widget.season}E${widget.episode}" : ""}',
+                        '$_currentProvider • $_currentQuality${widget.mediaType == 'tv' && _currentSeason != null ? " • S${_currentSeason}E${_currentEpisode ?? 1}" : ""}',
                         style: const TextStyle(fontSize: 13, color: TVTheme.textSecondary),
                       ),
                     ],
@@ -1547,7 +1703,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   nextFocus: _subtitlesButtonFocus,
                   onPressed: () {
                     _resetOsdTimer();
+                    final wasPlaying = _player.state.playing;
                     _player.playOrPause();
+                    if (wasPlaying) {
+                      _hudController.triggerPause();
+                    } else {
+                      _hudController.triggerPlay();
+                    }
                   },
                 ),
                 const SizedBox(width: 24),
@@ -1620,14 +1782,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       focusNode: focusNode,
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent) {
-          if (event.logicalKey == LogicalKeyboardKey.arrowRight && nextFocus != null) {
+          if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
             _resetOsdTimer();
-            nextFocus.requestFocus();
+            nextFocus?.requestFocus();
             return KeyEventResult.handled;
           }
-          if (event.logicalKey == LogicalKeyboardKey.arrowLeft && prevFocus != null) {
+          if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
             _resetOsdTimer();
-            prevFocus.requestFocus();
+            prevFocus?.requestFocus();
             return KeyEventResult.handled;
           }
           if (event.logicalKey == LogicalKeyboardKey.arrowDown || event.logicalKey == LogicalKeyboardKey.arrowUp) {

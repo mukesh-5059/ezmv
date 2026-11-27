@@ -30,6 +30,7 @@ void main() async {
   ]);
   initTvMemory();
   MediaKit.ensureInitialized();
+  await PlayerScreen.detectEmulator();
   await StorageService.instance.ensureCompletedLoaded();
   final savedUrl = await StorageService.instance.getApiBaseUrl();
   if (savedUrl != null && savedUrl.isNotEmpty) {

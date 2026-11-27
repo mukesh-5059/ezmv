@@ -132,6 +132,10 @@ class _StreamSelectorDialogState extends State<_StreamSelectorDialog> {
     });
 
     final orchestrator = await SourceOrchestrator.createRemoteOrchestrator();
+    if (!mounted) {
+      orchestrator.cancel();
+      return;
+    }
     _orchestrator = orchestrator;
     final target = MediaScrapeTarget(
       imdbId: widget.imdbId ?? '',
@@ -599,6 +603,7 @@ class _StreamSelectorDialogState extends State<_StreamSelectorDialog> {
                 alignment: Alignment.centerRight,
                 child: TextButton(
                   focusNode: _cancelFocus,
+                  autofocus: true,
                   onPressed: () => Navigator.of(context).pop(null),
                   child: const Text('Cancel', style: TextStyle(color: TVTheme.textMuted)),
                 ),

@@ -321,14 +321,18 @@ class _DetailsScreenState extends State<DetailsScreen> {
   }
 
   void _playEpisode(TvEpisode episode) async {
+    if (_isLaunchingPlayer) return;
     final showTitle = _details?.title ?? widget.initialMovie?.title ?? 'TV Show';
     final epTitle = '$showTitle S${_selectedSeasonNumber}E${episode.episodeNumber}: ${episode.name}';
+    final effectiveImdbId = (_details?.imdbId != null && _details!.imdbId.isNotEmpty)
+        ? _details!.imdbId
+        : widget.imdbId;
     List<StreamSource> loadedStreams = [];
     final genreList = (_details?.genres ?? widget.initialMovie?.genres ?? []).map((g) => g.name).toList();
     final selected = await StreamSelector.showModal(
       context: context,
       title: epTitle,
-      imdbId: widget.imdbId,
+      imdbId: effectiveImdbId,
       mediaType: 'tv',
       season: _selectedSeasonNumber,
       episode: episode.episodeNumber,

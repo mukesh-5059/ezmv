@@ -290,10 +290,10 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
         .fold<int>(1, (prev, elem) => elem > prev ? elem : prev);
     _currentBatch = maxExisting;
 
-    _initOrchestrator();
-
     if (_availableStreams.isEmpty && widget.imdbId.isNotEmpty) {
       _loadSources();
+    } else {
+      _initOrchestrator();
     }
   }
 
@@ -380,7 +380,6 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
       widget.onStreamsDiscovered?.call(combined);
     } else {
       setState(() {
-        _currentBatch = nextBatch;
         _isScrapingMore = false;
       });
     }
@@ -442,7 +441,9 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
               onTap: () => setState(() => _selectedTab = 0),
               onRight: () => _failedTabFocusNode.requestFocus(),
               onUp: () => _autoSwitchFocusNode.requestFocus(),
-              onDown: () => _firstStreamFocusNode.requestFocus(),
+              onDown: () {
+                if (_firstStreamFocusNode.context != null) _firstStreamFocusNode.requestFocus();
+              },
             ),
             const SizedBox(width: 8),
             _TabButton(
@@ -453,7 +454,9 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
               onTap: () => setState(() => _selectedTab = 1),
               onLeft: () => _streamsTabFocusNode.requestFocus(),
               onUp: () => _autoSwitchFocusNode.requestFocus(),
-              onDown: () => _firstStreamFocusNode.requestFocus(),
+              onDown: () {
+                if (_firstStreamFocusNode.context != null) _firstStreamFocusNode.requestFocus();
+              },
             ),
           ],
         ),
@@ -499,7 +502,7 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
                     ),
                   ),
                 )
-              : displayedStreams.isEmpty
+              : (displayedStreams.isEmpty && !(_selectedTab == 0 && (_currentBatch < _totalBatches || _isScrapingMore)))
                   ? Center(
                       child: Text(
                         _selectedTab == 0 ? 'No active streams found' : 'No failed streams',
@@ -521,12 +524,13 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
                         }
                         final s = displayedStreams[idx];
                         final isSelected = s.url == widget.currentStreamUrl;
+                        final hasCurrentInList = displayedStreams.any((item) => item.url == widget.currentStreamUrl);
                         final hasScrapeMore = _selectedTab == 0 && (_currentBatch < _totalBatches || _isScrapingMore);
                         final isFirst = idx == 0;
                         return _SourceItemTile(
                           stream: s,
                           isSelected: isSelected,
-                          autofocus: isSelected || (isFirst && widget.currentStreamUrl.isEmpty),
+                          autofocus: isSelected || (isFirst && !hasCurrentInList),
                           focusNode: isFirst ? _firstStreamFocusNode : null,
                           isFirst: isFirst,
                           isLast: !hasScrapeMore && idx == displayedStreams.length - 1,
@@ -628,10 +632,12 @@ class _AutoSwitchRowState extends State<_AutoSwitchRow> {
                     ),
                   ),
                 ),
-                Switch(
-                  value: widget.enabled,
-                  activeThumbColor: TVTheme.primary,
-                  onChanged: widget.onChanged,
+                ExcludeFocus(
+                  child: Switch(
+                    value: widget.enabled,
+                    activeThumbColor: TVTheme.primary,
+                    onChanged: widget.onChanged,
+                  ),
                 ),
               ],
             ),
@@ -1292,7 +1298,11 @@ class _EpisodesPickerDialogState extends State<EpisodesPickerDialog> {
 
                         return _DialogTile(
                           focusNode: idx == 0 ? _firstEpisodeFocusNode : null,
-                          autofocus: isPlayingThis || (idx == 0 && widget.currentEpisode == null),
+                          autofocus: isPlayingThis ||
+                              (idx == 0 &&
+                                  !episodes.any((e) =>
+                                      e.episodeNumber == widget.currentEpisode &&
+                                      _selectedSeason == widget.currentSeason)),
                           label: 'E${ep.episodeNumber}: ${ep.name}',
                           subtitle: subtitleParts.isNotEmpty ? subtitleParts.join(' • ') : null,
                           isSelected: isPlayingThis,
