@@ -69,6 +69,6 @@
 video::cue {
   background-color: rgba(7, 8, 11, 0.82);
   color: #FFFFFF;
-  font-size: var(--ezmv-sub-size, 1.1rem);
+  font-size: var(--ezmv-sub-size, 22px);
   line-height: 1.35;
 }

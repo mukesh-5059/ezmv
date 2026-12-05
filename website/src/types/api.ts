@@ -276,6 +276,6 @@ export interface AppSettings {
   preferredQuality: 'Auto' | '4K UHD' | '1080p' | '720p';
   preferredAudioLangs: string[];
   preferredSubtitleLang: string;
-  subtitleFontSize: 'small' | 'medium' | 'large';
+  subtitleFontSize: number;
   subtitleDelaySeconds: number;
 }

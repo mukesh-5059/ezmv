@@ -17,6 +17,7 @@ import type {
   TvSeasonResponse,
 } from '../types/api';
 import { loadSettings, normalizeBaseUrl } from './settings';
+import { normalizeAndDedupeSubtitles } from './subtitles';
 
 function baseUrl(): string {
   return loadSettings().apiBaseUrl;
@@ -119,17 +120,48 @@ export const apiClient = {
     return getJson<PersonDetailsResponse>(`/api/v1/actors/${tmdbId}`);
   },
 
-  getSubtitles(
+  async getSubtitles(
     mediaType: MediaType,
     imdbId: string,
     opts?: { season?: number; episode?: number; lang?: string },
   ): Promise<SubtitleTrack[]> {
-    if (!imdbId.startsWith('tt')) return Promise.resolve([]);
-    return getJson<SubtitleTrack[]>(`/api/v1/subtitles/${mediaType}/${imdbId}`, {
-      season: opts?.season,
-      episode: opts?.episode,
-      lang: opts?.lang,
-    });
+    if (!imdbId.startsWith('tt')) return [];
+    let tracks: SubtitleTrack[] = [];
+    try {
+      tracks = await getJson<SubtitleTrack[]>(`/api/v1/subtitles/${mediaType}/${imdbId}`, {
+        season: opts?.season,
+        episode: opts?.episode,
+        lang: opts?.lang,
+      });
+    } catch {
+      tracks = [];
+    }
+
+    if (!tracks.length) {
+      const stremType = mediaType === 'tv' ? 'series' : 'movie';
+      const stremId = mediaType === 'tv' && opts?.season && opts?.episode
+        ? `${imdbId}:${opts.season}:${opts.episode}`
+        : imdbId;
+      try {
+        const res = await fetch(`https://opensubtitles-v3.strem.io/subtitles/${stremType}/${stremId}.json`);
+        if (res.ok) {
+          const data = (await res.json()) as {
+            subtitles?: Array<{ id?: string; url?: string; lang?: string; SubFileName?: string; downloads?: number }>;
+          };
+          tracks = (data.subtitles || [])
+            .filter((s) => Boolean(s.url))
+            .map((s, idx) => ({
+              name: s.SubFileName || s.lang || `Subtitle ${idx + 1}`,
+              language: s.lang || 'Unknown',
+              url: s.url!,
+              popularity: s.downloads || 0,
+            }));
+        }
+      } catch {
+      }
+    }
+
+    return normalizeAndDedupeSubtitles(tracks);
   },
 
   async fetchStreamsSSE(

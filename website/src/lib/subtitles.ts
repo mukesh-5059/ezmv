@@ -1,3 +1,173 @@
+import type { SubtitleTrack } from '../types/api';
+
+const SUBTITLE_LANG_MAP: Record<string, string> = {
+  pob: 'Portuguese (Brazil)',
+  'pt-br': 'Portuguese (Brazil)',
+  'por-br': 'Portuguese (Brazil)',
+  pb: 'Portuguese (Brazil)',
+  zht: 'Chinese (Traditional)',
+  'zh-tw': 'Chinese (Traditional)',
+  'zh-hant': 'Chinese (Traditional)',
+  zhe: 'Chinese (Simplified)',
+  'zh-cn': 'Chinese (Simplified)',
+  'zh-hans': 'Chinese (Simplified)',
+  chi: 'Chinese',
+  zho: 'Chinese',
+  eng: 'English',
+  en: 'English',
+  spa: 'Spanish',
+  es: 'Spanish',
+  spl: 'Spanish (Latin America)',
+  'es-419': 'Spanish (Latin America)',
+  fre: 'French',
+  fra: 'French',
+  fr: 'French',
+  ger: 'German',
+  deu: 'German',
+  de: 'German',
+  ita: 'Italian',
+  it: 'Italian',
+  por: 'Portuguese',
+  pt: 'Portuguese',
+  dut: 'Dutch',
+  nld: 'Dutch',
+  nl: 'Dutch',
+  rum: 'Romanian',
+  ron: 'Romanian',
+  ro: 'Romanian',
+  rus: 'Russian',
+  ru: 'Russian',
+  jpn: 'Japanese',
+  ja: 'Japanese',
+  kor: 'Korean',
+  ko: 'Korean',
+  ara: 'Arabic',
+  ar: 'Arabic',
+  hin: 'Hindi',
+  hi: 'Hindi',
+  tam: 'Tamil',
+  ta: 'Tamil',
+  tel: 'Telugu',
+  te: 'Telugu',
+  mal: 'Malayalam',
+  ml: 'Malayalam',
+  ben: 'Bangla',
+  bn: 'Bangla',
+  tur: 'Turkish',
+  tr: 'Turkish',
+  pol: 'Polish',
+  pl: 'Polish',
+  heb: 'Hebrew',
+  he: 'Hebrew',
+  gre: 'Greek',
+  ell: 'Greek',
+  el: 'Greek',
+  cze: 'Czech',
+  ces: 'Czech',
+  cs: 'Czech',
+  hun: 'Hungarian',
+  hu: 'Hungarian',
+  swe: 'Swedish',
+  sv: 'Swedish',
+  nor: 'Norwegian',
+  nob: 'Norwegian',
+  no: 'Norwegian',
+  dan: 'Danish',
+  da: 'Danish',
+  fin: 'Finnish',
+  fi: 'Finnish',
+  ind: 'Indonesian',
+  id: 'Indonesian',
+  may: 'Malay',
+  msa: 'Malay',
+  ms: 'Malay',
+  vie: 'Vietnamese',
+  vi: 'Vietnamese',
+  tha: 'Thai',
+  th: 'Thai',
+  per: 'Persian',
+  fas: 'Persian',
+  fa: 'Persian',
+  ukr: 'Ukrainian',
+  uk: 'Ukrainian',
+  bul: 'Bulgarian',
+  bg: 'Bulgarian',
+  hrv: 'Croatian',
+  hr: 'Croatian',
+  srp: 'Serbian',
+  scc: 'Serbian',
+  sr: 'Serbian',
+  slv: 'Slovenian',
+  sl: 'Slovenian',
+  slo: 'Slovak',
+  slk: 'Slovak',
+  sk: 'Slovak',
+  est: 'Estonian',
+  et: 'Estonian',
+  bur: 'Burmese',
+  mya: 'Burmese',
+  my: 'Burmese',
+  sin: 'Sinhala',
+  si: 'Sinhala',
+  glg: 'Galician',
+  gl: 'Galician',
+  baq: 'Basque',
+  eus: 'Basque',
+  alb: 'Albanian',
+  sqi: 'Albanian',
+  arm: 'Armenian',
+  hye: 'Armenian',
+  geo: 'Georgian',
+  kat: 'Georgian',
+  ice: 'Icelandic',
+  isl: 'Icelandic',
+  mac: 'Macedonian',
+  mkd: 'Macedonian',
+  mao: 'Maori',
+  mri: 'Maori',
+  tib: 'Tibetan',
+  bod: 'Tibetan',
+  wel: 'Welsh',
+  cym: 'Welsh',
+  und: 'Unknown',
+};
+
+const displayNames = typeof Intl !== 'undefined' && 'DisplayNames' in Intl
+  ? new Intl.DisplayNames(['en'], { type: 'language' })
+  : null;
+
+export function normalizeSubtitleLanguage(raw?: string | null): string {
+  const cleaned = (raw || '').trim();
+  if (!cleaned) return 'Unknown';
+  const key = cleaned.toLowerCase();
+  if (SUBTITLE_LANG_MAP[key]) return SUBTITLE_LANG_MAP[key];
+  const baseTag = key.split(/[-_]/)[0];
+  if (SUBTITLE_LANG_MAP[baseTag]) return SUBTITLE_LANG_MAP[baseTag];
+  if (displayNames && /^[a-z]{2,3}(?:-[a-z0-9]{2,4})*$/i.test(cleaned)) {
+    try {
+      const resolved = displayNames.of(cleaned);
+      if (resolved && resolved.toLowerCase() !== key) return resolved;
+    } catch {
+    }
+  }
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+export function normalizeAndDedupeSubtitles(tracks: SubtitleTrack[]): SubtitleTrack[] {
+  const deduped = new Map<string, SubtitleTrack>();
+  for (const track of tracks) {
+    if (!track.url) continue;
+    const language = normalizeSubtitleLanguage(track.language);
+    const name = (track.name || language).trim();
+    const key = `${language.toLowerCase()}::${name.toLowerCase()}`;
+    const existing = deduped.get(key);
+    if (!existing || (track.popularity || 0) > (existing.popularity || 0)) {
+      deduped.set(key, { ...track, name, language });
+    }
+  }
+  return Array.from(deduped.values()).sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+}
+
 function parseTimestampMs(ts: string): number {
   const clean = ts.trim().replace(',', '.');
   const parts = clean.split(':');

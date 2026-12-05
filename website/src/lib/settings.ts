@@ -3,15 +3,28 @@ import type { AppSettings, DashboardId } from '../types/api';
 export const DEFAULT_API_BASE_URL = 'https://backend-revised.mkdummy2025.workers.dev';
 const SETTINGS_KEY = 'ezmv_web_settings_v1';
 
+export const MIN_SUBTITLE_FONT_SIZE = 14;
+export const MAX_SUBTITLE_FONT_SIZE = 48;
+export const DEFAULT_SUBTITLE_FONT_SIZE = 22;
+
 export const DEFAULT_SETTINGS: AppSettings = {
   apiBaseUrl: DEFAULT_API_BASE_URL,
   activeDashboard: 'tamil',
   preferredQuality: 'Auto',
   preferredAudioLangs: ['Tamil', 'English', 'Japanese'],
   preferredSubtitleLang: 'English',
-  subtitleFontSize: 'medium',
+  subtitleFontSize: DEFAULT_SUBTITLE_FONT_SIZE,
   subtitleDelaySeconds: 0,
 };
+
+function normalizeSubtitleFontSize(val: unknown): number {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return Math.min(MAX_SUBTITLE_FONT_SIZE, Math.max(MIN_SUBTITLE_FONT_SIZE, Math.round(val)));
+  }
+  if (val === 'small') return 18;
+  if (val === 'large') return 28;
+  return DEFAULT_SUBTITLE_FONT_SIZE;
+}
 
 export function loadSettings(): AppSettings {
   try {
@@ -24,7 +37,7 @@ export function loadSettings(): AppSettings {
       preferredQuality: parsed.preferredQuality || 'Auto',
       preferredAudioLangs: Array.isArray(parsed.preferredAudioLangs) ? parsed.preferredAudioLangs : DEFAULT_SETTINGS.preferredAudioLangs,
       preferredSubtitleLang: parsed.preferredSubtitleLang || 'English',
-      subtitleFontSize: parsed.subtitleFontSize || 'medium',
+      subtitleFontSize: normalizeSubtitleFontSize(parsed.subtitleFontSize),
       subtitleDelaySeconds: typeof parsed.subtitleDelaySeconds === 'number' ? parsed.subtitleDelaySeconds : 0,
     };
   } catch {

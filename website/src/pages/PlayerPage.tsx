@@ -33,8 +33,14 @@ import { getCachedMovieSummary } from '../lib/movieCache';
 import { loadSettings } from '../lib/settings';
 import { storage, toMovieSummary } from '../lib/storage';
 import { buildExternalPlayerUrls, rankStreamsForBrowser } from '../lib/streamRanker';
-import { fetchSubtitleAsVttUrl } from '../lib/subtitles';
-import { PlayerDrawers, type AudioTrackOption, type PlayerPanel } from '../components/PlayerDrawers';
+import { fetchSubtitleAsVttUrl, normalizeSubtitleLanguage } from '../lib/subtitles';
+import {
+  PlayerDrawers,
+  type AudioTrackOption,
+  type EmbeddedSubtitleOption,
+  type PlayerPanel,
+  type SubtitleLanguageOption,
+} from '../components/PlayerDrawers';
 
 interface PlayerLocationState {
   movie?: MovieSummary;
@@ -46,12 +52,6 @@ interface PlayerLocationState {
   seriesStatus?: string | null;
   isOngoing?: boolean;
 }
-
-const FONT_SIZE_MAP = {
-  small: '0.92rem',
-  medium: '1.15rem',
-  large: '1.45rem',
-};
 
 export function PlayerPage() {
   const { mediaType = 'movie', id = '' } = useParams<{ mediaType: MediaType; id: string }>();
@@ -87,28 +87,32 @@ export function PlayerPage() {
   const [drawerEpProgress, setDrawerEpProgress] = useState<Record<string, EpisodeProgressRecord>>({});
 
   const [subtitles, setSubtitles] = useState<SubtitleTrack[]>([]);
+  const [loadingSubtitles, setLoadingSubtitles] = useState(false);
+  const [embeddedSubTracks, setEmbeddedSubTracks] = useState<EmbeddedSubtitleOption[]>([]);
   const [selectedSub, setSelectedSub] = useState<SubtitleTrack | null>(null);
-  const [subLangFilter, setSubLangFilter] = useState<string>(() => loadSettings().preferredSubtitleLang);
+  const [externalSubActive, setExternalSubActive] = useState(false);
+  const [subLangFilter, setSubLangFilter] = useState<string>(() => loadSettings().preferredSubtitleLang || 'All');
+  const [subSearchQuery, setSubSearchQuery] = useState('');
   const [subVttUrl, setSubVttUrl] = useState<string | null>(null);
   const [subRawText, setSubRawText] = useState<string>('');
   const [subDelay, setSubDelay] = useState<number>(() => loadSettings().subtitleDelaySeconds);
-  const [subSize, setSubSize] = useState<'small' | 'medium' | 'large'>(() => loadSettings().subtitleFontSize);
+  const [subSize, setSubSize] = useState<number>(() => loadSettings().subtitleFontSize);
 
   const [showUpNext, setShowUpNext] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsAdapterRef = useRef<HlsJsAdapter | null>(null);
+  const extTrackRef = useRef<HTMLTrackElement | null>(null);
+  const shouldEnableExternalRef = useRef(false);
   const resumeSecRef = useRef<number>(navState.initialPositionSec || 0);
   const didInitialSeekRef = useRef(false);
   const lastSaveTimeRef = useRef(0);
   const triedUrlsRef = useRef<Set<string>>(new Set());
 
   function togglePanel(target: Exclude<PlayerPanel, 'none'>) {
-    setPanel((prev) => {
-      const next = prev === target ? 'none' : target;
-      if (next !== 'none') setRenderedPanel(next);
-      return next;
-    });
+    const next = panel === target ? 'none' : target;
+    if (next !== 'none') setRenderedPanel(next);
+    setPanel(next);
   }
 
   useEffect(() => {
@@ -211,15 +215,36 @@ export function PlayerPage() {
 
   useEffect(() => {
     if (!effectiveImdb) return;
+    let active = true;
+    setLoadingSubtitles(true);
+    setSubtitles([]);
+    setSelectedSub(null);
+    setExternalSubActive(false);
+    shouldEnableExternalRef.current = false;
+
     apiClient
       .getSubtitles(mediaType as MediaType, effectiveImdb, { season, episode })
       .then((tracks) => {
+        if (!active) return;
         setSubtitles(tracks);
-        const pref = loadSettings().preferredSubtitleLang.toLowerCase();
+        const pref = normalizeSubtitleLanguage(loadSettings().preferredSubtitleLang).toLowerCase();
         const match = tracks.find((t) => t.language.toLowerCase() === pref) || null;
-        if (match) setSelectedSub(match);
+        if (match) {
+          setSubLangFilter(match.language);
+          shouldEnableExternalRef.current = true;
+          setSelectedSub(match);
+        } else {
+          setSubLangFilter('All');
+        }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingSubtitles(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [effectiveImdb, mediaType, season, episode]);
 
   useEffect(() => {
@@ -411,6 +436,120 @@ export function PlayerPage() {
     }
   }
 
+  const syncTextTracks = useCallback(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    const extTrack = extTrackRef.current?.track || null;
+    const nextEmbedded: EmbeddedSubtitleOption[] = [];
+    let nextExtActive = false;
+
+    for (let i = 0; i < el.textTracks.length; i++) {
+      const t = el.textTracks[i];
+      if (t.kind !== 'subtitles' && t.kind !== 'captions') continue;
+      if (extTrack && t === extTrack) {
+        nextExtActive = t.mode === 'showing';
+        continue;
+      }
+      const normLang = normalizeSubtitleLanguage(t.language);
+      nextEmbedded.push({
+        id: `embedded-${i}`,
+        label: t.label || normLang || `Track ${nextEmbedded.length + 1}`,
+        language: t.language ? normLang : '',
+        active: t.mode === 'showing',
+      });
+    }
+
+    setEmbeddedSubTracks(nextEmbedded);
+    setExternalSubActive(nextExtActive);
+    shouldEnableExternalRef.current = nextExtActive;
+  }, []);
+
+  const applyExternalTrackMode = useCallback(() => {
+    const el = videoRef.current;
+    const extTrack = extTrackRef.current?.track || null;
+    if (!el || !extTrack) return;
+    const enable = shouldEnableExternalRef.current;
+    if (enable) {
+      for (let i = 0; i < el.textTracks.length; i++) {
+        const t = el.textTracks[i];
+        if (t !== extTrack && (t.kind === 'subtitles' || t.kind === 'captions')) t.mode = 'disabled';
+      }
+      extTrack.mode = 'showing';
+    } else {
+      extTrack.mode = 'disabled';
+    }
+    syncTextTracks();
+  }, [syncTextTracks]);
+
+  useEffect(() => {
+    if (!subVttUrl) return;
+    applyExternalTrackMode();
+  }, [subVttUrl, activeStream, applyExternalTrackMode]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    const list = el?.textTracks;
+    const engine = hlsAdapterRef.current?.engine;
+    const onTextTrackChange = () => syncTextTracks();
+
+    if (list) {
+      list.addEventListener('change', onTextTrackChange);
+      list.addEventListener('addtrack', onTextTrackChange);
+      list.addEventListener('removetrack', onTextTrackChange);
+    }
+    if (engine) {
+      engine.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, onTextTrackChange);
+      engine.on(Hls.Events.SUBTITLE_TRACK_SWITCH, onTextTrackChange);
+    }
+    syncTextTracks();
+
+    return () => {
+      if (list) {
+        list.removeEventListener('change', onTextTrackChange);
+        list.removeEventListener('addtrack', onTextTrackChange);
+        list.removeEventListener('removetrack', onTextTrackChange);
+      }
+      if (engine) {
+        engine.off(Hls.Events.SUBTITLE_TRACKS_UPDATED, onTextTrackChange);
+        engine.off(Hls.Events.SUBTITLE_TRACK_SWITCH, onTextTrackChange);
+      }
+    };
+  }, [activeStream, subVttUrl, syncTextTracks]);
+
+  function handleDisableSubtitles() {
+    const el = videoRef.current;
+    shouldEnableExternalRef.current = false;
+    if (el) {
+      for (let i = 0; i < el.textTracks.length; i++) {
+        const t = el.textTracks[i];
+        if (t.kind === 'subtitles' || t.kind === 'captions') t.mode = 'disabled';
+      }
+    }
+    syncTextTracks();
+  }
+
+  function handleSelectEmbeddedSub(idStr: string) {
+    const idx = Number(idStr.replace('embedded-', ''));
+    const el = videoRef.current;
+    if (!el || Number.isNaN(idx)) return;
+    shouldEnableExternalRef.current = false;
+    for (let i = 0; i < el.textTracks.length; i++) {
+      const t = el.textTracks[i];
+      if (t.kind !== 'subtitles' && t.kind !== 'captions') continue;
+      t.mode = i === idx ? 'showing' : 'disabled';
+    }
+    syncTextTracks();
+  }
+
+  function handleSelectOpenSub(track: SubtitleTrack) {
+    shouldEnableExternalRef.current = true;
+    if (selectedSub?.url === track.url && subVttUrl) {
+      applyExternalTrackMode();
+      return;
+    }
+    setSelectedSub(track);
+  }
+
   function handleLoadedMetadata() {
     const el = videoRef.current;
     if (!el) return;
@@ -419,6 +558,7 @@ export function PlayerPage() {
       didInitialSeekRef.current = true;
     }
     syncAudioTracks();
+    syncTextTracks();
   }
 
   function handleTimeUpdate() {
@@ -506,16 +646,29 @@ export function PlayerPage() {
     switchToEpisode(season, episode + 1, 0);
   }
 
-  const availableLanguages = useMemo(() => {
-    const langs = new Set<string>(['All']);
-    for (const s of subtitles) if (s.language) langs.add(s.language);
-    return Array.from(langs);
+  const availableLanguages = useMemo<SubtitleLanguageOption[]>(() => {
+    const counts = new Map<string, number>();
+    for (const s of subtitles) {
+      if (!s.language) continue;
+      counts.set(s.language, (counts.get(s.language) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([language, count]) => ({ language, count }))
+      .sort((a, b) => b.count - a.count || a.language.localeCompare(b.language));
   }, [subtitles]);
 
   const visibleSubtitles = useMemo(() => {
-    if (!subLangFilter || subLangFilter === 'All') return subtitles;
-    return subtitles.filter((s) => s.language.toLowerCase() === subLangFilter.toLowerCase());
-  }, [subtitles, subLangFilter]);
+    const q = subSearchQuery.trim().toLowerCase();
+    return subtitles.filter((s) => {
+      if (subLangFilter && subLangFilter !== 'All' && s.language.toLowerCase() !== subLangFilter.toLowerCase()) {
+        return false;
+      }
+      if (q && !s.name.toLowerCase().includes(q) && !s.language.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [subtitles, subLangFilter, subSearchQuery]);
+
+  const subtitlesOff = !externalSubActive && !embeddedSubTracks.some((t) => t.active);
 
   const headingTitle = movie?.title
     ? mediaType === 'tv' && season && episode
@@ -531,7 +684,7 @@ export function PlayerPage() {
   return (
     <div
       className="fixed inset-0 z-50 bg-[#07080B] text-white flex flex-col"
-      style={{ '--ezmv-sub-size': FONT_SIZE_MAP[subSize] } as CSSProperties}
+      style={{ '--ezmv-sub-size': `${subSize}px` } as CSSProperties}
     >
       <header className="h-14 px-4 sm:px-6 bg-[#0E1015]/95 border-b border-[#1C1D24] flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
@@ -637,12 +790,14 @@ export function PlayerPage() {
                   >
                     {subVttUrl && selectedSub && (
                       <track
+                        ref={extTrackRef}
+                        data-ezmv-external="true"
                         key={subVttUrl}
                         kind="subtitles"
                         src={subVttUrl}
-                        srcLang="en"
+                        srcLang={selectedSub.language}
                         label={selectedSub.name || selectedSub.language}
-                        default
+                        onLoad={applyExternalTrackMode}
                       />
                     )}
                   </HlsJsVideo>
@@ -661,12 +816,14 @@ export function PlayerPage() {
                   >
                     {subVttUrl && selectedSub && (
                       <track
+                        ref={extTrackRef}
+                        data-ezmv-external="true"
                         key={subVttUrl}
                         kind="subtitles"
                         src={subVttUrl}
-                        srcLang="en"
+                        srcLang={selectedSub.language}
                         label={selectedSub.name || selectedSub.language}
-                        default
+                        onLoad={applyExternalTrackMode}
                       />
                     )}
                   </Video>
@@ -764,13 +921,22 @@ export function PlayerPage() {
           onRefreshStreams={() => resolveAndRank(true)}
           onCopyUrl={copyToClipboard}
           availableLanguages={availableLanguages}
+          totalOpenSubtitlesCount={subtitles.length}
+          embeddedSubTracks={embeddedSubTracks}
           visibleSubtitles={visibleSubtitles}
+          loadingSubtitles={loadingSubtitles}
           selectedSub={selectedSub}
+          externalSubActive={externalSubActive}
+          subtitlesOff={subtitlesOff}
           subLangFilter={subLangFilter}
+          subSearchQuery={subSearchQuery}
           subDelay={subDelay}
           subSize={subSize}
           onSubLangFilter={setSubLangFilter}
-          onSelectSub={setSelectedSub}
+          onSubSearchQuery={setSubSearchQuery}
+          onDisableSubtitles={handleDisableSubtitles}
+          onSelectEmbeddedSub={handleSelectEmbeddedSub}
+          onSelectSub={handleSelectOpenSub}
           onSubDelayChange={setSubDelay}
           onSubSizeChange={setSubSize}
           audioTracks={audioTracks}
