@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EzMv — Slim Rail &amp; Quick-Play Drawer</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 900px; overflow: hidden; background: #07080B; color: #FFFFFF; font-family: system-ui, -apple-system, sans-serif; }
+  .shell { display: grid; grid-template-columns: 76px 1fr 340px; height: 900px; }
+  .rail { background: #0E1015; border-right: 1px solid #1C1D24; padding: 20px 10px; display: flex; flex-direction: column; align-items: center; gap: 20px; }
+  .mark { width: 40px; height: 40px; border-radius: 10px; background: #E50914; display: grid; place-items: center; font-weight: 900; font-size: 16px; }
+  .rail-btn { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; font-size: 11px; color: #9E9EA7; background: #131418; }
+  .rail-btn.active { background: #252730; color: #FFFFFF; border: 1px solid #E50914; }
+  .center { display: flex; flex-direction: column; overflow: hidden; }
+  .topbar { height: 68px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #131418; }
+  .dash-tabs { display: flex; gap: 6px; background: #131418; padding: 4px; border-radius: 999px; }
+  .dash-tab { padding: 7px 16px; border-radius: 999px; font-size: 14px; font-weight: 600; color: #9E9EA7; }
+  .dash-tab.active { background: #E50914; color: #FFFFFF; }
+  .chips { display: flex; gap: 8px; }
+  .chip { padding: 6px 14px; border-radius: 8px; background: #131418; border: 1px solid #252730; font-size: 13px; color: #E0E0E6; }
+  .chip.active { background: #1C1D24; border-color: #FFFFFF; }
+  .main-scroll { padding: 20px 24px; display: flex; flex-direction: column; gap: 20px; }
+  .bento-hero { height: 240px; border-radius: 16px; background: linear-gradient(120deg, #2d0d12 0%, #131418 70%); border: 1px solid #252730; padding: 24px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .bento-hero h1 { font-size: 32px; font-weight: 800; margin-bottom: 6px; }
+  .bento-hero p { font-size: 13px; color: #E0E0E6; }
+  .grid-head { font-size: 17px; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+  .card { height: 230px; border-radius: 12px; background: linear-gradient(160deg, #252730, #131418); border: 1px solid #1C1D24; padding: 10px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .card.selected { border: 2px solid #E50914; }
+  .card-title { font-size: 13px; font-weight: 700; }
+  .drawer { background: #131418; border-left: 1px solid #1C1D24; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; }
+  .drawer-art { height: 185px; border-radius: 12px; background: linear-gradient(135deg, #3c1014, #1C1D24); border: 1px solid #30323E; margin-bottom: 16px; padding: 14px; display: flex; align-items: flex-end; font-size: 22px; font-weight: 800; }
+  .meta-line { font-size: 13px; color: #9E9EA7; margin-bottom: 12px; }
+  .syn { font-size: 13px; line-height: 1.5; color: #E0E0E6; margin-bottom: 16px; }
+  .stream-box { background: #1C1D24; border: 1px solid #30323E; border-radius: 10px; padding: 12px; margin-bottom: 14px; font-size: 12px; color: #E0E0E6; }
+  .play-big { background: #E50914; color: #FFFFFF; font-size: 15px; font-weight: 700; text-align: center; padding: 13px; border-radius: 10px; margin-bottom: 10px; }
+  .sec-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .sec-btn { background: #1C1D24; border: 1px solid #30323E; border-radius: 10px; padding: 10px; font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="mark">Ez</div>
+    <div class="rail-btn active">Home</div>
+    <div class="rail-btn">Search</div>
+    <div class="rail-btn">Lib</div>
+    <div class="rail-btn">Prefs</div>
+  </aside>
+  <div class="center">
+    <header class="topbar">
+      <div class="dash-tabs">
+        <div class="dash-tab active">Tamil</div>
+        <div class="dash-tab">English</div>
+        <div class="dash-tab">Anime</div>
+      </div>
+      <div class="chips">
+        <div class="chip active">All</div>
+        <div class="chip">Movies</div>
+        <div class="chip">Series</div>
+      </div>
+    </header>
+    <main class="main-scroll">
+      <div class="bento-hero">
+        <h1>Meiyazhagan</h1>
+        <p>2024 • Drama • 8.5 ★ • Ready to stream instantly</p>
+      </div>
+      <div class="grid-head">Popular in Tamil</div>
+      <div class="grid">
+        <div class="card selected"><div class="card-title">Vikram (2022)</div></div>
+        <div class="card"><div class="card-title">Maharaja</div></div>
+        <div class="card"><div class="card-title">Amaran</div></div>
+        <div class="card"><div class="card-title">Vada Chennai</div></div>
+        <div class="card"><div class="card-title">Kaithi</div></div>
+        <div class="card"><div class="card-title">Soorarai Pottru</div></div>
+        <div class="card"><div class="card-title">96</div></div>
+        <div class="card"><div class="card-title">Master</div></div>
+        <div class="card"><div class="card-title">Jai Bhim</div></div>
+        <div class="card"><div class="card-title">Asuran</div></div>
+      </div>
+    </main>
+  </div>
+  <aside class="drawer">
+    <div>
+      <div class="drawer-art">Vikram</div>
+      <div class="meta-line">2022 • Action Thriller • 2h 55m • 8.4 ★</div>
+      <div class="syn">A high-stakes investigation uncovers a ruthless drug syndicate operating behind a quiet mask.</div>
+      <div class="stream-box">Best Stream Ready: 1080p MP4 (Browser Verified)<br>Subtitles: English, Tamil available</div>
+    </div>
+    <div>
+      <div class="play-big">▶ Play Now</div>
+      <div class="sec-row">
+        <div class="sec-btn">+ Watchlist</div>
+        <div class="sec-btn">Switch Source</div>
+      </div>
+    </div>
+  </aside>
+</div>
+</body>
+</html>

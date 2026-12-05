@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EzMv — Swimlanes &amp; Live Up-Next Rail</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 900px; overflow: hidden; background: #07080B; color: #FFFFFF; font-family: system-ui, -apple-system, sans-serif; }
+  .shell { display: grid; grid-template-columns: 210px 1fr 300px; height: 900px; }
+  .sidebar { background: #0E1015; border-right: 1px solid #1C1D24; padding: 24px 16px; display: flex; flex-direction: column; gap: 22px; }
+  .brand { font-size: 22px; font-weight: 800; color: #FFFFFF; padding: 0 10px; }
+  .brand span { color: #E50914; }
+  .nav { display: flex; flex-direction: column; gap: 6px; }
+  .nav-item { padding: 11px 14px; border-radius: 10px; font-size: 14px; color: #9E9EA7; }
+  .nav-item.active { background: #1C1D24; color: #FFFFFF; font-weight: 600; }
+  .center { display: flex; flex-direction: column; overflow: hidden; }
+  .topbar { height: 68px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #131418; }
+  .dash-tabs { display: flex; gap: 6px; background: #131418; padding: 4px; border-radius: 999px; }
+  .dash-tab { padding: 7px 16px; border-radius: 999px; font-size: 14px; font-weight: 600; color: #9E9EA7; }
+  .dash-tab.active { background: #E50914; color: #FFFFFF; }
+  .search { width: 220px; height: 36px; border-radius: 10px; background: #131418; border: 1px solid #252730; display: flex; align-items: center; padding: 0 12px; font-size: 13px; color: #6E717E; }
+  .lanes { padding: 22px 24px; display: flex; flex-direction: column; gap: 22px; }
+  .hero { height: 320px; border-radius: 16px; background: linear-gradient(135deg, #270b0f 0%, #131418 65%); border: 1px solid #252730; padding: 26px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .hero h1 { font-size: 36px; font-weight: 800; margin-bottom: 8px; }
+  .hero p { font-size: 14px; color: #E0E0E6; margin-bottom: 16px; max-width: 480px; }
+  .btn { display: inline-block; background: #E50914; color: #FFFFFF; padding: 10px 20px; border-radius: 10px; font-weight: 700; font-size: 14px; align-self: flex-start; }
+  .lane-head { font-size: 17px; font-weight: 700; margin-bottom: 10px; }
+  .row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+  .poster { height: 215px; border-radius: 12px; background: linear-gradient(160deg, #252730, #131418); border: 1px solid #1C1D24; padding: 10px; display: flex; flex-direction: column; justify-content: flex-end; font-size: 13px; font-weight: 700; }
+  .queue { background: #0E1015; border-left: 1px solid #1C1D24; padding: 22px 18px; display: flex; flex-direction: column; gap: 14px; }
+  .q-head { font-size: 16px; font-weight: 700; }
+  .q-item { background: #131418; border: 1px solid #1C1D24; border-radius: 12px; padding: 12px; }
+  .q-title { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+  .q-meta { font-size: 12px; color: #9E9EA7; margin-bottom: 8px; }
+  .q-bar { height: 3px; background: #252730; border-radius: 2px; overflow: hidden; }
+  .q-fill { height: 100%; background: #E50914; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">Ez<span>Mv</span></div>
+    <nav class="nav">
+      <div class="nav-item active">Home</div>
+      <div class="nav-item">Search &amp; Lists</div>
+      <div class="nav-item">Library</div>
+      <div class="nav-item">Settings</div>
+    </nav>
+  </aside>
+  <div class="center">
+    <header class="topbar">
+      <div class="dash-tabs">
+        <div class="dash-tab active">Tamil</div>
+        <div class="dash-tab">English</div>
+        <div class="dash-tab">Anime</div>
+      </div>
+      <div class="search">Search…</div>
+    </header>
+    <main class="lanes">
+      <div class="hero">
+        <h1>Maharaja</h1>
+        <p>A quiet barber seeks justice after a prized possession is stolen from his home.</p>
+        <div class="btn">▶ Play Now</div>
+      </div>
+      <div>
+        <div class="lane-head">Trending Now</div>
+        <div class="row">
+          <div class="poster">Vikram</div>
+          <div class="poster">Meiyazhagan</div>
+          <div class="poster">Amaran</div>
+          <div class="poster">Kaithi</div>
+          <div class="poster">Vada Chennai</div>
+        </div>
+      </div>
+      <div>
+        <div class="lane-head">Top Rated Series</div>
+        <div class="row">
+          <div class="poster">Suzhal</div>
+          <div class="poster">Vadhandhi</div>
+          <div class="poster">Vilangu</div>
+          <div class="poster">Breaking Bad</div>
+          <div class="poster">Jujutsu Kaisen</div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <aside class="queue">
+    <div class="q-head">Up Next Queue</div>
+    <div class="q-item">
+      <div class="q-title">Breaking Bad</div>
+      <div class="q-meta">Resume S3 E4 • 28m left</div>
+      <div class="q-bar"><div class="q-fill" style="width:68%"></div></div>
+    </div>
+    <div class="q-item">
+      <div class="q-title">Jujutsu Kaisen</div>
+      <div class="q-meta">Up Next S2 E13</div>
+      <div class="q-bar"><div class="q-fill" style="width:15%"></div></div>
+    </div>
+    <div class="q-item">
+      <div class="q-title">Dune: Part Two</div>
+      <div class="q-meta">Resume • 24m left</div>
+      <div class="q-bar"><div class="q-fill" style="width:82%"></div></div>
+    </div>
+    <div class="q-head" style="margin-top:8px;">Watchlist</div>
+    <div class="q-item"><div class="q-title">Meiyazhagan</div><div class="q-meta">2024 • 2h 57m</div></div>
+    <div class="q-item"><div class="q-title">Severance</div><div class="q-meta">TV Series • S1 E1</div></div>
+  </aside>
+</div>
+</body>
+</html>

@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #07080B;
+  --color-rail: #0E1015;
+  --color-surface: #131418;
+  --color-elevated: #1C1D24;
+  --color-elevated-hover: #252730;
+  --color-border-subtle: #1C1D24;
+  --color-border-strong: #30323E;
+  --color-primary: #E50914;
+  --color-primary-bright: #FF3B30;
+  --color-primary-dark: #B20710;
+  --color-text-primary: #FFFFFF;
+  --color-text-secondary: #E0E0E6;
+  --color-text-muted: #9E9EA7;
+  --color-text-faint: #6E717E;
+}
+
+:root {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: #07080B;
+  color: #FFFFFF;
+  caret-color: #E50914;
+}
+
+::selection {
+  background-color: rgba(229, 9, 20, 0.35);
+  color: #FFFFFF;
+}
+
+*:focus-visible {
+  outline: 2px solid #FFFFFF;
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: #0E1015;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: #252730;
+  border-radius: 9999px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: #30323E;
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+video::cue {
+  background-color: rgba(7, 8, 11, 0.82);
+  color: #FFFFFF;
+  font-size: var(--ezmv-sub-size, 1.1rem);
+  line-height: 1.35;
+}

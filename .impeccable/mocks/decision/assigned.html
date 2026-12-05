@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EzMv — Split Hero &amp; Resume Stack</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 900px; overflow: hidden; background: #07080B; color: #FFFFFF; font-family: system-ui, -apple-system, sans-serif; }
+  .shell { display: grid; grid-template-columns: 220px 1fr; height: 900px; }
+  .sidebar { background: #0E1015; border-right: 1px solid #1C1D24; padding: 24px 16px; display: flex; flex-direction: column; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; padding: 0 10px 24px; }
+  .brand-dot { width: 12px; height: 12px; border-radius: 3px; background: #E50914; }
+  .nav { display: flex; flex-direction: column; gap: 6px; }
+  .nav-item { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 10px; font-size: 15px; font-weight: 500; color: #9E9EA7; }
+  .nav-item.active { background: #1C1D24; color: #FFFFFF; border-left: 3px solid #E50914; }
+  .sidebar-foot { padding: 12px; background: #131418; border-radius: 10px; border: 1px solid #1C1D24; font-size: 12px; color: #9E9EA7; }
+  .main { display: flex; flex-direction: column; overflow: hidden; }
+  .topbar { height: 68px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #131418; background: #07080B; }
+  .dash-tabs { display: flex; gap: 8px; background: #131418; padding: 4px; border-radius: 999px; border: 1px solid #1C1D24; }
+  .dash-tab { padding: 7px 18px; border-radius: 999px; font-size: 14px; font-weight: 600; color: #9E9EA7; }
+  .dash-tab.active { background: #E50914; color: #FFFFFF; }
+  .search-pill { width: 280px; height: 38px; border-radius: 10px; background: #131418; border: 1px solid #252730; display: flex; align-items: center; padding: 0 14px; font-size: 13px; color: #6E717E; }
+  .content { padding: 24px 28px; display: flex; flex-direction: column; gap: 24px; }
+  .top-split { display: grid; grid-template-columns: 1.6fr 1fr; gap: 20px; height: 390px; }
+  .hero { position: relative; border-radius: 16px; overflow: hidden; background: linear-gradient(125deg, #2a0a0d 0%, #131418 55%, #0b1624 100%); border: 1px solid #252730; display: flex; flex-direction: column; justify-content: flex-end; padding: 28px; }
+  .hero-badge { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #FF3B30; margin-bottom: 8px; }
+  .hero h1 { font-size: 38px; font-weight: 800; line-height: 1.08; margin-bottom: 10px; }
+  .hero p { font-size: 14px; color: #E0E0E6; max-width: 520px; line-height: 1.45; margin-bottom: 18px; }
+  .hero-actions { display: flex; gap: 12px; align-items: center; }
+  .btn-primary { background: #E50914; color: #FFFFFF; font-size: 15px; font-weight: 700; padding: 11px 22px; border-radius: 10px; }
+  .btn-sec { background: #1C1D24; color: #FFFFFF; font-size: 14px; font-weight: 600; padding: 11px 18px; border-radius: 10px; border: 1px solid #30323E; }
+  .resume-panel { background: #131418; border: 1px solid #1C1D24; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; font-size: 15px; font-weight: 700; }
+  .panel-sub { font-size: 12px; color: #9E9EA7; }
+  .resume-card { display: grid; grid-template-columns: 112px 1fr; gap: 12px; background: #1C1D24; border-radius: 12px; padding: 10px; align-items: center; }
+  .thumb-16x9 { height: 64px; border-radius: 8px; background: linear-gradient(135deg, #321820, #161822); border: 1px solid #30323E; position: relative; overflow: hidden; }
+  .prog { position: absolute; bottom: 0; left: 0; height: 3px; background: #E50914; }
+  .rc-title { font-size: 14px; font-weight: 700; margin-bottom: 3px; }
+  .rc-meta { font-size: 12px; color: #9E9EA7; }
+  .lane-title { font-size: 18px; font-weight: 700; margin-bottom: 12px; display: flex; justify-content: space-between; }
+  .poster-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; }
+  .poster { height: 248px; border-radius: 12px; background: linear-gradient(160deg, #252730 0%, #131418 100%); border: 1px solid #1C1D24; padding: 12px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .poster-tag { font-size: 11px; font-weight: 700; color: #E0E0E6; background: rgba(7,8,11,0.75); padding: 3px 7px; border-radius: 6px; align-self: flex-start; margin-bottom: 6px; }
+  .poster-name { font-size: 14px; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div>
+      <div class="brand"><span class="brand-dot"></span>EzMv</div>
+      <nav class="nav">
+        <div class="nav-item active">Home</div>
+        <div class="nav-item">Search &amp; Lists</div>
+        <div class="nav-item">My Library</div>
+        <div class="nav-item">Settings</div>
+      </nav>
+    </div>
+    <div class="sidebar-foot">Local Library Saved<br>12 Watched • 5 Watchlist</div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div class="dash-tabs">
+        <div class="dash-tab active">Tamil</div>
+        <div class="dash-tab">English</div>
+        <div class="dash-tab">Anime</div>
+      </div>
+      <div class="search-pill">Search movies, shows, lists…</div>
+    </header>
+    <main class="content">
+      <section class="top-split">
+        <div class="hero">
+          <div class="hero-badge">Featured • 8.4 ★ • Auto-Play Ready</div>
+          <h1>Vikram</h1>
+          <p>A special agent investigates a masked syndicate after a string of mysterious killings in Chennai.</p>
+          <div class="hero-actions">
+            <div class="btn-primary">▶ Play Now (1080p)</div>
+            <div class="btn-sec">+ Watchlist</div>
+            <div class="btn-sec">Details</div>
+          </div>
+        </div>
+        <div class="resume-panel">
+          <div class="panel-head"><span>Pick Up Watching</span><span class="panel-sub">3 active</span></div>
+          <div class="resume-card">
+            <div class="thumb-16x9"><div class="prog" style="width:68%"></div></div>
+            <div><div class="rc-title">Breaking Bad</div><div class="rc-meta">S3 E4 • 28m left</div></div>
+          </div>
+          <div class="resume-card">
+            <div class="thumb-16x9"><div class="prog" style="width:42%"></div></div>
+            <div><div class="rc-title">Jujutsu Kaisen</div><div class="rc-meta">S2 E12 • 14m left</div></div>
+          </div>
+          <div class="resume-card">
+            <div class="thumb-16x9"><div class="prog" style="width:85%"></div></div>
+            <div><div class="rc-title">Dune: Part Two</div><div class="rc-meta">24m left</div></div>
+          </div>
+        </div>
+      </section>
+      <section>
+        <div class="lane-title"><span>Trending in Tamil</span><span class="panel-sub">See All →</span></div>
+        <div class="poster-row">
+          <div class="poster"><span class="poster-tag">8.2 ★</span><div class="poster-name">Maharaja</div></div>
+          <div class="poster"><span class="poster-tag">8.5 ★</span><div class="poster-name">Meiyazhagan</div></div>
+          <div class="poster"><span class="poster-tag">7.9 ★</span><div class="poster-name">Amaran</div></div>
+          <div class="poster"><span class="poster-tag">8.3 ★</span><div class="poster-name">Vada Chennai</div></div>
+          <div class="poster"><span class="poster-tag">8.1 ★</span><div class="poster-name">Kaithi</div></div>
+          <div class="poster"><span class="poster-tag">7.8 ★</span><div class="poster-name">Leo</div></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+</body>
+</html>

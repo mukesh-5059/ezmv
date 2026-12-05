@@ -1,0 +1,87 @@
+{
+  "title": "Choose the EzMv Web Layout",
+  "question": "Three Home workspace structures inside the EzMv OLED Red system — all with left sidebar navigation, top Tamil / English / Anime switcher, and 1-click Auto-Play.",
+  "options": [
+    {
+      "id": "assigned",
+      "kind": "assigned",
+      "label": "Split Hero & Resume Stack",
+      "kicker": "THE ROLL",
+      "lineage": "Cinema dashboard with immediate family resume dock",
+      "thesis": "Pairs a widescreen featured spotlight with a stacked Continue Watching panel in the first viewport, followed by wide episode cards and tall movie poster lanes.",
+      "palette": [
+        "#07080B",
+        "#131418",
+        "#1C1D24",
+        "#E50914",
+        "#FFFFFF"
+      ],
+      "materials": [
+        "OLED black canvas",
+        "charcoal surface cards",
+        "16:9 + 2:3 dual-aspect media"
+      ],
+      "viewport": "220px left sidebar (Home, Search, Library, Settings); top Tamil / English / Anime segmented bar; split 62/38 Hero + Continue Watching stack above the fold.",
+      "risk": "First-time visitors with empty watch history see a New Releases stack in the right panel until they play their first title.",
+      "html": ".impeccable/mocks/decision/assigned.html",
+      "comp": ".impeccable/mocks/decision/assigned.png"
+    },
+    {
+      "id": "dealt-inspector",
+      "kind": "dealt",
+      "label": "Slim Rail & Quick-Play Drawer",
+      "lineage": "Compact catalog browser with inline stream-ready inspector",
+      "thesis": "Maximizes poster density with a 76px icon sidebar and opens a right-side Quick-Play inspector drawer so viewers check synopsis, rating, and Auto-Play without leaving the grid.",
+      "palette": [
+        "#07080B",
+        "#131418",
+        "#1C1D24",
+        "#E50914",
+        "#E0E0E6"
+      ],
+      "materials": [
+        "OLED black canvas",
+        "elevated charcoal drawer",
+        "compact icon rail"
+      ],
+      "viewport": "76px left icon rail; top Tamil / English / Anime bar with Movies/Series chips; asymmetric Hero + poster grid alongside a 340px right Quick-Play inspector.",
+      "risk": "Icon-only sidebar can feel less obvious for non-technical family members unless clear tooltips or hover labels expand cleanly.",
+      "html": ".impeccable/mocks/decision/dealt-inspector.html",
+      "comp": ".impeccable/mocks/decision/dealt-inspector.png"
+    },
+    {
+      "id": "dealt-queue",
+      "kind": "dealt",
+      "label": "Swimlanes & Live Up-Next Rail",
+      "lineage": "Classic streaming lanes paired with a persistent watch queue",
+      "thesis": "Combines a familiar 210px sidebar and full-width horizontal swimlanes with a persistent 300px right-hand Up Next & Watchlist rail for one-click episode continuity.",
+      "palette": [
+        "#07080B",
+        "#131418",
+        "#1C1D24",
+        "#E50914",
+        "#9E9EA7"
+      ],
+      "materials": [
+        "OLED black canvas",
+        "horizontal poster swimlanes",
+        "persistent queue rail"
+      ],
+      "viewport": "210px left sidebar; top Tamil / English / Anime switcher + search; center Hero + horizontal lanes; 300px right Up Next & Watchlist rail.",
+      "risk": "Three-column shell narrows horizontal swimlane width on smaller 1280px laptop screens (auto-collapses below 1200px).",
+      "html": ".impeccable/mocks/decision/dealt-queue.html",
+      "comp": ".impeccable/mocks/decision/dealt-queue.png"
+    }
+  ],
+  "reroll": {
+    "registers": [
+      "safer",
+      "bolder"
+    ]
+  },
+  "buildPath": {
+    "value": "code",
+    "toggle": true
+  },
+  "steer": true
+}
