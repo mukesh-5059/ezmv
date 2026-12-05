@@ -84,7 +84,7 @@ export function LibraryPage() {
       </div>
 
       {loading ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-4 animate-pulse">
+        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5 animate-pulse">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="aspect-[2/3] rounded-xl bg-[#131418]" />
           ))}
@@ -93,7 +93,7 @@ export function LibraryPage() {
         continueItems.length === 0 ? (
           <EmptyState message="Nothing in progress yet. Start playing any movie or episode from Home." />
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5">
             {continueItems.map((item) => {
               const summary = toMovieSummary(item);
               const ratio = item.activeDurationMs > 0 ? item.activePositionMs / item.activeDurationMs : 0;
@@ -126,7 +126,7 @@ export function LibraryPage() {
         watchlist.length === 0 ? (
           <EmptyState message="Your watchlist is empty. Tap + Watchlist on any title to save it here." />
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5">
             {watchlist.map((item) => (
               <MediaCard key={item.mediaKey} movie={toMovieSummary(item)} />
             ))}
@@ -136,7 +136,7 @@ export function LibraryPage() {
         historyItems.length === 0 ? (
           <EmptyState message="No watch history recorded in this browser yet." />
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5">
             {historyItems.map((item) => (
               <MediaCard
                 key={item.mediaKey}

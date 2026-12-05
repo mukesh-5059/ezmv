@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EzMv — Left Poster Dock &amp; Uncropped Backdrop Stage</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 900px; overflow: hidden; background: #07080B; color: #FFFFFF; font-family: "Iosevka", ui-monospace, monospace; }
+  .shell { display: grid; grid-template-columns: 220px 390px 1fr; height: 900px; }
+  .sidebar { background: #0E1015; border-right: 1px solid #1C1D24; padding: 24px 16px; }
+  .brand { font-size: 20px; font-weight: 800; padding: 0 10px 24px; display: flex; align-items: center; gap: 10px; }
+  .dot { width: 28px; height: 28px; border-radius: 8px; background: #E50914; display: inline-block; }
+  .nav-item { padding: 10px 12px; border-radius: 8px; font-size: 14px; color: #9E9EA7; margin-bottom: 4px; }
+  .dock { background: #090A0E; border-right: 1px solid #1C1D24; padding: 28px; display: flex; flex-direction: column; justify-content: space-between; }
+  .back { align-self: flex-start; padding: 7px 14px; border-radius: 8px; background: #131418; border: 1px solid #252730; font-size: 12px; color: #E0E0E6; margin-bottom: 20px; }
+  .poster { width: 192px; height: 288px; border-radius: 14px; background: linear-gradient(155deg, #2d3846, #131418); border: 1px solid #30323E; display: flex; align-items: flex-end; padding: 14px; font-weight: 800; font-size: 20px; margin-bottom: 18px; }
+  h1 { font-size: 36px; font-weight: 800; margin-bottom: 10px; }
+  .badges { display: flex; gap: 14px; font-size: 13px; color: #E0E0E6; margin-bottom: 12px; }
+  .genres { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .pill { padding: 4px 10px; border-radius: 6px; background: #131418; border: 1px solid #252730; font-size: 12px; color: #E0E0E6; }
+  .overview { font-size: 13px; line-height: 1.55; color: #9E9EA7; }
+  .actions { display: flex; flex-direction: column; gap: 10px; }
+  .btn-play { background: #E50914; color: #FFFFFF; padding: 13px; border-radius: 12px; font-size: 14px; font-weight: 700; text-align: center; }
+  .sec-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .btn-sec { background: #131418; border: 1px solid #252730; color: #FFFFFF; padding: 11px; border-radius: 12px; font-size: 13px; font-weight: 600; text-align: center; }
+  .right { display: grid; grid-template-rows: 1fr 250px; height: 900px; }
+  .art { position: relative; background: radial-gradient(circle at 60% 35%, #662115 0%, #261210 55%, #07080B 100%); display: flex; align-items: flex-end; padding: 28px; }
+  .art-fade { position: absolute; inset: 0; background: linear-gradient(to top, #07080B 0%, transparent 45%); }
+  .cast-zone { padding: 20px 30px; background: #07080B; border-top: 1px solid #1C1D24; }
+  .cast-title { font-size: 16px; font-weight: 700; margin-bottom: 14px; }
+  .cast-row { display: flex; gap: 20px; overflow: hidden; }
+  .actor { width: 84px; flex-shrink: 0; }
+  .avatar { width: 84px; height: 100px; border-radius: 10px; background: linear-gradient(160deg, #252730, #131418); border: 1px solid #252730; margin-bottom: 6px; }
+  .aname { font-size: 11px; font-weight: 700; white-space: nowrap; overflow: hidden; }
+  .arole { font-size: 10px; color: #9E9EA7; white-space: nowrap; overflow: hidden; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="dot"></span>EzMv</div>
+    <div class="nav-item">Home</div>
+    <div class="nav-item">Search &amp; Lists</div>
+    <div class="nav-item">Library</div>
+    <div class="nav-item">Settings</div>
+  </aside>
+  <section class="dock">
+    <div>
+      <div class="back">← Back</div>
+      <div class="poster">SCENE</div>
+      <h1>Scene</h1>
+      <div class="badges"><span>★ 8.1</span><span>2026</span><span>2h 29m</span></div>
+      <div class="genres"><span class="pill">Action</span><span class="pill">Comedy</span><span class="pill">Crime</span><span class="pill">Romance</span></div>
+      <p class="overview">Inbaraj, a police officer, is forced to come back from retirement when a new case resembles one he closed years ago. This time, he must solve it with a chaotic and troublesome team.</p>
+    </div>
+    <div class="actions">
+      <div class="btn-play">▶ Play Now</div>
+      <div class="sec-row">
+        <div class="btn-sec">+ Watchlist</div>
+        <div class="btn-sec">✓ Mark Watched</div>
+      </div>
+    </div>
+  </section>
+  <section class="right">
+    <div class="art"><div class="art-fade"></div></div>
+    <div class="cast-zone">
+      <div class="cast-title">Cast</div>
+      <div class="cast-row">
+        <div class="actor"><div class="avatar"></div><div class="aname">Suriya</div><div class="arole">Inbaraj</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Nazriya Nazim</div><div class="arole">Maya</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Naslen</div><div class="arole">Eeswaran</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Anandaraj</div><div class="arole">Hridyaraj</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Suresh M.</div><div class="arole">Vinoth</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Lal</div><div class="arole">Stephen</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Raj Priyan</div><div class="arole">Sibi</div></div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

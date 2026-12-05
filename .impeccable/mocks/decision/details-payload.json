@@ -1,0 +1,87 @@
+{
+  "title": "Choose the Movie Details Layout",
+  "question": "Three full-viewport Movie Details structures using the unified ~192px poster size, spaced Cast portraits, and zero empty space below (no recommendations).",
+  "options": [
+    {
+      "id": "details-lead",
+      "kind": "assigned",
+      "label": "Full-Bleed Theater & Bottom Cast Strip",
+      "kicker": "THE ROLL",
+      "lineage": "Seamless full-viewport cinema canvas with anchored cast",
+      "thesis": "The backdrop fills the entire viewport with no cutoff line, pairing the 192px poster and actions in the lower-left hero zone above a spaced Cast strip anchored along the bottom.",
+      "palette": [
+        "#07080B",
+        "#0E1015",
+        "#131418",
+        "#E50914",
+        "#FFFFFF"
+      ],
+      "materials": [
+        "100vh seamless backdrop",
+        "192px poster card",
+        "spaced 80x96 cast row"
+      ],
+      "viewport": "220px EzMv sidebar; full-viewport backdrop scrim; 192px poster + title/synopsis/Play Now/Watchlist/Watched; spaced horizontal Cast row inside the bottom edge.",
+      "risk": "Dense 6+ line synopses can tighten vertical breathing room above the Cast row on 768px-tall laptop screens.",
+      "html": ".impeccable/mocks/decision/details-lead.html",
+      "comp": ".impeccable/mocks/decision/details-lead.png"
+    },
+    {
+      "id": "details-split-dock",
+      "kind": "dealt",
+      "label": "Left Poster Dock & Uncropped Backdrop Stage",
+      "lineage": "Editorial split separating controls from artwork and cast",
+      "thesis": "Locks a dedicated 380px left column for the 192px poster, synopsis, and Play actions while the right stage displays clean unobstructed backdrop art above a spacious Cast strip.",
+      "palette": [
+        "#07080B",
+        "#0E1015",
+        "#131418",
+        "#E50914",
+        "#E0E0E6"
+      ],
+      "materials": [
+        "380px metadata dock",
+        "uncropped 16:9 backdrop",
+        "spaced cast gallery"
+      ],
+      "viewport": "220px sidebar; 380px left poster & actions dock (192px poster, title, overview, Play/Watchlist/Watched); right top unobstructed artwork + bottom spaced Cast row.",
+      "risk": "Narrower 380px metadata column wraps long titles and multi-genre chips across more lines.",
+      "html": ".impeccable/mocks/decision/details-split-dock.html",
+      "comp": ".impeccable/mocks/decision/details-split-dock.png"
+    },
+    {
+      "id": "details-right-rail",
+      "kind": "dealt",
+      "label": "Cinema Stage & Right Cast/Facts Rail",
+      "lineage": "Full-height hero stage paired with structured credits rail",
+      "thesis": "Keeps the full-height backdrop hero and 192px poster on the main stage while moving movie facts (release, runtime, language, votes) and a 2-column spaced Cast grid into a 330px right rail.",
+      "palette": [
+        "#07080B",
+        "#0E1015",
+        "#131418",
+        "#E50914",
+        "#9E9EA7"
+      ],
+      "materials": [
+        "full-height hero stage",
+        "330px right credits rail",
+        "2-col spaced cast grid"
+      ],
+      "viewport": "220px sidebar; main 1fr full-height backdrop + 192px poster/Play Now; 330px right rail with Movie Info facts and scrollable 2-column spaced Cast grid.",
+      "risk": "Three-column desktop layout (sidebar + stage + rail) collapses the right rail below the hero on tablets under 1200px.",
+      "html": ".impeccable/mocks/decision/details-right-rail.html",
+      "comp": ".impeccable/mocks/decision/details-right-rail.png"
+    }
+  ],
+  "reroll": {
+    "registers": [
+      "safer",
+      "bolder"
+    ]
+  },
+  "buildPath": {
+    "value": "code",
+    "toggle": true
+  },
+  "steer": true
+}

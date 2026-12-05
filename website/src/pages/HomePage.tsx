@@ -501,7 +501,7 @@ function HorizontalLane({ title, items, watchedSet, onSeeAll }: HorizontalLanePr
 
       <div
         ref={scrollerRef}
-        className="grid grid-flow-col auto-cols-[148px] sm:auto-cols-[172px] gap-4 overflow-x-auto pb-2 hide-scrollbar"
+        className="grid grid-flow-col auto-cols-[160px] sm:auto-cols-[188px] gap-5 overflow-x-auto pb-2 hide-scrollbar"
       >
         {items.slice(0, 24).map((movie) => (
           <MediaCard

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EzMv — Cinema Stage &amp; Right Cast/Facts Rail</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1440px; height: 900px; overflow: hidden; background: #07080B; color: #FFFFFF; font-family: "Iosevka", ui-monospace, monospace; }
+  .shell { display: grid; grid-template-columns: 220px 1fr 330px; height: 900px; }
+  .sidebar { background: #0E1015; border-right: 1px solid #1C1D24; padding: 24px 16px; }
+  .brand { font-size: 20px; font-weight: 800; padding: 0 10px 24px; display: flex; align-items: center; gap: 10px; }
+  .dot { width: 28px; height: 28px; border-radius: 8px; background: #E50914; display: inline-block; }
+  .nav-item { padding: 10px 12px; border-radius: 8px; font-size: 14px; color: #9E9EA7; margin-bottom: 4px; }
+  .stage { position: relative; background: radial-gradient(circle at 60% 30%, #5b1d12 0%, #1c1010 45%, #07080B 88%); padding: 28px 32px 36px; display: flex; flex-direction: column; justify-content: space-between; }
+  .back { align-self: flex-start; padding: 7px 14px; border-radius: 8px; background: rgba(19,20,24,0.85); border: 1px solid #252730; font-size: 12px; color: #E0E0E6; }
+  .hero-row { display: flex; gap: 24px; align-items: flex-end; }
+  .poster { width: 192px; height: 288px; border-radius: 14px; background: linear-gradient(155deg, #2d3846, #131418); border: 1px solid #30323E; shrink: 0; display: flex; align-items: flex-end; padding: 14px; font-weight: 800; font-size: 20px; }
+  .meta { display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
+  h1 { font-size: 42px; font-weight: 800; line-height: 1.08; }
+  .badges { display: flex; gap: 14px; font-size: 14px; color: #E0E0E6; }
+  .genres { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill { padding: 4px 10px; border-radius: 6px; background: rgba(19,20,24,0.9); border: 1px solid #252730; font-size: 12px; }
+  .overview { font-size: 14px; line-height: 1.55; color: #E0E0E6; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 4px; }
+  .btn-play { background: #E50914; color: #FFFFFF; padding: 12px 22px; border-radius: 12px; font-size: 14px; font-weight: 700; }
+  .btn-sec { background: rgba(19,20,24,0.9); border: 1px solid #252730; color: #FFFFFF; padding: 12px 18px; border-radius: 12px; font-size: 13px; font-weight: 600; }
+  .rail { background: #0E1015; border-left: 1px solid #1C1D24; padding: 26px 22px; display: flex; flex-direction: column; gap: 22px; }
+  .rail-head { font-size: 15px; font-weight: 700; margin-bottom: 10px; }
+  .facts { background: #131418; border: 1px solid #1C1D24; border-radius: 12px; padding: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 12px; }
+  .f-lbl { color: #6E717E; margin-bottom: 2px; }
+  .f-val { font-weight: 700; color: #E0E0E6; }
+  .cast-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .actor { display: flex; flex-direction: column; gap: 6px; }
+  .avatar { width: 100%; height: 100px; border-radius: 10px; background: linear-gradient(160deg, #252730, #131418); border: 1px solid #252730; }
+  .aname { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; }
+  .arole { font-size: 11px; color: #9E9EA7; white-space: nowrap; overflow: hidden; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="dot"></span>EzMv</div>
+    <div class="nav-item">Home</div>
+    <div class="nav-item">Search &amp; Lists</div>
+    <div class="nav-item">Library</div>
+    <div class="nav-item">Settings</div>
+  </aside>
+  <main class="stage">
+    <div class="back">← Back</div>
+    <div class="hero-row">
+      <div class="poster">SCENE</div>
+      <div class="meta">
+        <h1>Scene</h1>
+        <div class="badges"><span>★ 8.1</span><span>2026</span><span>2h 29m</span></div>
+        <div class="genres"><span class="pill">Action</span><span class="pill">Comedy</span><span class="pill">Crime</span><span class="pill">Romance</span></div>
+        <p class="overview">Inbaraj, a police officer, is forced to come back from retirement when a new case resembles one he closed years ago. This time, he must solve it with a chaotic and troublesome team.</p>
+        <div class="actions">
+          <div class="btn-play">▶ Play Now</div>
+          <div class="btn-sec">+ Watchlist</div>
+          <div class="btn-sec">✓ Mark Watched</div>
+        </div>
+      </div>
+    </div>
+  </main>
+  <aside class="rail">
+    <div>
+      <div class="rail-head">Details</div>
+      <div class="facts">
+        <div><div class="f-lbl">Release</div><div class="f-val">2026</div></div>
+        <div><div class="f-lbl">Runtime</div><div class="f-val">2h 29m</div></div>
+        <div><div class="f-lbl">Language</div><div class="f-val">Tamil</div></div>
+        <div><div class="f-lbl">Rating</div><div class="f-val">8.1 (14.2k)</div></div>
+      </div>
+    </div>
+    <div>
+      <div class="rail-head">Cast</div>
+      <div class="cast-grid">
+        <div class="actor"><div class="avatar"></div><div class="aname">Suriya</div><div class="arole">Inbaraj</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Nazriya Nazim</div><div class="arole">Maya</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Naslen</div><div class="arole">Eeswaran</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Anandaraj</div><div class="arole">Hridyaraj</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Suresh M.</div><div class="arole">Vinoth</div></div>
+        <div class="actor"><div class="avatar"></div><div class="aname">Lal</div><div class="arole">Stephen</div></div>
+      </div>
+    </div>
+  </aside>
+</div>
+</body>
+</html>

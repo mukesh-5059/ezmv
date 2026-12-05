@@ -103,7 +103,7 @@ export function LaneGridPage() {
       </div>
 
       {loading ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-4 animate-pulse">
+        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5 animate-pulse">
           {Array.from({ length: 12 }).map((_, i) => (
             <div key={i} className="aspect-[2/3] rounded-xl bg-[#131418]" />
           ))}
@@ -112,7 +112,7 @@ export function LaneGridPage() {
         <div className="py-16 text-center text-sm text-[#9E9EA7]">No titles match those filters.</div>
       ) : (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5">
             {items.map((m) => (
               <MediaCard key={`${m.media_type}:${m.tmdb_id || m.imdb_id}`} movie={m} />
             ))}
