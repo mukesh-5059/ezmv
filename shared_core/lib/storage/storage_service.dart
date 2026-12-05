@@ -604,21 +604,488 @@ class StorageService {
   }
 
   Future<void> removeCompleted(String imdbId) async {
-    if (imdbId.isEmpty) return;
+    await removeCompletedByIds(imdbId);
+  }
+
+  Future<void> removeCompletedByIds(String imdbId, {int? tmdbId, String? mediaType}) async {
+    if (imdbId.isEmpty && (tmdbId == null || tmdbId <= 0)) return;
     final db = await _db;
-    final rows = await db.query(
-      'media_items',
-      columns: ['media_key'],
-      where: 'imdb_id = ?',
-      whereArgs: [imdbId],
+    final row = await _findMediaRow(
+      db,
+      imdbId: imdbId,
+      tmdbId: tmdbId,
+      mediaType: mediaType,
     );
-    for (final row in rows) {
-      final key = row['media_key'] as String;
-      await db.delete('episode_progress', where: 'media_key = ?', whereArgs: [key]);
-      await db.delete('media_items', where: 'media_key = ?', whereArgs: [key]);
+    if (row == null) return;
+    final key = row['media_key'] as String;
+    final effectiveImdb = row['imdb_id'] as String? ?? imdbId;
+    await db.delete('episode_progress', where: 'media_key = ?', whereArgs: [key]);
+    await db.delete('media_items', where: 'media_key = ?', whereArgs: [key]);
+    if (effectiveImdb.isNotEmpty) {
+      _completedIds.remove(effectiveImdb);
+      _completedEpisodes.removeWhere((k) => k.startsWith('$effectiveImdb:'));
     }
-    _completedIds.remove(imdbId);
-    _completedEpisodes.removeWhere((k) => k.startsWith('$imdbId:'));
+  }
+
+  Future<void> _recomputeSeriesAfterEpisodeMutation(
+    Database db, {
+    required String mediaKey,
+    required String imdbId,
+    required List<SeasonSummary> seasons,
+    required Map<int, List<int>> releasedMap,
+    required bool isOngoing,
+    int? preferredActiveSeason,
+    int? preferredActiveEpisode,
+  }) async {
+    final completedSet = await _getCompletedEpisodeKeys(db, mediaKey);
+    final inProgressRows = await db.query(
+      'episode_progress',
+      where: 'media_key = ? AND is_completed = 0 AND position_ms >= 10000',
+      whereArgs: [mediaKey],
+      orderBy: 'updated_at DESC',
+      limit: 1,
+    );
+
+    String nextState;
+    int? activeSeason;
+    int? activeEpisode;
+    int activePosMs = 0;
+    int activeDurMs = 0;
+    int? lastS;
+    int? lastE;
+
+    final latestCompleted = await db.query(
+      'episode_progress',
+      where: 'media_key = ? AND is_completed = 1',
+      whereArgs: [mediaKey],
+      orderBy: 'season DESC, episode DESC',
+      limit: 1,
+    );
+    if (latestCompleted.isNotEmpty) {
+      lastS = (latestCompleted.first['season'] as num).toInt();
+      lastE = (latestCompleted.first['episode'] as num).toInt();
+    }
+
+    if (completedSet.isEmpty && inProgressRows.isEmpty) {
+      nextState = 'none';
+    } else if (preferredActiveSeason != null && preferredActiveEpisode != null) {
+      nextState = 'watching';
+      activeSeason = preferredActiveSeason;
+      activeEpisode = preferredActiveEpisode;
+    } else if (inProgressRows.isNotEmpty) {
+      nextState = 'watching';
+      activeSeason = (inProgressRows.first['season'] as num).toInt();
+      activeEpisode = (inProgressRows.first['episode'] as num).toInt();
+      activePosMs = (inProgressRows.first['position_ms'] as num?)?.toInt() ?? 0;
+      activeDurMs = (inProgressRows.first['duration_ms'] as num?)?.toInt() ?? 0;
+    } else {
+      final nextEp = _findNextReleasedEpisode(
+        seasons: seasons,
+        releasedMap: releasedMap,
+        completedSet: completedSet,
+        afterSeason: lastS,
+        afterEpisode: lastE,
+      ) ??
+          _findNextReleasedEpisode(
+            seasons: seasons,
+            releasedMap: releasedMap,
+            completedSet: completedSet,
+          );
+      if (nextEp != null) {
+        nextState = 'watching';
+        activeSeason = nextEp.season;
+        activeEpisode = nextEp.episode;
+      } else {
+        nextState = isOngoing ? 'caught_up' : 'completed';
+      }
+    }
+
+    await db.update(
+      'media_items',
+      {
+        'library_state': nextState,
+        'active_season': activeSeason,
+        'active_episode': activeEpisode,
+        'active_position_ms': activePosMs,
+        'active_duration_ms': activeDurMs,
+        'last_watched_season': lastS,
+        'last_watched_episode': lastE,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'media_key = ?',
+      whereArgs: [mediaKey],
+    );
+
+    if (imdbId.isNotEmpty) {
+      if (nextState == 'completed') {
+        _completedIds.add(imdbId);
+      } else {
+        _completedIds.remove(imdbId);
+      }
+    }
+  }
+
+  Future<void> setEpisodeWatched(
+    MovieSummary series, {
+    required int season,
+    required int episode,
+    required bool watched,
+    List<SeasonSummary>? seasons,
+    String? seriesStatus,
+    bool? isOngoing,
+    int? durationMs,
+  }) async {
+    if (watched) {
+      final dur = durationMs ?? 45 * 60000;
+      await markCompleted(
+        ContinueWatchingEntry(
+          imdbId: series.imdbId,
+          tmdbId: series.tmdbId,
+          title: series.title,
+          posterPath: series.posterPath,
+          backdropPath: series.backdropPath,
+          mediaType: 'tv',
+          season: season,
+          episode: episode,
+          positionMs: dur,
+          durationMs: dur,
+          updatedAt: DateTime.now(),
+          overview: series.overview,
+          releaseDate: series.releaseDate,
+          ratingScore: series.ratingScore,
+          voteCount: series.voteCount,
+          genres: series.genres.map((g) => g.name).toList(),
+          originalLanguage: series.originalLanguage,
+        ),
+        seasons: seasons,
+        seriesStatus: seriesStatus,
+        isOngoing: isOngoing,
+      );
+      return;
+    }
+
+    final db = await _db;
+    final existing = await _findMediaRow(
+      db,
+      imdbId: series.imdbId,
+      tmdbId: series.tmdbId,
+      mediaType: 'tv',
+    );
+    if (existing == null) return;
+    final key = existing['media_key'] as String;
+    final effectiveImdb = (existing['imdb_id'] as String?)?.isNotEmpty == true
+        ? existing['imdb_id'] as String
+        : series.imdbId;
+
+    await db.delete(
+      'episode_progress',
+      where: 'media_key = ? AND season = ? AND episode = ?',
+      whereArgs: [key, season, episode],
+    );
+    if (effectiveImdb.isNotEmpty) {
+      _completedEpisodes.remove('$effectiveImdb:$season:$episode');
+    }
+
+    final effectiveSeasons = (seasons != null && seasons.isNotEmpty)
+        ? seasons
+        : _decodeSeasons(existing['seasons_json']);
+    final effectiveOngoing =
+        isOngoing ?? (((existing['is_ongoing'] as num?)?.toInt() ?? 0) == 1);
+    final releasedMap = _decodeReleasedMap(existing['released_episodes_json']);
+
+    await _recomputeSeriesAfterEpisodeMutation(
+      db,
+      mediaKey: key,
+      imdbId: effectiveImdb,
+      seasons: effectiveSeasons,
+      releasedMap: releasedMap,
+      isOngoing: effectiveOngoing,
+      preferredActiveSeason: season,
+      preferredActiveEpisode: episode,
+    );
+  }
+
+  Future<void> setSeasonWatched(
+    MovieSummary series, {
+    required TvSeason season,
+    required bool watched,
+    List<SeasonSummary>? seasons,
+    String? seriesStatus,
+    bool? isOngoing,
+  }) async {
+    final db = await _db;
+    final key = await _resolveOrMergeMediaKey(
+      db,
+      mediaType: 'tv',
+      imdbId: series.imdbId,
+      tmdbId: series.tmdbId,
+    );
+    final existing = await _findMediaRow(
+      db,
+      imdbId: series.imdbId,
+      tmdbId: series.tmdbId,
+      mediaType: 'tv',
+    );
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final effectiveImdb = series.imdbId.isNotEmpty
+        ? series.imdbId
+        : (existing?['imdb_id'] as String? ?? '');
+    final effectiveSeasons = (seasons != null && seasons.isNotEmpty)
+        ? seasons
+        : _decodeSeasons(existing?['seasons_json']);
+    final effectiveOngoing =
+        isOngoing ?? (((existing?['is_ongoing'] as num?)?.toInt() ?? 0) == 1);
+    final effectiveStatus = seriesStatus ?? existing?['series_status'] as String?;
+    final releasedMap = _decodeReleasedMap(existing?['released_episodes_json']);
+    releasedMap[season.seasonNumber] = season.episodes
+        .where((ep) => !ep.isUpcoming)
+        .map((ep) => ep.episodeNumber)
+        .toList()
+      ..sort();
+
+    if (existing == null && !watched) return;
+
+    await db.transaction((txn) async {
+      if (existing == null) {
+        await txn.insert(
+          'media_items',
+          {
+            'media_key': key,
+            'imdb_id': effectiveImdb,
+            'tmdb_id': series.tmdbId,
+            'media_type': 'tv',
+            'title': series.title,
+            'poster_path': series.posterPath,
+            'backdrop_path': series.backdropPath,
+            'overview': series.overview,
+            'release_date': series.releaseDate,
+            'rating_score': series.ratingScore,
+            'vote_count': series.voteCount,
+            'genres_json': json.encode(series.genres.map((g) => g.name).toList()),
+            'original_language': series.originalLanguage,
+            'series_status': effectiveStatus,
+            'is_ongoing': effectiveOngoing ? 1 : 0,
+            'seasons_json': effectiveSeasons.isNotEmpty
+                ? json.encode(effectiveSeasons.map((s) => s.toJson()).toList())
+                : null,
+            'released_episodes_json': json.encode(
+              releasedMap.map((k, v) => MapEntry(k.toString(), v)),
+            ),
+            'library_state': 'watching',
+            'updated_at': nowMs,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } else {
+        await txn.update(
+          'media_items',
+          {
+            'series_status': effectiveStatus,
+            'is_ongoing': effectiveOngoing ? 1 : 0,
+            if (effectiveSeasons.isNotEmpty)
+              'seasons_json': json.encode(effectiveSeasons.map((s) => s.toJson()).toList()),
+            'released_episodes_json': json.encode(
+              releasedMap.map((k, v) => MapEntry(k.toString(), v)),
+            ),
+          },
+          where: 'media_key = ?',
+          whereArgs: [key],
+        );
+      }
+
+      if (watched) {
+        for (final ep in season.episodes) {
+          if (ep.isUpcoming) continue;
+          final dur = (ep.runtime ?? 45) * 60000;
+          await txn.insert(
+            'episode_progress',
+            {
+              'media_key': key,
+              'season': season.seasonNumber,
+              'episode': ep.episodeNumber,
+              'position_ms': dur,
+              'duration_ms': dur,
+              'is_completed': 1,
+              'updated_at': nowMs,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          if (effectiveImdb.isNotEmpty) {
+            _completedEpisodes.add('$effectiveImdb:${season.seasonNumber}:${ep.episodeNumber}');
+          }
+        }
+      } else {
+        await txn.delete(
+          'episode_progress',
+          where: 'media_key = ? AND season = ?',
+          whereArgs: [key, season.seasonNumber],
+        );
+        if (effectiveImdb.isNotEmpty) {
+          _completedEpisodes.removeWhere(
+            (k) => k.startsWith('$effectiveImdb:${season.seasonNumber}:'),
+          );
+        }
+      }
+    });
+
+    final firstReleasedInSeason = releasedMap[season.seasonNumber]?.firstOrNull;
+    await _recomputeSeriesAfterEpisodeMutation(
+      db,
+      mediaKey: key,
+      imdbId: effectiveImdb,
+      seasons: effectiveSeasons,
+      releasedMap: releasedMap,
+      isOngoing: effectiveOngoing,
+      preferredActiveSeason: !watched && firstReleasedInSeason != null ? season.seasonNumber : null,
+      preferredActiveEpisode: !watched ? firstReleasedInSeason : null,
+    );
+  }
+
+  Future<void> setMediaWatched(
+    MovieSummary media, {
+    required bool watched,
+    List<SeasonSummary>? seasons,
+    String? seriesStatus,
+    bool? isOngoing,
+  }) async {
+    if (!watched) {
+      await removeCompletedByIds(
+        media.imdbId,
+        tmdbId: media.tmdbId,
+        mediaType: media.mediaType,
+      );
+      return;
+    }
+
+    if (!media.isTv) {
+      final dur = (media.runtime ?? 90) * 60000;
+      await markCompleted(
+        ContinueWatchingEntry(
+          imdbId: media.imdbId,
+          tmdbId: media.tmdbId,
+          title: media.title,
+          posterPath: media.posterPath,
+          backdropPath: media.backdropPath,
+          mediaType: 'movie',
+          positionMs: dur,
+          durationMs: dur,
+          updatedAt: DateTime.now(),
+          overview: media.overview,
+          releaseDate: media.releaseDate,
+          ratingScore: media.ratingScore,
+          voteCount: media.voteCount,
+          genres: media.genres.map((g) => g.name).toList(),
+          originalLanguage: media.originalLanguage,
+        ),
+      );
+      return;
+    }
+
+    final db = await _db;
+    final key = await _resolveOrMergeMediaKey(
+      db,
+      mediaType: 'tv',
+      imdbId: media.imdbId,
+      tmdbId: media.tmdbId,
+    );
+    final existing = await _findMediaRow(
+      db,
+      imdbId: media.imdbId,
+      tmdbId: media.tmdbId,
+      mediaType: 'tv',
+    );
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final effectiveImdb = media.imdbId.isNotEmpty
+        ? media.imdbId
+        : (existing?['imdb_id'] as String? ?? '');
+    final effectiveSeasons = (seasons != null && seasons.isNotEmpty)
+        ? seasons
+        : _decodeSeasons(existing?['seasons_json']);
+    final effectiveOngoing =
+        isOngoing ?? (((existing?['is_ongoing'] as num?)?.toInt() ?? 0) == 1);
+    final effectiveStatus = seriesStatus ?? existing?['series_status'] as String?;
+    final releasedMap = _decodeReleasedMap(existing?['released_episodes_json']);
+
+    int? lastS;
+    int? lastE;
+
+    await db.transaction((txn) async {
+      final regularSeasons = effectiveSeasons
+          .where((s) => s.seasonNumber > 0 && s.episodeCount > 0)
+          .toList()
+        ..sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
+
+      for (final s in regularSeasons) {
+        final eps = releasedMap.containsKey(s.seasonNumber)
+            ? releasedMap[s.seasonNumber]!
+            : List<int>.generate(s.episodeCount, (i) => i + 1);
+        for (final epNum in eps) {
+          await txn.insert(
+            'episode_progress',
+            {
+              'media_key': key,
+              'season': s.seasonNumber,
+              'episode': epNum,
+              'position_ms': 45 * 60000,
+              'duration_ms': 45 * 60000,
+              'is_completed': 1,
+              'updated_at': nowMs,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          if (effectiveImdb.isNotEmpty) {
+            _completedEpisodes.add('$effectiveImdb:${s.seasonNumber}:$epNum');
+          }
+          lastS = s.seasonNumber;
+          lastE = epNum;
+        }
+      }
+
+      final state = effectiveOngoing ? 'caught_up' : 'completed';
+      await txn.insert(
+        'media_items',
+        {
+          'media_key': key,
+          'imdb_id': effectiveImdb,
+          'tmdb_id': media.tmdbId ?? existing?['tmdb_id'],
+          'media_type': 'tv',
+          'title': media.title,
+          'poster_path': media.posterPath.isNotEmpty ? media.posterPath : existing?['poster_path'],
+          'backdrop_path': media.backdropPath.isNotEmpty ? media.backdropPath : existing?['backdrop_path'],
+          'overview': media.overview.isNotEmpty ? media.overview : existing?['overview'],
+          'release_date': media.releaseDate.isNotEmpty ? media.releaseDate : existing?['release_date'],
+          'rating_score': media.ratingScore > 0 ? media.ratingScore : existing?['rating_score'],
+          'vote_count': media.voteCount > 0 ? media.voteCount : existing?['vote_count'],
+          'genres_json': media.genres.isNotEmpty
+              ? json.encode(media.genres.map((g) => g.name).toList())
+              : existing?['genres_json'],
+          'original_language': media.originalLanguage ?? existing?['original_language'],
+          'series_status': effectiveStatus,
+          'is_ongoing': effectiveOngoing ? 1 : 0,
+          'seasons_json': effectiveSeasons.isNotEmpty
+              ? json.encode(effectiveSeasons.map((s) => s.toJson()).toList())
+              : existing?['seasons_json'],
+          'released_episodes_json': existing?['released_episodes_json'],
+          'library_state': state,
+          'active_season': null,
+          'active_episode': null,
+          'active_position_ms': 0,
+          'active_duration_ms': 0,
+          'last_watched_season': lastS ?? existing?['last_watched_season'],
+          'last_watched_episode': lastE ?? existing?['last_watched_episode'],
+          'updated_at': nowMs,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+      if (effectiveImdb.isNotEmpty) {
+        if (state == 'completed') {
+          _completedIds.add(effectiveImdb);
+        } else {
+          _completedIds.remove(effectiveImdb);
+        }
+      }
+    });
   }
 
   Future<void> clearCompletedWatching() async {

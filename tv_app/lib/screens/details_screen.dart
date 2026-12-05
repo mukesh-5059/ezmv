@@ -3,11 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
 import '../widgets/cast_carousel.dart';
-import '../widgets/player_dialogs.dart';
 import '../widgets/stream_selector.dart';
 import '../widgets/tv_focus_button.dart';
-import '../widgets/tv_shortcuts.dart';
 import 'player_screen.dart';
+import 'series_episodes_screen.dart';
 
 class DetailsScreen extends StatefulWidget {
   final String imdbId;
@@ -54,9 +53,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
   // TV state
   int _selectedSeasonNumber = 1;
   TvSeason? _currentSeason;
-  bool _isLoadingSeason = false;
   LibraryHistoryItem? _libraryItem;
-  Map<String, EpisodeProgressRecord> _episodeProgress = {};
 
   String get _effectiveImdbId =>
       (_details?.imdbId != null && _details!.imdbId.isNotEmpty)
@@ -68,8 +65,9 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
   final ScrollController _scrollController = ScrollController();
   final FocusNode _playButtonFocusNode = FocusNode();
+  final FocusNode _episodesButtonFocusNode = FocusNode();
   final FocusNode _watchlistButtonFocusNode = FocusNode();
-  final FocusNode _sourcesButtonFocusNode = FocusNode();
+  final FocusNode _watchedButtonFocusNode = FocusNode();
 
   bool get _isTv => widget.mediaType == 'tv';
 
@@ -83,8 +81,9 @@ class _DetailsScreenState extends State<DetailsScreen> {
   void dispose() {
     _scrollController.dispose();
     _playButtonFocusNode.dispose();
+    _episodesButtonFocusNode.dispose();
     _watchlistButtonFocusNode.dispose();
-    _sourcesButtonFocusNode.dispose();
+    _watchedButtonFocusNode.dispose();
     super.dispose();
   }
 
@@ -97,14 +96,10 @@ class _DetailsScreenState extends State<DetailsScreen> {
       tmdbId: tmdbId,
       mediaType: widget.mediaType,
     );
-    final epMap = _isTv
-        ? await StorageService.instance.getShowEpisodeProgressMap(imdbId, tmdbId: tmdbId)
-        : <String, EpisodeProgressRecord>{};
     if (!mounted) return;
     setState(() {
       _isInWatchlist = inWatchlist;
       _libraryItem = item;
-      _episodeProgress = epMap;
     });
   }
 
@@ -161,7 +156,6 @@ class _DetailsScreenState extends State<DetailsScreen> {
     if (tmdbId <= 0) return;
     setState(() {
       _selectedSeasonNumber = seasonNum;
-      _isLoadingSeason = true;
     });
 
     try {
@@ -169,16 +163,13 @@ class _DetailsScreenState extends State<DetailsScreen> {
       if (mounted) {
         setState(() {
           _currentSeason = season;
-          _isLoadingSeason = false;
         });
         if (_details != null) {
           await StorageService.instance.syncSeriesMetadata(_details!, loadedSeason: season);
           await _refreshLocalState();
         }
       }
-    } catch (_) {
-      if (mounted) setState(() => _isLoadingSeason = false);
-    }
+    } catch (_) {}
   }
 
   Future<void> _toggleWatchlist() async {
@@ -240,46 +231,132 @@ class _DetailsScreenState extends State<DetailsScreen> {
     }
   }
 
-  void _openManualSources() async {
-    final effectiveImdbId = (_details?.imdbId != null && _details!.imdbId.isNotEmpty)
-        ? _details!.imdbId
-        : widget.imdbId;
-    final genreList = (_details?.genres ?? widget.initialMovie?.genres ?? []).map((g) => g.name).toList();
-    if (_streams.isEmpty) {
-      await StreamSelector.showModal(
-        context: context,
-        title: _details?.title ?? widget.initialMovie?.title ?? 'Playback',
-        streams: _streams,
-        imdbId: effectiveImdbId,
-        mediaType: widget.mediaType,
-        genres: genreList,
-        originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
-        runtimeMinutes: _details?.runtime,
-        autoPlay: false,
-        onStreamsLoaded: (streams) {
-          if (mounted) setState(() => _streams = streams);
-        },
-      );
-      if (!mounted || _streams.isEmpty) return;
+  ({int season, int episode}) _resolveActiveTvEpisode() {
+    if (_libraryItem?.state == LibraryMediaState.watching &&
+        _libraryItem?.activeSeason != null &&
+        _libraryItem?.activeEpisode != null) {
+      return (season: _libraryItem!.activeSeason!, episode: _libraryItem!.activeEpisode!);
     }
+    final seasons = _details?.seasons ?? const <SeasonSummary>[];
+    final firstRegular = seasons.where((s) => s.seasonNumber > 0).toList()
+      ..sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
+    if (firstRegular.isNotEmpty) {
+      return (season: firstRegular.first.seasonNumber, episode: 1);
+    }
+    if (seasons.isNotEmpty) {
+      return (season: seasons.first.seasonNumber, episode: 1);
+    }
+    return (season: 1, episode: 1);
+  }
 
-    final selected = await SourcesPickerDialog.show(
+  Future<void> _playActiveEpisode() async {
+    if (_isLaunchingPlayer) return;
+    final target = _resolveActiveTvEpisode();
+    final showTitle = _details?.title ?? widget.initialMovie?.title ?? 'TV Show';
+    TvEpisode? matchedEp;
+    if (_currentSeason?.seasonNumber == target.season) {
+      for (final ep in _currentSeason!.episodes) {
+        if (ep.episodeNumber == target.episode) {
+          matchedEp = ep;
+          break;
+        }
+      }
+    }
+    final epTitle = matchedEp != null && matchedEp.name.isNotEmpty
+        ? '$showTitle S${target.season}E${target.episode}: ${matchedEp.name}'
+        : '$showTitle S${target.season}E${target.episode}';
+    final effectiveImdbId = _effectiveImdbId;
+    List<StreamSource> loadedStreams = [];
+    final genreList = (_details?.genres ?? widget.initialMovie?.genres ?? []).map((g) => g.name).toList();
+
+    final selected = await StreamSelector.showModal(
       context: context,
-      streams: _streams,
-      currentStreamUrl: '',
-      mediaType: widget.mediaType,
+      title: epTitle,
       imdbId: effectiveImdbId,
-      title: _details?.title ?? widget.initialMovie?.title ?? 'Playback',
+      mediaType: 'tv',
+      season: target.season,
+      episode: target.episode,
       genres: genreList,
       originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
-      onStreamsDiscovered: (newStreams) {
-        if (mounted) setState(() => _streams = newStreams);
+      runtimeMinutes: matchedEp?.runtime,
+      autoPlay: true,
+      onStreamsLoaded: (streams) => loadedStreams = streams,
+      onError: (err) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to fetch streams: $err'),
+            backgroundColor: Colors.red.shade800,
+          ),
+        );
       },
     );
 
     if (selected != null && mounted) {
-      _launchPlayer(selected, _streams);
+      _launchPlayer(
+        selected,
+        loadedStreams.isNotEmpty ? loadedStreams : [selected],
+        season: target.season,
+        episode: target.episode,
+      );
     }
+  }
+
+  Future<void> _openEpisodesScreen() async {
+    final details = _details;
+    if (details == null || details.seasons.isEmpty) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SeriesEpisodesScreen(
+          details: details,
+          initialSeasonNumber: _selectedSeasonNumber,
+          initialSeason: _currentSeason,
+        ),
+      ),
+    );
+    if (mounted) {
+      await _refreshLocalState();
+    }
+  }
+
+  Future<void> _toggleMediaWatched() async {
+    final media = _details ?? widget.initialMovie;
+    if (media == null) return;
+    final currentlyWatched = _isMediaMarkedWatched();
+    await StorageService.instance.setMediaWatched(
+      media,
+      watched: !currentlyWatched,
+      seasons: _details?.seasons,
+      seriesStatus: _details?.status,
+      isOngoing: _details?.isOngoing,
+    );
+    await _refreshLocalState();
+  }
+
+  bool _isMediaMarkedWatched() {
+    if (!_isTv) {
+      return StorageService.instance.isCompletedSync(_effectiveImdbId) ||
+          _libraryItem?.state == LibraryMediaState.completed;
+    }
+    return _libraryItem?.state == LibraryMediaState.completed ||
+        _libraryItem?.state == LibraryMediaState.caughtUp;
+  }
+
+  String _primaryPlayLabel() {
+    if (!_isTv) {
+      if (_libraryItem?.state == LibraryMediaState.watching &&
+          (_libraryItem?.activePositionMs ?? 0) >= 10000) {
+        return 'Resume';
+      }
+      return 'Play Now';
+    }
+    final target = _resolveActiveTvEpisode();
+    if (_libraryItem?.state == LibraryMediaState.watching && _libraryItem?.activeSeason != null) {
+      return (_libraryItem?.activePositionMs ?? 0) >= 10000
+          ? 'Resume S${target.season} E${target.episode}'
+          : 'Up Next S${target.season} E${target.episode}';
+    }
+    return 'Play S${target.season} E${target.episode}';
   }
 
   Future<void> _launchPlayer(StreamSource stream, List<StreamSource> allStreams, {int? season, int? episode}) async {
@@ -371,48 +448,6 @@ class _DetailsScreenState extends State<DetailsScreen> {
       }
     } finally {
       _isLaunchingPlayer = false;
-    }
-  }
-
-  void _playEpisode(TvEpisode episode) async {
-    if (_isLaunchingPlayer) return;
-    final showTitle = _details?.title ?? widget.initialMovie?.title ?? 'TV Show';
-    final epTitle = '$showTitle S${_selectedSeasonNumber}E${episode.episodeNumber}: ${episode.name}';
-    final effectiveImdbId = (_details?.imdbId != null && _details!.imdbId.isNotEmpty)
-        ? _details!.imdbId
-        : widget.imdbId;
-    List<StreamSource> loadedStreams = [];
-    final genreList = (_details?.genres ?? widget.initialMovie?.genres ?? []).map((g) => g.name).toList();
-    final selected = await StreamSelector.showModal(
-      context: context,
-      title: epTitle,
-      imdbId: effectiveImdbId,
-      mediaType: 'tv',
-      season: _selectedSeasonNumber,
-      episode: episode.episodeNumber,
-      genres: genreList,
-      originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
-      runtimeMinutes: episode.runtime,
-      autoPlay: true,
-      onStreamsLoaded: (streams) => loadedStreams = streams,
-      onError: (err) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to fetch streams: $err'),
-            backgroundColor: Colors.red.shade800,
-          ),
-        );
-      },
-    );
-
-    if (selected != null && mounted) {
-      _launchPlayer(
-        selected,
-        loadedStreams.isNotEmpty ? loadedStreams : [selected],
-        season: _selectedSeasonNumber,
-        episode: episode.episodeNumber,
-      );
     }
   }
 
@@ -724,23 +759,32 @@ class _DetailsScreenState extends State<DetailsScreen> {
                             const SizedBox(height: 24),
 
                             // Action Buttons Row
-                            Row(
+                            Wrap(
+                              spacing: 14,
+                              runSpacing: 12,
                               children: [
                                 TvFocusButton(
                                   focusNode: _playButtonFocusNode,
                                   autofocus: true,
-                                  label: _isTv ? 'Browse Episodes' : 'Play Now',
+                                  label: _primaryPlayLabel(),
                                   isPrimary: true,
                                   icon: Icons.play_arrow,
                                   onPressed: () {
                                     if (_isTv) {
-                                      _scrollController.jumpTo(340);
+                                      _playActiveEpisode();
                                     } else {
                                       _playTopStream();
                                     }
                                   },
                                 ),
-                                const SizedBox(width: 16),
+                                if (_isTv && _details?.seasons.isNotEmpty == true)
+                                  TvFocusButton(
+                                    focusNode: _episodesButtonFocusNode,
+                                    label: 'Episodes & Seasons',
+                                    isPrimary: false,
+                                    icon: Icons.video_library_rounded,
+                                    onPressed: _openEpisodesScreen,
+                                  ),
                                 TvFocusButton(
                                   focusNode: _watchlistButtonFocusNode,
                                   label: _isInWatchlist ? 'In Watchlist' : 'Watchlist',
@@ -748,15 +792,15 @@ class _DetailsScreenState extends State<DetailsScreen> {
                                   icon: _isInWatchlist ? Icons.check : Icons.bookmark_add_outlined,
                                   onPressed: _toggleWatchlist,
                                 ),
-                                const SizedBox(width: 16),
-                                if (!_isTv)
-                                  TvFocusButton(
-                                    focusNode: _sourcesButtonFocusNode,
-                                    label: 'Sources',
-                                    isPrimary: false,
-                                    icon: Icons.tune,
-                                    onPressed: _openManualSources,
-                                  ),
+                                TvFocusButton(
+                                  focusNode: _watchedButtonFocusNode,
+                                  label: _isMediaMarkedWatched() ? 'Watched' : 'Mark Watched',
+                                  isPrimary: false,
+                                  icon: _isMediaMarkedWatched()
+                                      ? Icons.check_circle_rounded
+                                      : Icons.check_circle_outline,
+                                  onPressed: _toggleMediaWatched,
+                                ),
                               ],
                             ),
                           ],
@@ -765,14 +809,6 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     ],
                   ),
                   const SizedBox(height: 36),
-
-                  // TV Section: Season Tab Selector and Episode List
-                  if (_isTv && _details?.seasons.isNotEmpty == true) ...[
-                    _buildTvSeasonSelector(),
-                    const SizedBox(height: 20),
-                    _buildTvEpisodesList(),
-                    const SizedBox(height: 36),
-                  ],
 
                   // Cast Carousel Row
                   if (_details?.cast.isNotEmpty == true) ...[
@@ -787,396 +823,5 @@ class _DetailsScreenState extends State<DetailsScreen> {
       ),
     ),
   );
-  }
-
-  Widget _buildTvSeasonSelector() {
-    final seasons = _details?.seasons ?? [];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Seasons',
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 48,
-          child: ListView.builder(
-            key: PageStorageKey('details_seasons_${widget.imdbId}'),
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            itemCount: seasons.length,
-            itemBuilder: (context, index) {
-              final s = seasons[index];
-              final isSelected = s.seasonNumber == _selectedSeasonNumber;
-              return Padding(
-                padding: const EdgeInsets.only(right: 12.0),
-                child: TvFocusButton(
-                  label: s.name.isNotEmpty ? s.name : 'Season ${s.seasonNumber}',
-                  isPrimary: isSelected,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                  fontSize: 14,
-                  onPressed: () {
-                    _loadSeason(s.seasonNumber, _details?.tmdbId ?? 0);
-                  },
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTvEpisodesList() {
-    if (_isLoadingSeason) {
-      return const SizedBox(
-        height: 180,
-        child: Center(
-          child: CircularProgressIndicator(color: TVTheme.primary),
-        ),
-      );
-    }
-
-    final episodes = _currentSeason?.episodes ?? [];
-    if (episodes.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 20),
-        child: Text(
-          'No episodes found for this season.',
-          style: TextStyle(color: TVTheme.textSecondary, fontSize: 14),
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Episodes (${episodes.length})',
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(height: 14),
-        SizedBox(
-          height: 260,
-          child: ListView.builder(
-            key: PageStorageKey('details_episodes_${widget.imdbId}_$_selectedSeasonNumber'),
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            itemCount: episodes.length,
-            itemBuilder: (context, index) {
-              final ep = episodes[index];
-              final epProg = _episodeProgress['$_selectedSeasonNumber:${ep.episodeNumber}'];
-              final completed = (epProg?.isCompleted ?? false) ||
-                  StorageService.instance.isEpisodeCompletedSync(
-                    _effectiveImdbId,
-                    _selectedSeasonNumber,
-                    ep.episodeNumber,
-                  );
-              return _EpisodeCard(
-                episode: ep,
-                isCompleted: completed,
-                progress: completed ? 0.0 : (epProg?.progress ?? 0.0),
-                onTap: () => _playEpisode(ep),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _EpisodeCard extends StatefulWidget {
-  final TvEpisode episode;
-  final bool isCompleted;
-  final double progress;
-  final VoidCallback onTap;
-
-  const _EpisodeCard({
-    required this.episode,
-    this.isCompleted = false,
-    this.progress = 0.0,
-    required this.onTap,
-  });
-
-  @override
-  State<_EpisodeCard> createState() => _EpisodeCardState();
-}
-
-class _EpisodeCardState extends State<_EpisodeCard> {
-  bool _isFocused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final ep = widget.episode;
-    final stillUrl = ep.stillUrl;
-
-    return Padding(
-      padding: const EdgeInsets.only(right: 16.0),
-      child: Focus(
-        onFocusChange: (f) {
-          setState(() => _isFocused = f);
-          if (f) {
-            Scrollable.ensureVisible(
-              context,
-              alignment: 0.5,
-              duration: Duration.zero,
-            );
-          }
-        },
-        onKeyEvent: (node, event) => TvShortcuts.handleKeyEvent(event, onActivate: widget.onTap),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: AnimatedScale(
-            scale: _isFocused ? 1.06 : 1.0,
-            duration: const Duration(milliseconds: 160),
-            curve: TVTheme.focusCurve,
-            child: Container(
-              width: 280,
-              decoration: BoxDecoration(
-                color: _isFocused ? TVTheme.surfaceElevated : TVTheme.surface,
-                borderRadius: TVTheme.borderRadiusMd,
-                border: Border.all(
-                  color: _isFocused ? Colors.white : Colors.white12,
-                  width: _isFocused ? 2.5 : 1.0,
-                ),
-                boxShadow: _isFocused ? TVTheme.focusShadows : TVTheme.restingShadows,
-              ),
-              child: ClipRRect(
-                borderRadius: TVTheme.borderRadiusMd,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Still Image
-                    SizedBox(
-                      height: 125,
-                      width: double.infinity,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (stillUrl.isNotEmpty)
-                            CachedNetworkImage(
-                              imageUrl: stillUrl,
-                              fit: BoxFit.cover,
-                              memCacheWidth: 222,
-                              memCacheHeight: 125,
-                              fadeInDuration: Duration.zero,
-                              fadeOutDuration: Duration.zero,
-                              placeholder: (_, __) => Container(
-                                color: TVTheme.surfaceElevated,
-                                child: const Center(
-                                  child: Icon(Icons.tv, size: 36, color: TVTheme.textMuted),
-                                ),
-                              ),
-                              errorWidget: (context, url, error) => Container(
-                                color: TVTheme.surfaceElevated,
-                                child: const Center(
-                                  child: Icon(Icons.tv, size: 36, color: TVTheme.textMuted),
-                                ),
-                              ),
-                            )
-                          else
-                            Container(
-                              color: TVTheme.surfaceElevated,
-                              child: const Center(
-                                child: Icon(Icons.tv, size: 36, color: TVTheme.textMuted),
-                              ),
-                            ),
-                          if (widget.isCompleted)
-                            Positioned(
-                              top: 8,
-                              left: 8,
-                              child: Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: TVTheme.primary,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 1.5),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Colors.black87,
-                                      blurRadius: 4,
-                                      offset: Offset(0, 1),
-                                    ),
-                                  ],
-                                ),
-                                child: const Icon(
-                                  Icons.check_rounded,
-                                  size: 12,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          if (ep.isUpcoming)
-                            Positioned(
-                              top: 8,
-                              right: 8,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: Colors.red.shade900.withValues(alpha: 0.9),
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(color: Colors.redAccent.shade100, width: 1),
-                                ),
-                                child: Text(
-                                  ep.formattedAirDate.isNotEmpty ? 'Airs: ${ep.formattedAirDate}' : 'Unreleased',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (widget.progress > 0.0 && !widget.isCompleted)
-                            Positioned(
-                              bottom: 0,
-                              left: 0,
-                              right: 0,
-                              child: LinearProgressIndicator(
-                                value: widget.progress.clamp(0.0, 1.0),
-                                minHeight: 4,
-                                backgroundColor: Colors.black54,
-                                valueColor: const AlwaysStoppedAnimation<Color>(TVTheme.primary),
-                              ),
-                            ),
-                          Positioned(
-                            bottom: 6,
-                            left: 8,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.black87,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                'EP ${ep.episodeNumber}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (ep.formattedRuntime.isNotEmpty)
-                            Positioned(
-                              bottom: 6,
-                              right: 8,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: Colors.black87,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  ep.formattedRuntime,
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-
-                    // Title
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
-                      child: Text(
-                        ep.name.isNotEmpty ? ep.name : 'Episode ${ep.episodeNumber}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: _isFocused ? FontWeight.bold : FontWeight.w600,
-                        ),
-                      ),
-                    ),
-
-                    // Air Date & Release Status
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
-                      child: Row(
-                        children: [
-                          if (ep.formattedAirDate.isNotEmpty) ...[
-                            Icon(
-                              Icons.calendar_today_outlined,
-                              size: 11,
-                              color: ep.isUpcoming ? Colors.amberAccent : TVTheme.textMuted,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              ep.isUpcoming ? 'Airs ${ep.formattedAirDate}' : ep.formattedAirDate,
-                              style: TextStyle(
-                                color: ep.isUpcoming ? Colors.amberAccent : TVTheme.textMuted,
-                                fontSize: 11,
-                                fontWeight: ep.isUpcoming ? FontWeight.bold : FontWeight.normal,
-                              ),
-                            ),
-                          ],
-                          if (ep.isUpcoming) ...[
-                            if (ep.formattedAirDate.isNotEmpty)
-                              const Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 6),
-                                child: Text('•', style: TextStyle(color: Colors.white24, fontSize: 10)),
-                              ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: Colors.amber.withValues(alpha: 0.2),
-                                borderRadius: BorderRadius.circular(3),
-                                border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.4), width: 0.8),
-                              ),
-                              child: const Text(
-                                'Unreleased',
-                                style: TextStyle(
-                                  color: Colors.amberAccent,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-
-                    // Synopsis Snippet
-                    if (ep.overview.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-                        child: Text(
-                          ep.overview,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: _isFocused ? Colors.white70 : TVTheme.textSecondary,
-                            fontSize: 11,
-                            height: 1.3,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }
