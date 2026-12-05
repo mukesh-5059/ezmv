@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { isProfane } from './profanity';
 import type {
   ContinueWatchingEntry,
   EpisodeProgressRecord,
@@ -710,7 +711,7 @@ export const storage = {
 
   addSearchHistory(query: string): string[] {
     const clean = query.trim();
-    if (!clean) return this.getSearchHistory();
+    if (!clean || isProfane(clean)) return this.getSearchHistory();
     const next = [clean, ...this.getSearchHistory().filter((q) => q.toLowerCase() !== clean.toLowerCase())].slice(0, 12);
     localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
     return next;

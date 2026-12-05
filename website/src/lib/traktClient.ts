@@ -1,5 +1,6 @@
 import type { ListFilters, MovieSummary, PaginatedResponse, TraktListSummary } from '../types/api';
 import { apiClient } from './apiClient';
+import { isProfane } from './profanity';
 
 const TRAKT_BASE_URL = 'https://api.trakt.tv';
 const TRAKT_CLIENT_ID = 'zUuItEK6mSCt9rDcABSVvfOAboEx4kI5ZMvVW8KxVa0';
@@ -73,6 +74,10 @@ function filterListMovies(movies: MovieSummary[], filters: ListFilters): MovieSu
   return out;
 }
 
+function isSafeList(list: TraktListSummary): boolean {
+  return !isProfane(list.name) && !isProfane(list.description) && !isProfane(list.slug);
+}
+
 export const traktClient = {
   async getPopularLists(page = 1): Promise<PaginatedResponse<TraktListSummary>> {
     const res = await fetch(`${TRAKT_BASE_URL}/lists/popular?page=${page}&limit=100`, {
@@ -80,7 +85,9 @@ export const traktClient = {
     });
     if (!res.ok) throw new Error(`Trakt popular lists failed (${res.status})`);
     const raw = (await res.json()) as unknown[];
-    const items = raw.map(parseTraktListSummary).filter((x): x is TraktListSummary => x !== null);
+    const items = raw
+      .map(parseTraktListSummary)
+      .filter((x): x is TraktListSummary => x !== null && isSafeList(x));
     const pg = parsePagination(res, page, raw.length);
     return {
       items,
@@ -94,13 +101,18 @@ export const traktClient = {
 
   async searchLists(query: string, page = 1): Promise<PaginatedResponse<TraktListSummary>> {
     const clean = query.trim();
-    if (!clean) return { items: [], page, total_pages: 0, total_items: 0, has_more: false, next_page: null };
+    if (!clean || isProfane(clean)) {
+      return { items: [], page, total_pages: 0, total_items: 0, has_more: false, next_page: null };
+    }
     const res = await fetch(`${TRAKT_BASE_URL}/search/list?query=${encodeURIComponent(clean)}&page=${page}&limit=100`, {
       headers: traktHeaders(),
     });
     if (!res.ok) throw new Error(`Trakt search lists failed (${res.status})`);
     const raw = (await res.json()) as unknown[];
-    const items = raw.map(parseTraktListSummary).filter((x): x is TraktListSummary => x !== null);
+    const items = raw
+      .map(parseTraktListSummary)
+      .filter((x): x is TraktListSummary => x !== null && isSafeList(x))
+      .sort((a, b) => b.likes - a.likes);
     const pg = parsePagination(res, page, raw.length);
     return {
       items,
@@ -143,7 +155,8 @@ export const traktClient = {
       mediaType: filters.media_type,
       minRating: filters.min_rating,
     });
-    const filtered = filterListMovies(resolved, filters);
+    const safe = resolved.filter((m) => !isProfane(m.title) && !isProfane(m.overview));
+    const filtered = filterListMovies(safe, filters);
     return {
       items: filtered,
       page: pg.page,
