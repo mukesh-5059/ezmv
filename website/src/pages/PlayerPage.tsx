@@ -1,5 +1,6 @@
 import '@videojs/react/video/skin.css';
-import { HlsJsVideo } from '@videojs/react/media/hlsjs-video';
+import Hls from 'hls.js';
+import { HlsJsVideo, type HlsJsAdapter } from '@videojs/react/media/hlsjs-video';
 import { Video, VideoPlayer, VideoSkin } from '@videojs/react/video';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -10,25 +11,30 @@ import {
   Copy,
   ExternalLink,
   Layers,
+  ListVideo,
   Loader2,
   RefreshCw,
   SkipForward,
-  X,
+  Volume2,
 } from 'lucide-react';
 import type {
+  EpisodeProgressRecord,
   EvaluatedStream,
   MediaType,
   MovieSummary,
   RankedStreamsResult,
   SubtitleTrack,
+  TvEpisodeSummary,
+  TvSeasonResponse,
   TvSeasonSummary,
 } from '../types/api';
 import { apiClient } from '../lib/apiClient';
 import { getCachedMovieSummary } from '../lib/movieCache';
-import { loadSettings, saveSettings } from '../lib/settings';
+import { loadSettings } from '../lib/settings';
 import { storage, toMovieSummary } from '../lib/storage';
-import { buildExternalPlayerUrls, formatBytes, rankStreamsForBrowser } from '../lib/streamRanker';
+import { buildExternalPlayerUrls, rankStreamsForBrowser } from '../lib/streamRanker';
 import { fetchSubtitleAsVttUrl } from '../lib/subtitles';
+import { PlayerDrawers, type AudioTrackOption, type PlayerPanel } from '../components/PlayerDrawers';
 
 interface PlayerLocationState {
   movie?: MovieSummary;
@@ -67,9 +73,18 @@ export function PlayerPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
-  const [panel, setPanel] = useState<'none' | 'sources' | 'subtitles'>(
-    navState.openManualPicker ? 'sources' : 'none',
+  const [panel, setPanel] = useState<PlayerPanel>(navState.openManualPicker ? 'sources' : 'none');
+  const [renderedPanel, setRenderedPanel] = useState<Exclude<PlayerPanel, 'none'>>(
+    navState.openManualPicker ? 'sources' : 'sources',
   );
+
+  const [audioTracks, setAudioTracks] = useState<AudioTrackOption[]>([]);
+
+  const [seasons, setSeasons] = useState<TvSeasonSummary[]>(navState.seasons || []);
+  const [drawerSeasonNum, setDrawerSeasonNum] = useState<number>(season || 1);
+  const [seasonCache, setSeasonCache] = useState<Record<number, TvSeasonResponse>>({});
+  const [loadingDrawerSeason, setLoadingDrawerSeason] = useState(false);
+  const [drawerEpProgress, setDrawerEpProgress] = useState<Record<string, EpisodeProgressRecord>>({});
 
   const [subtitles, setSubtitles] = useState<SubtitleTrack[]>([]);
   const [selectedSub, setSelectedSub] = useState<SubtitleTrack | null>(null);
@@ -82,10 +97,35 @@ export function PlayerPage() {
   const [showUpNext, setShowUpNext] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const hlsAdapterRef = useRef<HlsJsAdapter | null>(null);
   const resumeSecRef = useRef<number>(navState.initialPositionSec || 0);
   const didInitialSeekRef = useRef(false);
   const lastSaveTimeRef = useRef(0);
   const triedUrlsRef = useRef<Set<string>>(new Set());
+
+  function togglePanel(target: Exclude<PlayerPanel, 'none'>) {
+    setPanel((prev) => {
+      const next = prev === target ? 'none' : target;
+      if (next !== 'none') setRenderedPanel(next);
+      return next;
+    });
+  }
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && panel !== 'none') setPanel('none');
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [panel]);
+
+  useEffect(() => {
+    resumeSecRef.current = navState.initialPositionSec || 0;
+    didInitialSeekRef.current = false;
+    setShowUpNext(false);
+    setAudioTracks([]);
+    if (season) setDrawerSeasonNum(season);
+  }, [season, episode, navState.initialPositionSec]);
 
   useEffect(() => {
     if (movie) return;
@@ -273,6 +313,104 @@ export function PlayerPage() {
     };
   }, [persistProgress]);
 
+  useEffect(() => {
+    if (mediaType !== 'tv' || !movie?.tmdb_id || seasons.length > 0) return;
+    apiClient
+      .getMovieDetails('tv', movie.tmdb_id)
+      .then((extra) => {
+        if (extra.seasons?.length) setSeasons(extra.seasons);
+      })
+      .catch(() => {});
+  }, [mediaType, movie?.tmdb_id, seasons.length]);
+
+  const loadDrawerSeason = useCallback(
+    async (targetSeason: number) => {
+      if (mediaType !== 'tv' || !movie?.tmdb_id) return;
+      setDrawerSeasonNum(targetSeason);
+      storage.getShowEpisodeProgressMap(effectiveImdb, movie.tmdb_id).then(setDrawerEpProgress);
+      if (seasonCache[targetSeason]) return;
+      setLoadingDrawerSeason(true);
+      try {
+        const res = await apiClient.getTvSeason(movie.tmdb_id, targetSeason);
+        setSeasonCache((prev) => ({ ...prev, [targetSeason]: res }));
+      } finally {
+        setLoadingDrawerSeason(false);
+      }
+    },
+    [mediaType, movie?.tmdb_id, effectiveImdb, seasonCache],
+  );
+
+  useEffect(() => {
+    if (panel === 'episodes' && mediaType === 'tv') {
+      loadDrawerSeason(drawerSeasonNum);
+    }
+  }, [panel, mediaType, drawerSeasonNum, loadDrawerSeason]);
+
+  const syncAudioTracks = useCallback(() => {
+    const engine = hlsAdapterRef.current?.engine;
+    if (engine && Array.isArray(engine.audioTracks) && engine.audioTracks.length > 0) {
+      setAudioTracks(
+        engine.audioTracks.map((t, idx) => ({
+          id: String(t.id ?? idx),
+          label: t.name || t.lang || `Track ${idx + 1}`,
+          language: t.lang || '',
+          active: (t.id ?? idx) === engine.audioTrack,
+        })),
+      );
+      return;
+    }
+
+    const nativeList = (videoRef.current as (HTMLVideoElement & { audioTracks?: ArrayLike<{ id: string; label: string; language: string; enabled: boolean }> }) | null)?.audioTracks;
+    if (nativeList && nativeList.length > 0) {
+      const parsed: AudioTrackOption[] = [];
+      for (let i = 0; i < nativeList.length; i++) {
+        const t = nativeList[i];
+        parsed.push({
+          id: t.id || String(i),
+          label: t.label || t.language || `Audio ${i + 1}`,
+          language: t.language || '',
+          active: Boolean(t.enabled),
+        });
+      }
+      setAudioTracks(parsed);
+      return;
+    }
+    setAudioTracks([]);
+  }, []);
+
+  useEffect(() => {
+    const adapter = hlsAdapterRef.current;
+    const engine = adapter?.engine;
+    if (!engine) return;
+    const onUpdate = () => syncAudioTracks();
+    engine.on(Hls.Events.AUDIO_TRACKS_UPDATED, onUpdate);
+    engine.on(Hls.Events.AUDIO_TRACK_SWITCHED, onUpdate);
+    syncAudioTracks();
+    return () => {
+      engine.off(Hls.Events.AUDIO_TRACKS_UPDATED, onUpdate);
+      engine.off(Hls.Events.AUDIO_TRACK_SWITCHED, onUpdate);
+    };
+  }, [activeStream, syncAudioTracks]);
+
+  function handleSelectAudioTrack(idStr: string) {
+    const engine = hlsAdapterRef.current?.engine;
+    if (engine && Array.isArray(engine.audioTracks)) {
+      const targetId = Number(idStr);
+      if (!Number.isNaN(targetId)) engine.audioTrack = targetId;
+      syncAudioTracks();
+      setNotice('Audio track switched');
+      setTimeout(() => setNotice(null), 2000);
+      return;
+    }
+    const nativeList = (videoRef.current as (HTMLVideoElement & { audioTracks?: ArrayLike<{ id: string; enabled: boolean }> }) | null)?.audioTracks;
+    if (nativeList) {
+      for (let i = 0; i < nativeList.length; i++) {
+        nativeList[i].enabled = (nativeList[i].id || String(i)) === idStr;
+      }
+      syncAudioTracks();
+    }
+  }
+
   function handleLoadedMetadata() {
     const el = videoRef.current;
     if (!el) return;
@@ -280,6 +418,7 @@ export function PlayerPage() {
       el.currentTime = resumeSecRef.current;
       didInitialSeekRef.current = true;
     }
+    syncAudioTracks();
   }
 
   function handleTimeUpdate() {
@@ -334,22 +473,37 @@ export function PlayerPage() {
     }
   }
 
-  function goToNextEpisode() {
-    if (mediaType !== 'tv' || !season || !episode || !movie) return;
-    persistProgress(true);
+  async function switchToEpisode(targetSeason: number, targetEpisode: number, explicitPosSec?: number) {
+    if (mediaType !== 'tv' || !movie) return;
+    await persistProgress(false);
+    let initialPositionSec = explicitPosSec ?? 0;
+    if (explicitPosSec === undefined) {
+      const epRec = await storage.getEpisodeProgress(movie.imdb_id, targetSeason, targetEpisode, movie.tmdb_id);
+      if (epRec && !epRec.isCompleted && epRec.positionMs >= 10000) {
+        initialPositionSec = Math.floor(epRec.positionMs / 1000);
+      }
+    }
     didInitialSeekRef.current = false;
-    resumeSecRef.current = 0;
+    resumeSecRef.current = initialPositionSec;
     setShowUpNext(false);
+    setPanel('none');
     navigate(`/play/tv/${movie.imdb_id || movie.tmdb_id}`, {
       replace: true,
       state: {
         ...navState,
         movie,
-        season,
-        episode: episode + 1,
-        initialPositionSec: 0,
+        seasons: seasons.length ? seasons : navState.seasons,
+        season: targetSeason,
+        episode: targetEpisode,
+        initialPositionSec,
       },
     });
+  }
+
+  function goToNextEpisode() {
+    if (!season || !episode) return;
+    persistProgress(true);
+    switchToEpisode(season, episode + 1, 0);
   }
 
   const availableLanguages = useMemo(() => {
@@ -401,9 +555,37 @@ export function PlayerPage() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {mediaType === 'tv' && (
+            <button
+              type="button"
+              onClick={() => togglePanel('episodes')}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                panel === 'episodes'
+                  ? 'bg-[#E50914] border-[#E50914] text-white'
+                  : 'bg-[#131418] border-[#252730] text-[#E0E0E6] hover:text-white'
+              }`}
+            >
+              <ListVideo className="h-4 w-4" />
+              <span className="hidden sm:inline">Episodes</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setPanel((p) => (p === 'subtitles' ? 'none' : 'subtitles'))}
+            onClick={() => togglePanel('audio')}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+              panel === 'audio'
+                ? 'bg-[#E50914] border-[#E50914] text-white'
+                : 'bg-[#131418] border-[#252730] text-[#E0E0E6] hover:text-white'
+            }`}
+          >
+            <Volume2 className="h-4 w-4" />
+            <span className="hidden sm:inline">Audio</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => togglePanel('subtitles')}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
               panel === 'subtitles'
                 ? 'bg-[#E50914] border-[#E50914] text-white'
@@ -416,7 +598,7 @@ export function PlayerPage() {
 
           <button
             type="button"
-            onClick={() => setPanel((p) => (p === 'sources' ? 'none' : 'sources'))}
+            onClick={() => togglePanel('sources')}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
               panel === 'sources'
                 ? 'bg-[#E50914] border-[#E50914] text-white'
@@ -443,6 +625,7 @@ export function PlayerPage() {
                   <HlsJsVideo
                     key={activeStream.url}
                     ref={videoRef}
+                    mediaRef={hlsAdapterRef}
                     src={activeStream.url}
                     autoPlay
                     playsInline
@@ -570,238 +753,39 @@ export function PlayerPage() {
           </div>
         )}
 
-        {panel !== 'none' && (
-          <aside className="absolute top-0 right-0 bottom-0 z-30 w-full sm:w-96 bg-[#0E1015] border-l border-[#1C1D24] flex flex-col">
-            <div className="h-12 px-4 border-b border-[#1C1D24] flex items-center justify-between">
-              <h2 className="text-sm font-bold text-white">
-                {panel === 'sources' ? 'Switch Stream' : 'Subtitles & Timing'}
-              </h2>
-              <button
-                type="button"
-                aria-label="Close panel"
-                onClick={() => setPanel('none')}
-                className="p-1.5 rounded-lg text-[#9E9EA7] hover:text-white cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {panel === 'sources' ? (
-              <div className="flex-1 overflow-y-auto p-4 space-y-5 scrollbar-thin">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#9E9EA7]">
-                    Playable in Browser ({ranked?.playableStreams.length ?? 0})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => resolveAndRank(true)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#E50914] cursor-pointer"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    <span>Refresh</span>
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {(ranked?.playableStreams || []).map((s) => {
-                    const isCurrent = activeStream?.url === s.url;
-                    const sizeLabel = s.formatted_size || formatBytes(s.size_bytes);
-                    return (
-                      <div
-                        key={s.url}
-                        className={`rounded-xl border p-3 transition-colors ${
-                          isCurrent
-                            ? 'bg-[#E50914]/15 border-[#E50914]'
-                            : 'bg-[#131418] border-[#1C1D24] hover:border-[#30323E]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => selectManualStream(s)}
-                          className="w-full text-left cursor-pointer"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-bold text-white">
-                              {s.quality} · {s.provider}
-                            </span>
-                            <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#E0E0E6]">
-                              {s.kind}
-                            </span>
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#9E9EA7] tabular-nums">
-                            {sizeLabel && <span>{sizeLabel}</span>}
-                            {s.metrics?.headroomRatio ? <span>{s.metrics.headroomRatio.toFixed(1)}x speed</span> : null}
-                            {s.languages?.length ? <span>{s.languages.join(', ')}</span> : null}
-                          </div>
-                        </button>
-                        <div className="mt-2 pt-2 border-t border-[#1C1D24] flex items-center gap-3 text-[11px]">
-                          <a
-                            href={buildExternalPlayerUrls(s.url).vlcUrl}
-                            className="inline-flex items-center gap-1 text-[#9E9EA7] hover:text-white"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            <span>VLC</span>
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => copyToClipboard(s.url)}
-                            className="inline-flex items-center gap-1 text-[#9E9EA7] hover:text-white cursor-pointer"
-                          >
-                            <Copy className="h-3 w-3" />
-                            <span>{copiedUrl === s.url ? 'Copied' : 'Copy Link'}</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {(ranked?.externalOnlyStreams.length ?? 0) > 0 && (
-                  <div className="space-y-2 pt-2">
-                    <div className="text-xs font-semibold text-[#9E9EA7]">
-                      External Player Only ({ranked?.externalOnlyStreams.length})
-                    </div>
-                    {ranked?.externalOnlyStreams.map((s) => {
-                      const { vlcUrl, androidIntentUrl, isAndroid } = buildExternalPlayerUrls(s.url);
-                      return (
-                        <div
-                          key={s.url}
-                          className="rounded-xl bg-[#131418] border border-[#1C1D24] p-3 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <div className="truncate text-xs font-bold text-white">
-                              {s.quality} · {s.provider}
-                            </div>
-                            <div className="truncate text-[11px] text-[#6E717E]">{s.incompatibilityReason}</div>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <a
-                              href={isAndroid ? androidIntentUrl : vlcUrl}
-                              className="rounded-lg bg-[#1C1D24] border border-[#30323E] px-2.5 py-1 text-xs font-semibold text-white"
-                            >
-                              VLC
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => copyToClipboard(s.url)}
-                              className="rounded-lg bg-[#1C1D24] border border-[#30323E] px-2.5 py-1 text-xs font-semibold text-white cursor-pointer"
-                            >
-                              {copiedUrl === s.url ? 'Copied' : 'Copy'}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-thin">
-                <div className="rounded-xl bg-[#131418] border border-[#1C1D24] p-3 space-y-3">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#9E9EA7]">Timing Offset</span>
-                    <div className="flex items-center gap-1.5 tabular-nums">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = Number((subDelay - 0.5).toFixed(1));
-                          setSubDelay(next);
-                          saveSettings({ subtitleDelaySeconds: next });
-                        }}
-                        className="px-2 py-1 rounded bg-[#1C1D24] text-white cursor-pointer"
-                      >
-                        -0.5s
-                      </button>
-                      <span className="w-12 text-center font-semibold text-white">{subDelay}s</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = Number((subDelay + 0.5).toFixed(1));
-                          setSubDelay(next);
-                          saveSettings({ subtitleDelaySeconds: next });
-                        }}
-                        className="px-2 py-1 rounded bg-[#1C1D24] text-white cursor-pointer"
-                      >
-                        +0.5s
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#9E9EA7]">Size</span>
-                    <div className="flex gap-1">
-                      {(['small', 'medium', 'large'] as const).map((sz) => (
-                        <button
-                          key={sz}
-                          type="button"
-                          onClick={() => {
-                            setSubSize(sz);
-                            saveSettings({ subtitleFontSize: sz });
-                          }}
-                          className={`px-2.5 py-1 rounded capitalize cursor-pointer ${
-                            subSize === sz ? 'bg-[#E50914] text-white font-semibold' : 'bg-[#1C1D24] text-[#9E9EA7]'
-                          }`}
-                        >
-                          {sz}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {availableLanguages.map((lang) => (
-                    <button
-                      key={lang}
-                      type="button"
-                      onClick={() => setSubLangFilter(lang)}
-                      className={`px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer ${
-                        subLangFilter.toLowerCase() === lang.toLowerCase()
-                          ? 'bg-[#E50914] text-white'
-                          : 'bg-[#131418] border border-[#252730] text-[#9E9EA7]'
-                      }`}
-                    >
-                      {lang}
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedSub(null)}
-                  className={`w-full text-left rounded-xl border px-3 py-2.5 text-xs font-semibold cursor-pointer ${
-                    !selectedSub
-                      ? 'bg-[#E50914]/15 border-[#E50914] text-white'
-                      : 'bg-[#131418] border-[#1C1D24] text-[#9E9EA7]'
-                  }`}
-                >
-                  Off (No Subtitles)
-                </button>
-
-                <div className="space-y-1.5">
-                  {visibleSubtitles.map((track) => {
-                    const active = selectedSub?.url === track.url;
-                    return (
-                      <button
-                        key={track.url}
-                        type="button"
-                        onClick={() => setSelectedSub(track)}
-                        className={`w-full text-left rounded-xl border p-3 cursor-pointer ${
-                          active
-                            ? 'bg-[#E50914]/15 border-[#E50914] text-white'
-                            : 'bg-[#131418] border-[#1C1D24] text-[#E0E0E6] hover:border-[#30323E]'
-                        }`}
-                      >
-                        <div className="truncate text-xs font-semibold">{track.name}</div>
-                        <div className="text-[11px] text-[#9E9EA7] mt-0.5">{track.language}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </aside>
-        )}
+        <PlayerDrawers
+          panel={panel}
+          renderedPanel={renderedPanel}
+          onClose={() => setPanel('none')}
+          ranked={ranked}
+          activeStream={activeStream}
+          copiedUrl={copiedUrl}
+          onSelectStream={selectManualStream}
+          onRefreshStreams={() => resolveAndRank(true)}
+          onCopyUrl={copyToClipboard}
+          availableLanguages={availableLanguages}
+          visibleSubtitles={visibleSubtitles}
+          selectedSub={selectedSub}
+          subLangFilter={subLangFilter}
+          subDelay={subDelay}
+          subSize={subSize}
+          onSubLangFilter={setSubLangFilter}
+          onSelectSub={setSelectedSub}
+          onSubDelayChange={setSubDelay}
+          onSubSizeChange={setSubSize}
+          audioTracks={audioTracks}
+          onSelectAudioTrack={handleSelectAudioTrack}
+          isTv={mediaType === 'tv'}
+          currentSeason={season}
+          currentEpisode={episode}
+          seasons={seasons}
+          drawerSeasonNum={drawerSeasonNum}
+          drawerSeason={seasonCache[drawerSeasonNum] || null}
+          loadingSeason={loadingDrawerSeason}
+          episodeProgress={drawerEpProgress}
+          onSelectDrawerSeason={loadDrawerSeason}
+          onSelectEpisode={(sNum, ep: TvEpisodeSummary) => switchToEpisode(sNum, ep.episode_number)}
+        />
       </div>
     </div>
   );
