@@ -385,9 +385,9 @@ export function PlayerPage() {
             type="button"
             onClick={() => navigate(-1)}
             aria-label="Exit player"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#131418] border border-[#252730] text-[#E0E0E6] hover:text-white cursor-pointer"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#131418] border border-[#252730] text-[#E0E0E6] hover:bg-[#1C1D24] hover:text-white cursor-pointer"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-5 w-5" />
           </button>
           <div className="min-w-0">
             <h1 className="truncate text-sm sm:text-base font-bold text-white">{headingTitle}</h1>

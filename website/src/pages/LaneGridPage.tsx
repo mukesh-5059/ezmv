@@ -54,9 +54,9 @@ export function LaneGridPage() {
             type="button"
             onClick={() => navigate(-1)}
             aria-label="Back"
-            className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#131418] border border-[#1C1D24] text-[#E0E0E6] hover:text-white cursor-pointer"
+            className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#131418] border border-[#1C1D24] text-[#E0E0E6] hover:bg-[#1C1D24] hover:text-white cursor-pointer"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-5 w-5" />
           </button>
           <h1 className="text-2xl font-bold capitalize text-white">{title}</h1>
         </div>

@@ -55,9 +55,9 @@ export function ActorPage() {
       <button
         type="button"
         onClick={() => navigate(-1)}
-        className="inline-flex items-center gap-2 rounded-lg bg-[#131418] border border-[#1C1D24] px-3 py-1.5 text-xs font-semibold text-[#E0E0E6] hover:text-white cursor-pointer"
+        className="inline-flex items-center gap-2 rounded-xl bg-[#131418] border border-[#1C1D24] px-4 py-2.5 text-sm font-semibold text-[#E0E0E6] hover:bg-[#1C1D24] hover:text-white cursor-pointer"
       >
-        <ArrowLeft className="h-3.5 w-3.5" />
+        <ArrowLeft className="h-4 w-4" />
         <span>Back</span>
       </button>
 

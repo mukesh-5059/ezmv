@@ -92,7 +92,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
       if ((m.tmdb_id || m.imdb_id) === heroId || seen.has(id)) continue;
       seen.add(id);
       unique.push(m);
-      if (unique.length >= 3) break;
+      if (unique.length >= 4) break;
     }
     return unique;
   }, [dashboard, activeHero]);
@@ -124,11 +124,11 @@ export function HomePage({ dashboardId }: HomePageProps) {
   if (loading) {
     return (
       <div className="px-4 sm:px-7 py-6 space-y-8 animate-pulse">
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.62fr)_minmax(320px,1fr)] gap-5">
-          <div className="h-[360px] lg:h-[400px] rounded-2xl bg-[#131418]" />
-          <div className="h-[360px] lg:h-[400px] rounded-2xl bg-[#131418]" />
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_380px] gap-5">
+          <div className="h-[380px] lg:h-[470px] xl:h-[500px] rounded-2xl bg-[#131418]" />
+          <div className="h-[380px] lg:h-[470px] xl:h-[500px] rounded-2xl bg-[#131418]" />
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="aspect-[2/3] rounded-xl bg-[#131418]" />
           ))}
@@ -162,13 +162,13 @@ export function HomePage({ dashboardId }: HomePageProps) {
     );
   }
 
-  const activeResumeCards = continueItems.slice(0, 3);
+  const activeResumeCards = continueItems.slice(0, 4);
 
   return (
     <div className="px-4 sm:px-7 py-6 space-y-9">
-      <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.62fr)_minmax(320px,1fr)] gap-5 items-stretch">
+      <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_380px] gap-5 items-stretch">
         {activeHero && (
-          <div className="relative min-h-[340px] lg:min-h-[400px] rounded-2xl overflow-hidden bg-[#131418] border border-[#252730] flex flex-col justify-end p-6 sm:p-8">
+          <div className="relative min-h-[380px] sm:min-h-[430px] lg:min-h-[470px] xl:min-h-[500px] rounded-2xl overflow-hidden bg-[#131418] border border-[#252730] flex flex-col justify-end p-6 sm:p-9">
             {activeHero.backdrop_path && (
               <img
                 src={activeHero.backdrop_path}
@@ -179,8 +179,8 @@ export function HomePage({ dashboardId }: HomePageProps) {
             <div className="absolute inset-0 bg-gradient-to-t from-[#07080B] via-[#07080B]/70 to-[#07080B]/20" />
             <div className="absolute inset-0 bg-gradient-to-r from-[#07080B]/90 via-[#07080B]/40 to-transparent" />
 
-            <div className="relative z-10 max-w-xl space-y-3">
-              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white leading-[1.08]">
+            <div className="relative z-10 max-w-2xl space-y-3.5">
+              <h1 className="text-3xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight text-white leading-[1.06]">
                 {activeHero.title}
               </h1>
 
@@ -202,7 +202,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
               </div>
 
               {activeHero.overview && (
-                <p className="text-sm text-[#E0E0E6] line-clamp-2 max-w-[65ch]">{activeHero.overview}</p>
+                <p className="text-sm sm:text-base text-[#E0E0E6] line-clamp-3 max-w-[65ch]">{activeHero.overview}</p>
               )}
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
