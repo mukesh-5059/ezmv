@@ -277,7 +277,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
           </div>
         )}
 
-        <div className="rounded-2xl bg-[#131418] border border-[#1C1D24] p-4 sm:p-5 flex flex-col justify-between gap-3">
+        <div className="rounded-2xl bg-[#131418] border border-[#1C1D24] p-4 sm:p-5 flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-white">
               {activeResumeCards.length ? 'Pick Up Watching' : 'New & Popular Picks'}
@@ -293,7 +293,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
             )}
           </div>
 
-          <div className="flex-1 flex flex-col justify-center gap-3">
+          <div className="flex flex-col gap-3">
             {activeResumeCards.length > 0
               ? activeResumeCards.map((item) => {
                   const ratio =

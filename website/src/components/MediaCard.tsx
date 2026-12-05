@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, Star } from 'lucide-react';
 import type { MovieSummary } from '../types/api';
@@ -13,6 +14,11 @@ interface MediaCardProps {
 
 export function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }: MediaCardProps) {
   const navigate = useNavigate();
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [movie.poster_path]);
 
   function handleClick() {
     cacheMovieSummary(movie);
@@ -34,12 +40,13 @@ export function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }
       className="group text-left flex flex-col gap-2 w-full cursor-pointer focus:outline-none"
     >
       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#131418] border border-[#1C1D24] transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-hover:border-[#30323E] group-focus-visible:border-white">
-        {movie.poster_path ? (
+        {movie.poster_path && !imgFailed ? (
           <img
             src={movie.poster_path}
             alt={movie.title}
             loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover text-transparent transition-transform duration-300 group-hover:scale-[1.03]"
           />
         ) : (
           <div className="h-full w-full flex items-center justify-center p-3 text-center text-xs font-semibold text-[#9E9EA7]">

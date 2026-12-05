@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Bookmark, Film, Home, Search, Settings } from 'lucide-react';
 import type { DashboardId } from '../types/api';
@@ -27,8 +27,8 @@ interface AppShellProps {
 export function AppShell({ activeDashboard, onDashboardChange, children }: AppShellProps) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [searchInput, setSearchInput] = useState('');
   const [counts, setCounts] = useState({ watching: 0, completed: 0, watchlist: 0 });
+  const isHome = location.pathname === '/';
 
   useEffect(() => {
     let cancelled = false;
@@ -44,17 +44,6 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
     saveSettings({ activeDashboard: id });
     onDashboardChange(id);
     if (location.pathname !== '/') navigate('/');
-  }
-
-  function handleSearchSubmit(e: FormEvent) {
-    e.preventDefault();
-    const q = searchInput.trim();
-    if (!q) {
-      navigate('/search');
-      return;
-    }
-    storage.addSearchHistory(q);
-    navigate(`/search?q=${encodeURIComponent(q)}`);
   }
 
   const currentDashboard = activeDashboard || loadSettings().activeDashboard;
@@ -109,8 +98,8 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
       </aside>
 
       <div className="flex-1 lg:pl-[220px] flex flex-col min-w-0 pb-20 lg:pb-0">
-        <header className="sticky top-0 z-20 h-[68px] bg-[#07080B]/95 backdrop-blur-sm border-b border-[#131418] px-4 sm:px-7 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        {isHome && (
+          <header className="sticky top-0 z-20 h-[68px] bg-[#07080B]/95 backdrop-blur-sm border-b border-[#131418] px-4 sm:px-7 flex items-center gap-4">
             <button
               type="button"
               onClick={() => navigate('/')}
@@ -147,20 +136,8 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
                 );
               })}
             </div>
-          </div>
-
-          <form onSubmit={handleSearchSubmit} className="hidden sm:flex items-center relative w-64 md:w-72 shrink-0">
-            <Search className="h-4 w-4 text-[#6E717E] absolute left-3 pointer-events-none" />
-            <input
-              type="search"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search titles or lists…"
-              aria-label="Search movies, shows, or lists"
-              className="w-full h-9 rounded-lg bg-[#131418] border border-[#252730] pl-9 pr-3 text-sm text-white placeholder-[#6E717E] focus:border-[#30323E] focus:outline-none"
-            />
-          </form>
-        </header>
+          </header>
+        )}
 
         <main className="flex-1 min-w-0">{children}</main>
       </div>
