@@ -1,0 +1,95 @@
+import type { DashboardId, MovieSummary, StreamSource, TvSeasonSummary } from './backend';
+
+export type LibraryMediaState = 'none' | 'watching' | 'caught_up' | 'completed';
+export type StreamKind = 'hls' | 'native' | 'mkv' | 'external';
+
+export interface StreamMetrics {
+  ttfbMs: number;
+  throughputMbPerSec: number;
+  estimatedBitrateMbPerSec: number;
+  headroomRatio: number;
+  isQualified: boolean;
+  bytesTransferred: number;
+  explicitError?: string;
+}
+
+export interface EvaluatedStream extends StreamSource {
+  kind: StreamKind;
+  browserCompatible: boolean;
+  incompatibilityReason?: string;
+  metrics?: StreamMetrics;
+  isFailed?: boolean;
+  failureReason?: string;
+}
+
+export interface RankedStreamsResult {
+  topStream: EvaluatedStream | null;
+  playableStreams: EvaluatedStream[];
+  fallbackStreams: EvaluatedStream[];
+  externalOnlyStreams: EvaluatedStream[];
+  failedStreams: EvaluatedStream[];
+}
+
+export interface PlaybackProgressInput {
+  mediaKey: string;
+  season?: number;
+  episode?: number;
+  positionMs: number;
+  durationMs: number;
+}
+
+export interface MediaLibraryItem {
+  mediaKey: string;
+  movie: MovieSummary;
+  seriesStatus?: string | null;
+  isOngoing: boolean;
+  seasons: TvSeasonSummary[];
+  releasedEpisodes: Record<number, number[]>;
+  libraryState: LibraryMediaState;
+  activeSeason: number | null;
+  activeEpisode: number | null;
+  activePositionMs: number;
+  activeDurationMs: number;
+  lastWatchedSeason: number | null;
+  lastWatchedEpisode: number | null;
+  updatedAt: number;
+}
+
+export interface EpisodeProgressRecord {
+  key: string;
+  mediaKey: string;
+  season: number;
+  episode: number;
+  positionMs: number;
+  durationMs: number;
+  isCompleted: boolean;
+  updatedAt: number;
+}
+
+export interface WatchlistEntry {
+  mediaKey: string;
+  movie: MovieSummary;
+  addedAt: number;
+}
+
+export interface AppSettings {
+  apiBaseUrl: string;
+  activeDashboard: DashboardId;
+  preferredQuality: 'Auto' | '4K UHD' | '1080p' | '720p';
+  preferredAudioLangs: string[];
+  preferredSubtitleLang: string;
+  subtitleFontSize: number;
+  subtitleDelaySeconds: number;
+}
+
+export interface OpenSubtitlesV3Entry {
+  id?: string;
+  url?: string;
+  lang?: string;
+  SubFileName?: string;
+  downloads?: number;
+}
+
+export interface OpenSubtitlesV3Response {
+  subtitles?: OpenSubtitlesV3Entry[];
+}

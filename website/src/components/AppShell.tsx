@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Bookmark, Film, Home, Search, Settings } from 'lucide-react';
-import type { DashboardId } from '../types/api';
+import type { DashboardId } from '../types';
 import { loadSettings, saveSettings } from '../lib/settings';
 import { storage } from '../lib/storage';
 

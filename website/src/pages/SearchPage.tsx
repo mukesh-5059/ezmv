@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Clock, ListVideo, Search, Star, X } from 'lucide-react';
-import type { Genre, MovieSummary, SearchFilters, TraktListSummary } from '../types/api';
+import type { Genre, MovieSummary, SearchFilters, TraktListSummary } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { traktClient } from '../lib/traktClient';
 import { storage } from '../lib/storage';

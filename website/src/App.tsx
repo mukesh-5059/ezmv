@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
-import type { DashboardId } from './types/api';
+import { Loader2 } from 'lucide-react';
+import type { DashboardId } from './types';
+import { initializeDatabase, type MigrationProgress } from './lib/migrations';
 import { loadSettings } from './lib/settings';
 import { AppShell } from './components/AppShell';
 import { HomePage } from './pages/HomePage';
@@ -15,6 +17,64 @@ import { SettingsPage } from './pages/SettingsPage';
 
 export function App() {
   const [dashboardId, setDashboardId] = useState<DashboardId>(() => loadSettings().activeDashboard);
+  const [dbReady, setDbReady] = useState(false);
+  const [migration, setMigration] = useState<MigrationProgress | null>(null);
+
+  const runInit = useCallback(() => {
+    setMigration(null);
+    initializeDatabase((info) => setMigration(info))
+      .then(() => {
+        setMigration(null);
+        setDbReady(true);
+      })
+      .catch((err) => {
+        setMigration((prev) => ({
+          fromVersion: prev?.fromVersion ?? 1,
+          toVersion: prev?.toVersion ?? 2,
+          error: err instanceof Error ? err.message : 'Unable to update local library storage.',
+        }));
+      });
+  }, []);
+
+  useEffect(() => {
+    runInit();
+  }, [runInit]);
+
+  if (!dbReady) {
+    return (
+      <div className="min-h-screen bg-[#07080B] text-white flex items-center justify-center p-6">
+        {migration && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="migration-title"
+            className="w-full max-w-md rounded-2xl bg-[#131418] border border-[#252730] p-6 space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              {!migration.error && <Loader2 className="h-5 w-5 animate-spin text-[#E50914] shrink-0" />}
+              <h1 id="migration-title" className="text-base font-bold text-white">
+                {migration.error ? 'Library Update Failed' : 'Updating Your Local Library'}
+              </h1>
+            </div>
+            <p className="text-sm text-[#9E9EA7]">
+              {migration.error
+                ? migration.error
+                : `Migrating saved watch progress and watchlist from v${migration.fromVersion} to v${migration.toVersion}.`}
+            </p>
+            {migration.error && (
+              <button
+                type="button"
+                onClick={runInit}
+                className="inline-flex items-center justify-center rounded-xl bg-[#E50914] hover:bg-[#FF3B30] px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <BrowserRouter>

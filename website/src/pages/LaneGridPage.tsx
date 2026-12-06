@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import type { DashboardId, Genre, LaneFilters, MovieSummary } from '../types/api';
+import type { DashboardId, Genre, LaneFilters, MovieSummary } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { MediaCard } from '../components/MediaCard';
 

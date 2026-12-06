@@ -21,7 +21,7 @@ import type {
   MovieSummary,
   TvEpisodeSummary,
   TvSeasonResponse,
-} from '../types/api';
+} from '../types';
 import { apiClient } from '../lib/apiClient';
 import { cacheMovieSummary, getCachedMovieSummary } from '../lib/movieCache';
 import { storage, toMovieSummary } from '../lib/storage';

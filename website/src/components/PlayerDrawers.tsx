@@ -7,7 +7,7 @@ import type {
   TvEpisodeSummary,
   TvSeasonResponse,
   TvSeasonSummary,
-} from '../types/api';
+} from '../types';
 import { MAX_SUBTITLE_FONT_SIZE, MIN_SUBTITLE_FONT_SIZE, saveSettings } from '../lib/settings';
 import { buildExternalPlayerUrls, formatBytes } from '../lib/streamRanker';
 

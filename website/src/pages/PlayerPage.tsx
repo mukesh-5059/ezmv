@@ -27,7 +27,7 @@ import type {
   TvEpisodeSummary,
   TvSeasonResponse,
   TvSeasonSummary,
-} from '../types/api';
+} from '../types';
 import { apiClient } from '../lib/apiClient';
 import { getCachedMovieSummary } from '../lib/movieCache';
 import { loadSettings } from '../lib/settings';
@@ -108,6 +108,13 @@ export function PlayerPage() {
   const didInitialSeekRef = useRef(false);
   const lastSaveTimeRef = useRef(0);
   const triedUrlsRef = useRef<Set<string>>(new Set());
+  const ensuredMediaRef = useRef<{ sessionKey: string; mediaKey: string } | null>(null);
+  const seriesMetaRef = useRef({
+    seasons: navState.seasons,
+    seriesStatus: navState.seriesStatus,
+    isOngoing: navState.isOngoing,
+  });
+  const playbackSessionKey = `${mediaType}:${movie?.imdb_id || movie?.tmdb_id || id}:${season ?? 0}:${episode ?? 0}`;
 
   function togglePanel(target: Exclude<PlayerPanel, 'none'>) {
     const next = panel === target ? 'none' : target;
@@ -295,6 +302,20 @@ export function PlayerPage() {
     };
   }, [subDelay, selectedSub, subRawText]);
 
+  const ensureMediaOnce = useCallback(async (): Promise<string | null> => {
+    if (!movie) return null;
+    if (ensuredMediaRef.current?.sessionKey === playbackSessionKey) return ensuredMediaRef.current.mediaKey;
+    const mediaKey = await storage.ensureMediaItem(movie, {
+      season,
+      episode,
+      seasons: seriesMetaRef.current.seasons,
+      seriesStatus: seriesMetaRef.current.seriesStatus,
+      isOngoing: seriesMetaRef.current.isOngoing,
+    });
+    ensuredMediaRef.current = { sessionKey: playbackSessionKey, mediaKey };
+    return mediaKey;
+  }, [movie, playbackSessionKey, season, episode]);
+
   const persistProgress = useCallback(
     async (completed = false) => {
       const el = videoRef.current;
@@ -303,33 +324,14 @@ export function PlayerPage() {
       const durMs = Math.round(el.duration * 1000);
       if (posMs < 5000 && !completed) return;
 
-      const entry = {
-        imdbId: movie.imdb_id,
-        tmdbId: movie.tmdb_id,
-        title: movie.title,
-        posterPath: movie.poster_path,
-        backdropPath: movie.backdrop_path,
-        mediaType: movie.media_type,
-        season,
-        episode,
-        positionMs: posMs,
-        durationMs: durMs,
-        updatedAt: Date.now(),
-        overview: movie.overview,
-        releaseDate: movie.release_date,
-        ratingScore: movie.rating_score,
-        voteCount: movie.vote_count,
-        genres: movie.genres.map((g) => g.name),
-        originalLanguage: movie.original_language,
-        seasons: navState.seasons,
-        seriesStatus: navState.seriesStatus,
-        isOngoing: navState.isOngoing,
-      };
+      const mediaKey = await ensureMediaOnce();
+      if (!mediaKey) return;
 
-      if (completed || posMs / durMs >= 0.92) await storage.markCompleted(entry);
-      else await storage.saveContinueWatching(entry);
+      const update = { mediaKey, season, episode, positionMs: posMs, durationMs: durMs };
+      if (completed || posMs / durMs >= 0.92) await storage.markCompleted(update);
+      else await storage.saveContinueWatching(update);
     },
-    [movie, season, episode, navState.seasons, navState.seriesStatus, navState.isOngoing],
+    [movie, season, episode, ensureMediaOnce],
   );
 
   useEffect(() => {
@@ -344,9 +346,19 @@ export function PlayerPage() {
       .getMovieDetails('tv', movie.tmdb_id)
       .then((extra) => {
         if (extra.seasons?.length) setSeasons(extra.seasons);
+        seriesMetaRef.current = {
+          seasons: extra.seasons?.length ? extra.seasons : seriesMetaRef.current.seasons,
+          seriesStatus: extra.status ?? seriesMetaRef.current.seriesStatus,
+          isOngoing: extra.is_ongoing ?? seriesMetaRef.current.isOngoing,
+        };
+        storage.syncSeriesMetadata(movie, {
+          seasons: extra.seasons,
+          seriesStatus: extra.status,
+          isOngoing: extra.is_ongoing,
+        });
       })
       .catch(() => {});
-  }, [mediaType, movie?.tmdb_id, seasons.length]);
+  }, [mediaType, movie, seasons.length]);
 
   const loadDrawerSeason = useCallback(
     async (targetSeason: number) => {
@@ -559,6 +571,7 @@ export function PlayerPage() {
     }
     syncAudioTracks();
     syncTextTracks();
+    ensureMediaOnce().catch(() => {});
   }
 
   function handleTimeUpdate() {

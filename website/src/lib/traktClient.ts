@@ -1,18 +1,26 @@
-import type { ListFilters, MovieSummary, PaginatedResponse, TraktListSummary } from '../types/api';
+import type {
+  ListFilters,
+  MovieSummary,
+  PaginatedResponse,
+  TraktListEntry,
+  TraktListItemResponse,
+  TraktListSummary,
+} from '../types';
 import { apiClient } from './apiClient';
 import { isProfane } from './profanity';
 
 const TRAKT_BASE_URL = 'https://api.trakt.tv';
-const TRAKT_CLIENT_ID = 'zUuItEK6mSCt9rDcABSVvfOAboEx4kI5ZMvVW8KxVa0';
+const TRAKT_CLIENT_ID = import.meta.env.VITE_TRAKT_CLIENT_ID || '';
 
 function traktHeaders(): Record<string, string> {
+  if (!TRAKT_CLIENT_ID) throw new Error('VITE_TRAKT_CLIENT_ID is not configured.');
   return {
     'trakt-api-version': '2',
     'trakt-api-key': TRAKT_CLIENT_ID,
   };
 }
 
-function parseTraktListSummary(raw: any): TraktListSummary | null {
+function parseTraktListSummary(raw: TraktListItemResponse | null | undefined): TraktListSummary | null {
   if (!raw || typeof raw !== 'object') return null;
   const listObj = raw.list && typeof raw.list === 'object' ? raw.list : raw;
   const idsObj = listObj.ids || {};
@@ -84,7 +92,7 @@ export const traktClient = {
       headers: traktHeaders(),
     });
     if (!res.ok) throw new Error(`Trakt popular lists failed (${res.status})`);
-    const raw = (await res.json()) as unknown[];
+    const raw = (await res.json()) as TraktListItemResponse[];
     const items = raw
       .map(parseTraktListSummary)
       .filter((x): x is TraktListSummary => x !== null && isSafeList(x));
@@ -108,7 +116,7 @@ export const traktClient = {
       headers: traktHeaders(),
     });
     if (!res.ok) throw new Error(`Trakt search lists failed (${res.status})`);
-    const raw = (await res.json()) as unknown[];
+    const raw = (await res.json()) as TraktListItemResponse[];
     const items = raw
       .map(parseTraktListSummary)
       .filter((x): x is TraktListSummary => x !== null && isSafeList(x))
@@ -138,7 +146,7 @@ export const traktClient = {
     });
     if (!res.ok) throw new Error(`Trakt list items failed (${res.status})`);
 
-    const raw = (await res.json()) as any[];
+    const raw = (await res.json()) as TraktListEntry[];
     const imdbIds: string[] = [];
     for (const item of raw) {
       const payload = item?.movie || item?.show;

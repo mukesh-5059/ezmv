@@ -4,7 +4,7 @@ import type {
   StreamKind,
   StreamMetrics,
   StreamSource,
-} from '../types/api';
+} from '../types';
 import { loadSettings } from './settings';
 
 const SIZE_REGEX = /(\d+(?:\.\d+)?)\s*(GB|GiB|MB|MiB)/i;

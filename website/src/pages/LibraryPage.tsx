@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ListVideo, Star, Trash2 } from 'lucide-react';
-import type { MediaLibraryItem, TraktListSummary, WatchlistEntry } from '../types/api';
+import type { MediaLibraryItem, TraktListSummary, WatchlistEntry } from '../types';
 import { storage, toMovieSummary } from '../lib/storage';
 import { MediaCard } from '../components/MediaCard';
 
@@ -98,7 +98,7 @@ export function LibraryPage() {
               const summary = toMovieSummary(item);
               const ratio = item.activeDurationMs > 0 ? item.activePositionMs / item.activeDurationMs : 0;
               const sub =
-                item.mediaType === 'tv' && item.activeSeason && item.activeEpisode
+                summary.media_type === 'tv' && item.activeSeason && item.activeEpisode
                   ? `S${item.activeSeason} E${item.activeEpisode}`
                   : undefined;
               return (
@@ -108,7 +108,7 @@ export function LibraryPage() {
                   progressRatio={ratio}
                   subtitle={sub}
                   onClick={() =>
-                    navigate(`/play/${item.mediaType}/${item.imdbId || item.tmdbId}`, {
+                    navigate(`/play/${summary.media_type}/${summary.imdb_id || summary.tmdb_id}`, {
                       state: {
                         movie: summary,
                         season: item.activeSeason ?? undefined,

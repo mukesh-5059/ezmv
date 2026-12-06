@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Heart, User } from 'lucide-react';
-import type { ActorSummary, PersonDetailsResponse } from '../types/api';
+import type { ActorSummary, PersonDetailsResponse } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { storage } from '../lib/storage';
 import { MediaCard } from '../components/MediaCard';

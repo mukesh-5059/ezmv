@@ -1,76 +1,44 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { IDBPDatabase } from 'idb';
 import { isProfane } from './profanity';
+import {
+  DB_VERSION,
+  getDb,
+  legacyRowToMovieSummary,
+  migrateLibraryItem,
+  migrateWatchlistEntry,
+  type EzMvDbSchema,
+} from './migrations';
 import type {
-  ContinueWatchingEntry,
   EpisodeProgressRecord,
   MediaLibraryItem,
   MediaType,
   MovieSummary,
+  PlaybackProgressInput,
   TraktListSummary,
   TvSeasonResponse,
   TvSeasonSummary,
   WatchlistEntry,
-} from '../types/api';
+} from '../types';
 
-interface EzMvDbSchema extends DBSchema {
-  media_items: {
-    key: string;
-    value: MediaLibraryItem;
-    indexes: { 'by-updated': number; 'by-state': string };
-  };
-  episode_progress: {
-    key: string;
-    value: EpisodeProgressRecord;
-    indexes: { 'by-media': string };
-  };
-  watchlist: {
-    key: string;
-    value: WatchlistEntry;
-    indexes: { 'by-added': number };
-  };
-  starred_lists: {
-    key: number;
-    value: TraktListSummary & { starredAt: number };
-  };
-  favorite_actors: {
-    key: number;
-    value: { tmdbId: number; name?: string; profilePath?: string | null; addedAt: number };
-  };
-}
-
-const DB_NAME = 'ezmv-library';
-const DB_VERSION = 1;
 const SEARCH_HISTORY_KEY = 'ezmv_search_history_v1';
 
-let dbPromise: Promise<IDBPDatabase<EzMvDbSchema>> | null = null;
-
-function getDb() {
-  if (!dbPromise) {
-    dbPromise = openDB<EzMvDbSchema>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains('media_items')) {
-          const store = db.createObjectStore('media_items', { keyPath: 'mediaKey' });
-          store.createIndex('by-updated', 'updatedAt');
-          store.createIndex('by-state', 'libraryState');
-        }
-        if (!db.objectStoreNames.contains('episode_progress')) {
-          const ep = db.createObjectStore('episode_progress', { keyPath: 'key' });
-          ep.createIndex('by-media', 'mediaKey');
-        }
-        if (!db.objectStoreNames.contains('watchlist')) {
-          const wl = db.createObjectStore('watchlist', { keyPath: 'mediaKey' });
-          wl.createIndex('by-added', 'addedAt');
-        }
-        if (!db.objectStoreNames.contains('starred_lists')) {
-          db.createObjectStore('starred_lists', { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains('favorite_actors')) {
-          db.createObjectStore('favorite_actors', { keyPath: 'tmdbId' });
-        }
-      },
-    });
-  }
-  return dbPromise;
+function mergeMovieSummary(incoming: MovieSummary, existing?: MovieSummary): MovieSummary {
+  if (!existing) return incoming;
+  return {
+    imdb_id: incoming.imdb_id || existing.imdb_id,
+    tmdb_id: incoming.tmdb_id ?? existing.tmdb_id,
+    title: incoming.title || existing.title,
+    overview: incoming.overview || existing.overview,
+    release_date: incoming.release_date || existing.release_date,
+    poster_path: incoming.poster_path || existing.poster_path,
+    backdrop_path: incoming.backdrop_path || existing.backdrop_path,
+    rating_score: incoming.rating_score || existing.rating_score,
+    vote_count: incoming.vote_count || existing.vote_count,
+    media_type: incoming.media_type,
+    genres: incoming.genres.length ? incoming.genres : existing.genres,
+    original_language: incoming.original_language || existing.original_language,
+    runtime: incoming.runtime || existing.runtime,
+  };
 }
 
 export function buildMediaKey(mediaType: MediaType, imdbId: string, tmdbId?: number | null): string {
@@ -95,8 +63,8 @@ async function findMediaRow(
   const all = await db.getAll('media_items');
   return all.find(
     (item) =>
-      (!mediaType || item.mediaType === mediaType) &&
-      ((tmdbId && tmdbId > 0 && item.tmdbId === tmdbId) || (imdbId && item.imdbId === imdbId)),
+      (!mediaType || item.movie.media_type === mediaType) &&
+      ((tmdbId && tmdbId > 0 && item.movie.tmdb_id === tmdbId) || (imdbId && item.movie.imdb_id === imdbId)),
   );
 }
 
@@ -206,105 +174,104 @@ async function recomputeSeriesState(
 }
 
 export const storage = {
-  async saveContinueWatching(entry: Omit<ContinueWatchingEntry, 'mediaKey'>): Promise<void> {
+  async ensureMediaItem(
+    movie: MovieSummary,
+    opts?: {
+      season?: number;
+      episode?: number;
+      seasons?: TvSeasonSummary[];
+      seriesStatus?: string | null;
+      isOngoing?: boolean;
+    },
+  ): Promise<string> {
     const db = await getDb();
-    const existing = await findMediaRow(db, entry.imdbId, entry.tmdbId, entry.mediaType);
-    const key = existing?.mediaKey || buildMediaKey(entry.mediaType, entry.imdbId, entry.tmdbId);
+    const existing = await findMediaRow(db, movie.imdb_id, movie.tmdb_id, movie.media_type);
+    const key = existing?.mediaKey || buildMediaKey(movie.media_type, movie.imdb_id, movie.tmdb_id);
     const now = Date.now();
 
-    const base: MediaLibraryItem = {
+    const item: MediaLibraryItem = {
       mediaKey: key,
-      imdbId: entry.imdbId || existing?.imdbId || '',
-      tmdbId: entry.tmdbId ?? existing?.tmdbId ?? null,
-      mediaType: entry.mediaType,
-      title: entry.title || existing?.title || '',
-      posterPath: entry.posterPath || existing?.posterPath || '',
-      backdropPath: entry.backdropPath || existing?.backdropPath || '',
-      overview: entry.overview || existing?.overview || '',
-      releaseDate: entry.releaseDate || existing?.releaseDate || '',
-      ratingScore: entry.ratingScore ?? existing?.ratingScore ?? 0,
-      voteCount: entry.voteCount ?? existing?.voteCount ?? 0,
-      genres: entry.genres?.length ? entry.genres : existing?.genres || [],
-      originalLanguage: entry.originalLanguage || existing?.originalLanguage || '',
-      seriesStatus: entry.seriesStatus ?? existing?.seriesStatus ?? null,
-      isOngoing: entry.isOngoing ?? existing?.isOngoing ?? false,
-      seasons: entry.seasons?.length ? entry.seasons : existing?.seasons || [],
+      movie: mergeMovieSummary(movie, existing?.movie),
+      seriesStatus: opts?.seriesStatus ?? existing?.seriesStatus ?? null,
+      isOngoing: opts?.isOngoing ?? existing?.isOngoing ?? false,
+      seasons: opts?.seasons?.length ? opts.seasons : existing?.seasons || [],
       releasedEpisodes: existing?.releasedEpisodes || {},
-      libraryState: 'watching',
-      activeSeason: entry.mediaType === 'tv' ? entry.season ?? null : null,
-      activeEpisode: entry.mediaType === 'tv' ? entry.episode ?? null : null,
-      activePositionMs: entry.positionMs,
-      activeDurationMs: entry.durationMs,
+      libraryState: existing?.libraryState && existing.libraryState !== 'none' ? existing.libraryState : 'watching',
+      activeSeason: movie.media_type === 'tv' ? opts?.season ?? existing?.activeSeason ?? null : null,
+      activeEpisode: movie.media_type === 'tv' ? opts?.episode ?? existing?.activeEpisode ?? null : null,
+      activePositionMs: existing?.activePositionMs ?? 0,
+      activeDurationMs: existing?.activeDurationMs ?? 0,
       lastWatchedSeason: existing?.lastWatchedSeason ?? null,
       lastWatchedEpisode: existing?.lastWatchedEpisode ?? null,
       updatedAt: now,
     };
 
-    await db.put('media_items', base);
+    await db.put('media_items', item);
+    return key;
+  },
 
-    if (entry.mediaType === 'tv' && entry.season && entry.episode) {
+  async saveContinueWatching(update: PlaybackProgressInput): Promise<void> {
+    const db = await getDb();
+    const existing = await db.get('media_items', update.mediaKey);
+    if (!existing) return;
+    const now = Date.now();
+    const isTv = existing.movie.media_type === 'tv';
+
+    await db.put('media_items', {
+      ...existing,
+      libraryState: 'watching',
+      activeSeason: isTv ? update.season ?? null : null,
+      activeEpisode: isTv ? update.episode ?? null : null,
+      activePositionMs: update.positionMs,
+      activeDurationMs: update.durationMs,
+      updatedAt: now,
+    });
+
+    if (isTv && update.season && update.episode) {
       await db.put('episode_progress', {
-        key: `${key}:${entry.season}:${entry.episode}`,
-        mediaKey: key,
-        season: entry.season,
-        episode: entry.episode,
-        positionMs: entry.positionMs,
-        durationMs: entry.durationMs,
+        key: `${existing.mediaKey}:${update.season}:${update.episode}`,
+        mediaKey: existing.mediaKey,
+        season: update.season,
+        episode: update.episode,
+        positionMs: update.positionMs,
+        durationMs: update.durationMs,
         isCompleted: false,
         updatedAt: now,
       });
     }
   },
 
-  async markCompleted(entry: Omit<ContinueWatchingEntry, 'mediaKey'>): Promise<void> {
+  async markCompleted(update: PlaybackProgressInput): Promise<void> {
     const db = await getDb();
-    const existing = await findMediaRow(db, entry.imdbId, entry.tmdbId, entry.mediaType);
-    const key = existing?.mediaKey || buildMediaKey(entry.mediaType, entry.imdbId, entry.tmdbId);
+    const existing = await db.get('media_items', update.mediaKey);
+    if (!existing) return;
     const now = Date.now();
+    const isTv = existing.movie.media_type === 'tv';
 
-    const mergedSeasons = entry.seasons?.length ? entry.seasons : existing?.seasons || [];
-    const base: MediaLibraryItem = {
-      mediaKey: key,
-      imdbId: entry.imdbId || existing?.imdbId || '',
-      tmdbId: entry.tmdbId ?? existing?.tmdbId ?? null,
-      mediaType: entry.mediaType,
-      title: entry.title || existing?.title || '',
-      posterPath: entry.posterPath || existing?.posterPath || '',
-      backdropPath: entry.backdropPath || existing?.backdropPath || '',
-      overview: entry.overview || existing?.overview || '',
-      releaseDate: entry.releaseDate || existing?.releaseDate || '',
-      ratingScore: entry.ratingScore ?? existing?.ratingScore ?? 0,
-      voteCount: entry.voteCount ?? existing?.voteCount ?? 0,
-      genres: entry.genres?.length ? entry.genres : existing?.genres || [],
-      originalLanguage: entry.originalLanguage || existing?.originalLanguage || '',
-      seriesStatus: entry.seriesStatus ?? existing?.seriesStatus ?? null,
-      isOngoing: entry.isOngoing ?? existing?.isOngoing ?? false,
-      seasons: mergedSeasons,
-      releasedEpisodes: existing?.releasedEpisodes || {},
-      libraryState: entry.mediaType === 'movie' ? 'completed' : 'watching',
+    await db.put('media_items', {
+      ...existing,
+      libraryState: isTv ? 'watching' : 'completed',
       activeSeason: null,
       activeEpisode: null,
       activePositionMs: 0,
       activeDurationMs: 0,
-      lastWatchedSeason: entry.mediaType === 'tv' ? entry.season ?? existing?.lastWatchedSeason ?? null : null,
-      lastWatchedEpisode: entry.mediaType === 'tv' ? entry.episode ?? existing?.lastWatchedEpisode ?? null : null,
+      lastWatchedSeason: isTv ? update.season ?? existing.lastWatchedSeason : null,
+      lastWatchedEpisode: isTv ? update.episode ?? existing.lastWatchedEpisode : null,
       updatedAt: now,
-    };
+    });
 
-    await db.put('media_items', base);
-
-    if (entry.mediaType === 'tv' && entry.season && entry.episode) {
+    if (isTv && update.season && update.episode) {
       await db.put('episode_progress', {
-        key: `${key}:${entry.season}:${entry.episode}`,
-        mediaKey: key,
-        season: entry.season,
-        episode: entry.episode,
-        positionMs: entry.durationMs || 45 * 60000,
-        durationMs: entry.durationMs || 45 * 60000,
+        key: `${existing.mediaKey}:${update.season}:${update.episode}`,
+        mediaKey: existing.mediaKey,
+        season: update.season,
+        episode: update.episode,
+        positionMs: update.durationMs || 45 * 60000,
+        durationMs: update.durationMs || 45 * 60000,
         isCompleted: true,
         updatedAt: now,
       });
-      await recomputeSeriesState(db, key);
+      await recomputeSeriesState(db, existing.mediaKey);
     }
   },
 
@@ -349,27 +316,19 @@ export const storage = {
   ): Promise<void> {
     if (opts.watched) {
       const dur = opts.durationMs || 45 * 60000;
+      const mediaKey = await this.ensureMediaItem(series, {
+        season: opts.season,
+        episode: opts.episode,
+        seasons: opts.seasons,
+        seriesStatus: opts.seriesStatus,
+        isOngoing: opts.isOngoing,
+      });
       await this.markCompleted({
-        imdbId: series.imdb_id,
-        tmdbId: series.tmdb_id,
-        title: series.title,
-        posterPath: series.poster_path,
-        backdropPath: series.backdrop_path,
-        mediaType: 'tv',
+        mediaKey,
         season: opts.season,
         episode: opts.episode,
         positionMs: dur,
         durationMs: dur,
-        updatedAt: Date.now(),
-        overview: series.overview,
-        releaseDate: series.release_date,
-        ratingScore: series.rating_score,
-        voteCount: series.vote_count,
-        genres: series.genres.map((g) => g.name),
-        originalLanguage: series.original_language,
-        seasons: opts.seasons,
-        seriesStatus: opts.seriesStatus,
-        isOngoing: opts.isOngoing,
       });
       return;
     }
@@ -406,18 +365,7 @@ export const storage = {
 
     const item: MediaLibraryItem = {
       mediaKey: key,
-      imdbId: series.imdb_id || existing?.imdbId || '',
-      tmdbId: series.tmdb_id ?? existing?.tmdbId ?? null,
-      mediaType: 'tv',
-      title: series.title || existing?.title || '',
-      posterPath: series.poster_path || existing?.posterPath || '',
-      backdropPath: series.backdrop_path || existing?.backdropPath || '',
-      overview: series.overview || existing?.overview || '',
-      releaseDate: series.release_date || existing?.releaseDate || '',
-      ratingScore: series.rating_score || existing?.ratingScore || 0,
-      voteCount: series.vote_count || existing?.voteCount || 0,
-      genres: series.genres.length ? series.genres.map((g) => g.name) : existing?.genres || [],
-      originalLanguage: series.original_language || existing?.originalLanguage || '',
+      movie: mergeMovieSummary(series, existing?.movie),
       seriesStatus: opts.seriesStatus ?? existing?.seriesStatus ?? null,
       isOngoing: opts.isOngoing ?? existing?.isOngoing ?? false,
       seasons: opts.seasons?.length ? opts.seasons : existing?.seasons || [],
@@ -479,22 +427,11 @@ export const storage = {
 
     if (media.media_type === 'movie') {
       const dur = (media.runtime || 90) * 60000;
+      const mediaKey = await this.ensureMediaItem(media);
       await this.markCompleted({
-        imdbId: media.imdb_id,
-        tmdbId: media.tmdb_id,
-        title: media.title,
-        posterPath: media.poster_path,
-        backdropPath: media.backdrop_path,
-        mediaType: 'movie',
+        mediaKey,
         positionMs: dur,
         durationMs: dur,
-        updatedAt: Date.now(),
-        overview: media.overview,
-        releaseDate: media.release_date,
-        ratingScore: media.rating_score,
-        voteCount: media.vote_count,
-        genres: media.genres.map((g) => g.name),
-        originalLanguage: media.original_language,
       });
       return;
     }
@@ -531,18 +468,7 @@ export const storage = {
     const isOngoing = opts.isOngoing ?? existing?.isOngoing ?? false;
     await db.put('media_items', {
       mediaKey: key,
-      imdbId: media.imdb_id || existing?.imdbId || '',
-      tmdbId: media.tmdb_id ?? existing?.tmdbId ?? null,
-      mediaType: 'tv',
-      title: media.title || existing?.title || '',
-      posterPath: media.poster_path || existing?.posterPath || '',
-      backdropPath: media.backdrop_path || existing?.backdropPath || '',
-      overview: media.overview || existing?.overview || '',
-      releaseDate: media.release_date || existing?.releaseDate || '',
-      ratingScore: media.rating_score || existing?.ratingScore || 0,
-      voteCount: media.vote_count || existing?.voteCount || 0,
-      genres: media.genres.length ? media.genres.map((g) => g.name) : existing?.genres || [],
-      originalLanguage: media.original_language || existing?.originalLanguage || '',
+      movie: mergeMovieSummary(media, existing?.movie),
       seriesStatus: opts.seriesStatus ?? existing?.seriesStatus ?? null,
       isOngoing,
       seasons: effectiveSeasons,
@@ -610,7 +536,7 @@ export const storage = {
       if (await db.get('watchlist', `${mediaType}:tmdb:${tmdbId}`)) return true;
     }
     const all = await db.getAll('watchlist');
-    return all.some((w) => (tmdbId && w.tmdbId === tmdbId) || (imdbId && w.imdbId === imdbId));
+    return all.some((w) => (tmdbId && w.movie.tmdb_id === tmdbId) || (imdbId && w.movie.imdb_id === imdbId));
   },
 
   async toggleWatchlist(movie: MovieSummary): Promise<boolean> {
@@ -618,8 +544,8 @@ export const storage = {
     const all = await db.getAll('watchlist');
     const existing = all.find(
       (w) =>
-        w.mediaType === movie.media_type &&
-        ((movie.tmdb_id && w.tmdbId === movie.tmdb_id) || (movie.imdb_id && w.imdbId === movie.imdb_id)),
+        w.movie.media_type === movie.media_type &&
+        ((movie.tmdb_id && w.movie.tmdb_id === movie.tmdb_id) || (movie.imdb_id && w.movie.imdb_id === movie.imdb_id)),
     );
     if (existing) {
       await db.delete('watchlist', existing.mediaKey);
@@ -628,18 +554,7 @@ export const storage = {
     const key = buildMediaKey(movie.media_type, movie.imdb_id, movie.tmdb_id);
     await db.put('watchlist', {
       mediaKey: key,
-      imdbId: movie.imdb_id,
-      tmdbId: movie.tmdb_id,
-      mediaType: movie.media_type,
-      title: movie.title,
-      posterPath: movie.poster_path,
-      backdropPath: movie.backdrop_path,
-      overview: movie.overview,
-      releaseDate: movie.release_date,
-      ratingScore: movie.rating_score,
-      voteCount: movie.vote_count,
-      genres: movie.genres.map((g) => g.name),
-      originalLanguage: movie.original_language,
+      movie,
       addedAt: Date.now(),
     });
     return true;
@@ -736,7 +651,7 @@ export const storage = {
   async exportLibraryJson(): Promise<string> {
     const db = await getDb();
     const payload = {
-      version: 1,
+      version: DB_VERSION,
       exportedAt: new Date().toISOString(),
       media_items: await db.getAll('media_items'),
       episode_progress: await db.getAll('episode_progress'),
@@ -752,13 +667,13 @@ export const storage = {
     if (!parsed || typeof parsed !== 'object') throw new Error('Invalid backup file');
     const db = await getDb();
     if (Array.isArray(parsed.media_items)) {
-      for (const item of parsed.media_items) await db.put('media_items', item);
+      for (const item of parsed.media_items) await db.put('media_items', migrateLibraryItem(item));
     }
     if (Array.isArray(parsed.episode_progress)) {
       for (const ep of parsed.episode_progress) await db.put('episode_progress', ep);
     }
     if (Array.isArray(parsed.watchlist)) {
-      for (const wl of parsed.watchlist) await db.put('watchlist', wl);
+      for (const wl of parsed.watchlist) await db.put('watchlist', migrateWatchlistEntry(wl));
     }
     if (Array.isArray(parsed.starred_lists)) {
       for (const sl of parsed.starred_lists) await db.put('starred_lists', sl);
@@ -770,19 +685,5 @@ export const storage = {
 };
 
 export function toMovieSummary(item: MediaLibraryItem | WatchlistEntry): MovieSummary {
-  return {
-    imdb_id: item.imdbId,
-    tmdb_id: item.tmdbId,
-    title: item.title,
-    overview: item.overview,
-    release_date: item.releaseDate,
-    poster_path: item.posterPath,
-    backdrop_path: item.backdropPath,
-    rating_score: item.ratingScore,
-    vote_count: item.voteCount,
-    media_type: item.mediaType,
-    genres: item.genres.map((name) => ({ slug: name.toLowerCase().replace(/\s+/g, '-'), name })),
-    original_language: item.originalLanguage,
-    runtime: 0,
-  };
+  return legacyRowToMovieSummary(item);
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Star } from 'lucide-react';
-import type { Genre, ListFilters, MovieSummary, TraktListSummary } from '../types/api';
+import type { Genre, ListFilters, MovieSummary, TraktListSummary } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { traktClient } from '../lib/traktClient';
 import { storage } from '../lib/storage';

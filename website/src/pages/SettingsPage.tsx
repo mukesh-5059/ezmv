@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { Check, Download, RotateCcw, Trash2, Upload } from 'lucide-react';
-import type { AppSettings } from '../types/api';
+import type { AppSettings } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { DEFAULT_API_BASE_URL, loadSettings, resetApiBaseUrl, saveSettings } from '../lib/settings';
 import { storage } from '../lib/storage';

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, Star } from 'lucide-react';
-import type { MovieSummary } from '../types/api';
+import type { MovieSummary } from '../types';
 import { cacheMovieSummary } from '../lib/movieCache';
 
 interface MediaCardProps {

@@ -1,4 +1,4 @@
-import type { MediaType, MovieSummary } from '../types/api';
+import type { MediaType, MovieSummary } from '../types';
 
 const PREFIX = 'ezmv_summary_v1:';
 

@@ -1,4 +1,4 @@
-import type { SubtitleTrack } from '../types/api';
+import type { SubtitleTrack } from '../types';
 
 const SUBTITLE_LANG_MAP: Record<string, string> = {
   pob: 'Portuguese (Brazil)',

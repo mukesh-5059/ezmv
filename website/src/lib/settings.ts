@@ -1,4 +1,4 @@
-import type { AppSettings, DashboardId } from '../types/api';
+import type { AppSettings, DashboardId } from '../types';
 
 export const DEFAULT_API_BASE_URL = 'https://backend-revised.mkdummy2025.workers.dev';
 const SETTINGS_KEY = 'ezmv_web_settings_v1';

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, ChevronLeft, ChevronRight, Info, Play, Plus, Star, User } from 'lucide-react';
-import type { ActorSummary, DashboardId, DashboardResponse, MediaLibraryItem, MovieSummary } from '../types/api';
+import type { ActorSummary, DashboardId, DashboardResponse, MediaLibraryItem, MovieSummary } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { cacheMovieSummary } from '../lib/movieCache';
 import { storage, toMovieSummary } from '../lib/storage';
@@ -45,7 +45,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
       const completedKeys = new Set(
         history
           .filter((i) => i.libraryState === 'completed' || i.libraryState === 'caught_up')
-          .map((i) => `${i.mediaType}:${i.tmdbId || i.imdbId}`),
+          .map((i) => `${i.movie.media_type}:${i.movie.tmdb_id || i.movie.imdb_id}`),
       );
       setWatchedSet(completedKeys);
     } catch (err) {
@@ -300,7 +300,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
                     item.activeDurationMs > 0 ? item.activePositionMs / item.activeDurationMs : 0.05;
                   const summary = toMovieSummary(item);
                   const sub =
-                    item.mediaType === 'tv' && item.activeSeason && item.activeEpisode
+                    summary.media_type === 'tv' && item.activeSeason && item.activeEpisode
                       ? `S${item.activeSeason} E${item.activeEpisode} · ${formatRemaining(
                           item.activePositionMs,
                           item.activeDurationMs,
@@ -322,10 +322,10 @@ export function HomePage({ dashboardId }: HomePageProps) {
                         }
                         className="relative h-16 w-28 overflow-hidden rounded-lg bg-[#0E1015] cursor-pointer"
                       >
-                        {(item.backdropPath || item.posterPath) && (
+                        {(summary.backdrop_path || summary.poster_path) && (
                           <img
-                            src={item.backdropPath || item.posterPath}
-                            alt={item.title}
+                            src={summary.backdrop_path || summary.poster_path}
+                            alt={summary.title}
                             className="h-full w-full object-cover"
                           />
                         )}
@@ -343,14 +343,14 @@ export function HomePage({ dashboardId }: HomePageProps) {
                         className="min-w-0 text-left cursor-pointer"
                       >
                         <div className="truncate text-sm font-semibold text-white group-hover:text-[#E0E0E6]">
-                          {item.title}
+                          {summary.title}
                         </div>
                         <div className="truncate text-xs text-[#9E9EA7] tabular-nums mt-0.5">{sub}</div>
                       </button>
 
                       <button
                         type="button"
-                        aria-label={`Resume ${item.title}`}
+                        aria-label={`Resume ${summary.title}`}
                         onClick={() =>
                           openPlayer(summary, {
                             season: item.activeSeason ?? undefined,

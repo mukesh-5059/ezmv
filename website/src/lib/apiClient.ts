@@ -7,6 +7,7 @@ import type {
   LaneFilters,
   MediaType,
   MovieSummary,
+  OpenSubtitlesV3Response,
   PaginatedLaneResponse,
   PaginatedResponse,
   PersonDetailsResponse,
@@ -15,7 +16,7 @@ import type {
   StreamsResponse,
   SubtitleTrack,
   TvSeasonResponse,
-} from '../types/api';
+} from '../types';
 import { loadSettings, normalizeBaseUrl } from './settings';
 import { normalizeAndDedupeSubtitles } from './subtitles';
 
@@ -145,9 +146,7 @@ export const apiClient = {
       try {
         const res = await fetch(`https://opensubtitles-v3.strem.io/subtitles/${stremType}/${stremId}.json`);
         if (res.ok) {
-          const data = (await res.json()) as {
-            subtitles?: Array<{ id?: string; url?: string; lang?: string; SubFileName?: string; downloads?: number }>;
-          };
+          const data = (await res.json()) as OpenSubtitlesV3Response;
           tracks = (data.subtitles || [])
             .filter((s) => Boolean(s.url))
             .map((s, idx) => ({
