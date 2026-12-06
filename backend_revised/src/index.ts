@@ -7,6 +7,7 @@ import { searchRouter } from './routes/search';
 import { subtitlesRouter } from './routes/subtitles';
 import { actorsRouter } from './routes/actors';
 import { streamsRouter } from './routes/streams';
+import { configRouter } from './routes/config';
 import { GENRES } from './config/genres';
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -50,6 +51,7 @@ app.route('/api/v1/search', searchRouter);
 app.route('/api/v1/subtitles', subtitlesRouter);
 app.route('/api/v1/streams', streamsRouter);
 app.route('/api/v1/actors', actorsRouter);
+app.route('/api/v1/config', configRouter);
 
 // Canonical genre list for client filter pills
 app.get('/api/v1/genres', (c) => {

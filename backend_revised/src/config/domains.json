@@ -1,0 +1,114 @@
+{
+  "embed_providers": [
+    {
+      "id": "vidfast",
+      "provider": "VidFast",
+      "tier": "core",
+      "movieTemplate": "https://vidfast.pro/movie/{id}?autoPlay=true",
+      "tvTemplate": "https://vidfast.pro/tv/{id}/{s}/{e}?autoPlay=true",
+      "sandboxCompatible": false
+    },
+    {
+      "id": "vidlink",
+      "provider": "VidLink",
+      "tier": "core",
+      "movieTemplate": "https://vidlink.pro/movie/{id}",
+      "tvTemplate": "https://vidlink.pro/tv/{id}/{s}/{e}",
+      "sandboxCompatible": false
+    },
+    {
+      "id": "vidsrc-pm",
+      "provider": "vidsrc.pm",
+      "tier": "core",
+      "movieTemplate": "https://vidsrc.pm/embed/movie/{id}",
+      "tvTemplate": "https://vidsrc.pm/embed/tv/{id}/{s}/{e}",
+      "sandboxCompatible": true
+    },
+    {
+      "id": "2embed-skin",
+      "provider": "2embed.skin",
+      "tier": "core",
+      "movieTemplate": "https://www.2embed.skin/embed/{id}",
+      "tvTemplate": "https://www.2embed.skin/embedtv/{id}&s={s}&e={e}",
+      "sandboxCompatible": true
+    },
+    {
+      "id": "vidsrc-to",
+      "provider": "vidsrc.to",
+      "tier": "core",
+      "movieTemplate": "https://vidsrc.to/embed/movie/{id}",
+      "tvTemplate": "https://vidsrc.to/embed/tv/{id}/{s}/{e}",
+      "sandboxCompatible": true
+    },
+    {
+      "id": "vidsrc-cc",
+      "provider": "vidsrc.cc",
+      "tier": "core",
+      "movieTemplate": "https://vidsrc.cc/v2/embed/movie/{id}",
+      "tvTemplate": "https://vidsrc.cc/v2/embed/tv/{id}/{s}/{e}",
+      "sandboxCompatible": true
+    },
+    {
+      "id": "2embed-cc",
+      "provider": "2embed.cc",
+      "tier": "core",
+      "movieTemplate": "https://www.2embed.cc/embed/{id}",
+      "tvTemplate": "https://www.2embed.cc/embedtv/{id}&s={s}&e={e}",
+      "sandboxCompatible": true
+    },
+    {
+      "id": "nontongo",
+      "provider": "nontongo.win",
+      "tier": "extras",
+      "movieTemplate": "https://www.nontongo.win/embed/movie/{id}",
+      "tvTemplate": "https://www.nontongo.win/embed/tv/{id}/{s}/{e}",
+      "sandboxCompatible": true
+    },
+    {
+      "id": "autoembed-co",
+      "provider": "autoembed.co",
+      "tier": "extras",
+      "movieTemplate": "https://autoembed.co/movie/tmdb/{id}",
+      "tvTemplate": "https://autoembed.co/tv/tmdb/{id}-{s}-{e}",
+      "sandboxCompatible": true
+    },
+    {
+      "id": "moviesapi-to",
+      "provider": "moviesapi.to",
+      "tier": "extras",
+      "movieTemplate": "https://moviesapi.to/movie/{id}",
+      "tvTemplate": "https://moviesapi.to/tv/{id}-{s}-{e}",
+      "sandboxCompatible": true
+    },
+    {
+      "id": "smashystream",
+      "provider": "smashystream",
+      "tier": "extras",
+      "movieTemplate": "https://player.smashystream.com/playere.php?tmdb={id}",
+      "tvTemplate": "https://player.smashystream.com/playere.php?tmdb={id}&season={s}&episode={e}",
+      "sandboxCompatible": true
+    },
+    {
+      "id": "frembed",
+      "provider": "frembed",
+      "tier": "extras",
+      "movieTemplate": "https://frembed.icu/api/film.php?id={id}",
+      "tvTemplate": "https://frembed.icu/api/serie.php?id={id}&sa={s}&epi={e}",
+      "sandboxCompatible": true
+    }
+  ],
+  "source_domains": {
+    "moviesdrive": "https://new5.moviesdrive.cyou",
+    "HDHUB4u": "https://new17.hdhub4u.cl",
+    "4khdhub": "https://4khdhub.one",
+    "MultiMovies": "https://m1.multimovies.courses",
+    "bollyflix": "https://new1.bollyflix.tours",
+    "UHDMovies": "https://uhdmovies.ceo",
+    "moviesmod": "https://moviesmod.free",
+    "vegamovies": "https://vegamovies.latino",
+    "movies4u": "https://new10.movies4u.garden",
+    "hubcloud": "https://hubcloud.mov",
+    "vcloud": "https://vcloud.fit",
+    "gdflix": "https://new10.gdflix.io"
+  }
+}

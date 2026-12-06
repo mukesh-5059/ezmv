@@ -138,3 +138,17 @@ export interface StreamsResponse {
   episode?: number;
   streams: StreamSource[];
 }
+
+export interface EmbedProvider {
+  id: string;
+  provider: string;
+  tier: 'core' | 'extras';
+  movieTemplate: string;
+  tvTemplate: string;
+  sandboxCompatible: boolean;
+}
+
+export interface DomainsConfigResponse {
+  embed_providers: EmbedProvider[];
+  source_domains: Record<string, string>;
+}

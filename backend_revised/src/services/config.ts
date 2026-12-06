@@ -1,7 +1,8 @@
 import defaultRatingRules from '../config/rating_rules.json';
 import defaultActors from '../config/actors.json';
+import defaultDomains from '../config/domains.json';
 import { ActorSummary } from '../types/api';
-import { RatingRules } from '../types/config';
+import { EmbedProvider, RatingRules, SourceDomainsMap } from '../types/config';
 import { CacheService } from './cache';
 
 export class ConfigService {
@@ -39,5 +40,13 @@ export class ConfigService {
 
   async getCuratedActors(refresh = false): Promise<ActorSummary[]> {
     return this.loadConfig<ActorSummary[]>('curated_actors', defaultActors as ActorSummary[], 3600, refresh);
+  }
+
+  async getEmbedProviders(refresh = false): Promise<EmbedProvider[]> {
+    return this.loadConfig<EmbedProvider[]>('embed_providers', defaultDomains.embed_providers as EmbedProvider[], 3600, refresh);
+  }
+
+  async getSourceDomains(refresh = false): Promise<SourceDomainsMap> {
+    return this.loadConfig<SourceDomainsMap>('source_domains', defaultDomains.source_domains as SourceDomainsMap, 3600, refresh);
   }
 }

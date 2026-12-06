@@ -1,5 +1,8 @@
 import type {
+  EmbedProvider,
   EvaluatedStream,
+  ExternalPlayerId,
+  MediaType,
   RankedStreamsResult,
   StreamKind,
   StreamMetrics,
@@ -8,7 +11,15 @@ import type {
 import { loadSettings } from './settings';
 
 const SIZE_REGEX = /(\d+(?:\.\d+)?)\s*(GB|GiB|MB|MiB)/i;
-const FORBIDDEN_HEADER_KEYS = new Set(['referer', 'origin', 'cookie']);
+const FORBIDDEN_HEADER_KEYS = new Set(['referer', 'origin', 'cookie', 'host']);
+
+export function getBlockedRequestHeader(headers?: Record<string, string>): string | undefined {
+  if (!headers) return undefined;
+  return Object.keys(headers).find((k) => {
+    const lower = k.toLowerCase();
+    return FORBIDDEN_HEADER_KEYS.has(lower) || lower.startsWith('sec-') || lower.startsWith('proxy-');
+  });
+}
 
 export function parseSizeBytes(text?: string | null): number | null {
   if (!text) return null;
@@ -81,14 +92,13 @@ export function classifyStream(stream: StreamSource): EvaluatedStream {
     return { ...stream, kind: 'external', browserCompatible: false, incompatibilityReason: 'Web embed page' };
   }
 
-  const hdrs = stream.headers || {};
-  const lockedHeader = Object.keys(hdrs).find((k) => FORBIDDEN_HEADER_KEYS.has(k.toLowerCase()));
+  const lockedHeader = getBlockedRequestHeader(stream.headers);
   if (lockedHeader) {
     return {
       ...stream,
       kind: 'external',
       browserCompatible: false,
-      incompatibilityReason: `Requires ${lockedHeader} header (external player only)`,
+      incompatibilityReason: `Requires ${lockedHeader} header (blocked in browser)`,
     };
   }
 
@@ -271,7 +281,8 @@ export async function rankStreamsForBrowser(
     onProgress?: (message: string) => void;
   },
 ): Promise<RankedStreamsResult> {
-  const classified = rawStreams.map(classifyStream);
+  const visibleStreams = rawStreams.filter((s) => !getBlockedRequestHeader(s.headers));
+  const classified = visibleStreams.map(classifyStream);
   const externalOnlyStreams = classified.filter((s) => !s.browserCompatible);
   const candidates = classified.filter((s) => s.browserCompatible).sort(comparePreProbe);
 
@@ -329,12 +340,163 @@ export async function rankStreamsForBrowser(
   };
 }
 
-export function buildExternalPlayerUrls(url: string) {
+const DEFAULT_EMBED_PROVIDERS: EmbedProvider[] = [
+  { id: 'vidfast', provider: 'VidFast', tier: 'core', movieTemplate: 'https://vidfast.pro/movie/{id}?autoPlay=true', tvTemplate: 'https://vidfast.pro/tv/{id}/{s}/{e}?autoPlay=true', sandboxCompatible: false },
+  { id: 'vidlink', provider: 'VidLink', tier: 'core', movieTemplate: 'https://vidlink.pro/movie/{id}', tvTemplate: 'https://vidlink.pro/tv/{id}/{s}/{e}', sandboxCompatible: false },
+  { id: 'vidsrc-pm', provider: 'vidsrc.pm', tier: 'core', movieTemplate: 'https://vidsrc.pm/embed/movie/{id}', tvTemplate: 'https://vidsrc.pm/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
+  { id: '2embed-skin', provider: '2embed.skin', tier: 'core', movieTemplate: 'https://www.2embed.skin/embed/{id}', tvTemplate: 'https://www.2embed.skin/embedtv/{id}&s={s}&e={e}', sandboxCompatible: true },
+  { id: 'vidsrc-to', provider: 'vidsrc.to', tier: 'core', movieTemplate: 'https://vidsrc.to/embed/movie/{id}', tvTemplate: 'https://vidsrc.to/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
+  { id: 'vidsrc-cc', provider: 'vidsrc.cc', tier: 'core', movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{id}', tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
+  { id: '2embed-cc', provider: '2embed.cc', tier: 'core', movieTemplate: 'https://www.2embed.cc/embed/{id}', tvTemplate: 'https://www.2embed.cc/embedtv/{id}&s={s}&e={e}', sandboxCompatible: true },
+  { id: 'nontongo', provider: 'nontongo.win', tier: 'extras', movieTemplate: 'https://www.nontongo.win/embed/movie/{id}', tvTemplate: 'https://www.nontongo.win/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
+  { id: 'autoembed-co', provider: 'autoembed.co', tier: 'extras', movieTemplate: 'https://autoembed.co/movie/tmdb/{id}', tvTemplate: 'https://autoembed.co/tv/tmdb/{id}-{s}-{e}', sandboxCompatible: true },
+  { id: 'moviesapi-to', provider: 'moviesapi.to', tier: 'extras', movieTemplate: 'https://moviesapi.to/movie/{id}', tvTemplate: 'https://moviesapi.to/tv/{id}-{s}-{e}', sandboxCompatible: true },
+  { id: 'smashystream', provider: 'smashystream', tier: 'extras', movieTemplate: 'https://player.smashystream.com/playere.php?tmdb={id}', tvTemplate: 'https://player.smashystream.com/playere.php?tmdb={id}&season={s}&episode={e}', sandboxCompatible: true },
+  { id: 'frembed', provider: 'frembed', tier: 'extras', movieTemplate: 'https://frembed.icu/api/film.php?id={id}', tvTemplate: 'https://frembed.icu/api/serie.php?id={id}&sa={s}&epi={e}', sandboxCompatible: true },
+];
+
+export function buildEmbedStreams(params: {
+  imdbId?: string;
+  tmdbId?: number | null;
+  mediaType: MediaType;
+  season?: number;
+  episode?: number;
+  providers?: EmbedProvider[];
+}): EvaluatedStream[] {
+  const id = params.tmdbId ? String(params.tmdbId) : params.imdbId?.startsWith('tt') ? params.imdbId : '';
+  if (!id) return [];
+
+  const isTv = params.mediaType === 'tv';
+  const s = String(params.season || 1);
+  const e = String(params.episode || 1);
+  const providers = params.providers?.length ? params.providers : DEFAULT_EMBED_PROVIDERS;
+
+  return providers
+    .filter((p) => (params.tmdbId ? true : p.id.startsWith('vidsrc')))
+    .map((p, idx) => {
+      const tpl = isTv ? p.tvTemplate : p.movieTemplate;
+      const url = tpl.replaceAll('{id}', id).replaceAll('{s}', s).replaceAll('{e}', e);
+      return {
+        url,
+        quality: 'Auto',
+        provider: p.provider,
+        priority: 200 + idx,
+        languages: ['English'],
+        kind: 'embed',
+        browserCompatible: true,
+        sandboxCompatible: p.sandboxCompatible,
+        embedTier: p.tier,
+      };
+    });
+}
+
+export const EXTERNAL_PLAYER_OPTIONS: Array<{ id: ExternalPlayerId; label: string }> = [
+  { id: 'auto', label: 'Auto (Android Chooser / Desktop .m3u)' },
+  { id: 'm3u', label: 'Default App (.m3u Playlist)' },
+  { id: 'vlc', label: 'VLC (vlc://)' },
+  { id: 'mpv-handler', label: 'mpv (mpv-handler://)' },
+  { id: 'iina', label: 'IINA (macOS)' },
+  { id: 'potplayer', label: 'PotPlayer (Windows)' },
+];
+
+export interface ExternalPlayerAction {
+  label: string;
+  shortLabel: string;
+  href?: string;
+  onLaunch?: () => void;
+}
+
+function toBase64Url(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\//g, '_').replace(/\+/g, '-').replace(/=/g, '');
+}
+
+function findHeaderValue(headers: Record<string, string> | undefined, target: string): string | undefined {
+  if (!headers) return undefined;
+  const key = Object.keys(headers).find((k) => k.toLowerCase() === target.toLowerCase());
+  return key ? headers[key] : undefined;
+}
+
+function downloadM3uPlaylist(stream: StreamSource, title?: string) {
+  const safeTitle = (title || 'EzMv Stream').replace(/[\r\n]/g, ' ').trim();
+  const referer = findHeaderValue(stream.headers, 'referer');
+  const userAgent = findHeaderValue(stream.headers, 'user-agent');
+  const lines = ['#EXTM3U', `#EXTINF:-1,${safeTitle}`];
+  if (referer) lines.push(`#EXTVLCOPT:http-referrer=${referer}`);
+  if (userAgent) lines.push(`#EXTVLCOPT:http-user-agent=${userAgent}`);
+  lines.push(stream.url);
+
+  const blob = new Blob([`${lines.join('\n')}\n`], { type: 'audio/x-mpegurl;charset=utf-8' });
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const slug = safeTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'stream';
+  a.href = blobUrl;
+  a.download = `${slug}.m3u`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+}
+
+export function getExternalPlayerAction(
+  stream: StreamSource,
+  options: { player?: ExternalPlayerId; title?: string } = {},
+): ExternalPlayerAction {
+  const player = options.player || 'auto';
+  const title = options.title;
   const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
-  const stripped = url.replace(/^https?:\/\//i, '');
-  const vlcUrl = `vlc://${url}`;
-  const androidIntentUrl = isAndroid
-    ? `intent://${stripped}#Intent;action=android.intent.action.VIEW;type=video/*;end`
-    : vlcUrl;
-  return { vlcUrl, androidIntentUrl, isAndroid };
+
+  if (player === 'auto' && isAndroid) {
+    const stripped = stream.url.replace(/^https?:\/\//i, '');
+    return {
+      label: 'Open Player',
+      shortLabel: 'Open',
+      href: `intent://${stripped}#Intent;action=android.intent.action.VIEW;type=video/*;end`,
+    };
+  }
+
+  if (player === 'auto' || player === 'm3u') {
+    return {
+      label: 'Open (.m3u)',
+      shortLabel: '.m3u',
+      onLaunch: () => downloadM3uPlaylist(stream, title),
+    };
+  }
+
+  if (player === 'mpv-handler') {
+    const params = new URLSearchParams();
+    if (title) params.set('v_title', toBase64Url(title));
+    const referer = findHeaderValue(stream.headers, 'referer');
+    if (referer) params.set('referrer', toBase64Url(referer));
+    const qs = params.toString();
+    return {
+      label: 'Open mpv',
+      shortLabel: 'mpv',
+      href: `mpv-handler://play/${toBase64Url(stream.url)}${qs ? `?${qs}` : ''}`,
+    };
+  }
+
+  if (player === 'iina') {
+    return {
+      label: 'Open IINA',
+      shortLabel: 'IINA',
+      href: `iina://weblink?url=${encodeURIComponent(stream.url)}`,
+    };
+  }
+
+  if (player === 'potplayer') {
+    return {
+      label: 'Open PotPlayer',
+      shortLabel: 'PotPlayer',
+      href: `potplayer://${stream.url}`,
+    };
+  }
+
+  return {
+    label: 'Open VLC',
+    shortLabel: 'VLC',
+    href: `vlc://${stream.url}`,
+  };
 }

@@ -3,6 +3,7 @@ import type {
   AdditionalMovieDetails,
   DashboardId,
   DashboardResponse,
+  DomainsConfigResponse,
   Genre,
   LaneFilters,
   MediaType,
@@ -19,6 +20,8 @@ import type {
 } from '../types';
 import { loadSettings, normalizeBaseUrl } from './settings';
 import { normalizeAndDedupeSubtitles } from './subtitles';
+
+let domainConfigPromise: Promise<DomainsConfigResponse> | null = null;
 
 function baseUrl(): string {
   return loadSettings().apiBaseUrl;
@@ -161,6 +164,16 @@ export const apiClient = {
     }
 
     return normalizeAndDedupeSubtitles(tracks);
+  },
+
+  async getDomainConfig(refresh = false): Promise<DomainsConfigResponse> {
+    if (refresh || !domainConfigPromise) {
+      domainConfigPromise = getJson<DomainsConfigResponse>('/api/v1/config/domains', refresh ? { refresh: 'true' } : undefined).catch((err) => {
+        domainConfigPromise = null;
+        throw err;
+      });
+    }
+    return domainConfigPromise;
   },
 
   async fetchStreamsSSE(

@@ -2,23 +2,18 @@ import { Check, Copy, ExternalLink, Loader2, Minus, Play, Plus, RefreshCw, Searc
 import type {
   EpisodeProgressRecord,
   EvaluatedStream,
+  ExternalPlayerId,
   RankedStreamsResult,
+  StreamSource,
   SubtitleTrack,
   TvEpisodeSummary,
   TvSeasonResponse,
   TvSeasonSummary,
 } from '../types';
 import { MAX_SUBTITLE_FONT_SIZE, MIN_SUBTITLE_FONT_SIZE, saveSettings } from '../lib/settings';
-import { buildExternalPlayerUrls, formatBytes } from '../lib/streamRanker';
+import { EXTERNAL_PLAYER_OPTIONS, formatBytes, getExternalPlayerAction } from '../lib/streamRanker';
 
-export type PlayerPanel = 'none' | 'sources' | 'subtitles' | 'audio' | 'episodes';
-
-export interface AudioTrackOption {
-  id: string;
-  label: string;
-  language: string;
-  active: boolean;
-}
+export type PlayerPanel = 'none' | 'sources' | 'subtitles' | 'episodes';
 
 export interface EmbeddedSubtitleOption {
   id: string;
@@ -32,13 +27,76 @@ export interface SubtitleLanguageOption {
   count: number;
 }
 
+export function ExternalPlayerSelect({
+  value,
+  onChange,
+  className,
+}: {
+  value: ExternalPlayerId;
+  onChange: (next: ExternalPlayerId) => void;
+  className?: string;
+}) {
+  return (
+    <select
+      aria-label="External player"
+      value={value}
+      onChange={(e) => onChange(e.target.value as ExternalPlayerId)}
+      className={
+        className ||
+        'w-full h-11 rounded-xl bg-[#131418] border border-[#252730] px-3.5 text-sm font-semibold text-white cursor-pointer'
+      }
+    >
+      {EXTERNAL_PLAYER_OPTIONS.map((opt) => (
+        <option key={opt.id} value={opt.id}>
+          {opt.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function ExternalPlayerTrigger({
+  stream,
+  player,
+  title,
+  compact = false,
+  className,
+}: {
+  stream: StreamSource;
+  player: ExternalPlayerId;
+  title?: string;
+  compact?: boolean;
+  className: string;
+}) {
+  const action = getExternalPlayerAction(stream, { player, title });
+  const text = compact ? action.shortLabel : action.label;
+  if (action.href) {
+    return (
+      <a href={action.href} className={className}>
+        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+        <span>{text}</span>
+      </a>
+    );
+  }
+  return (
+    <button type="button" onClick={action.onLaunch} className={className}>
+      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+      <span>{text}</span>
+    </button>
+  );
+}
+
 interface PlayerDrawersProps {
   panel: PlayerPanel;
   renderedPanel: Exclude<PlayerPanel, 'none'>;
   onClose: () => void;
   ranked: RankedStreamsResult | null;
+  embedStreams?: EvaluatedStream[];
   activeStream: EvaluatedStream | null;
   copiedUrl: string | null;
+  mediaTitle?: string;
+  externalPlayer: ExternalPlayerId;
+  onExternalPlayerChange: (next: ExternalPlayerId) => void;
   onSelectStream: (stream: EvaluatedStream) => void;
   onRefreshStreams: () => void;
   onCopyUrl: (url: string) => void;
@@ -61,8 +119,6 @@ interface PlayerDrawersProps {
   onSelectSub: (track: SubtitleTrack) => void;
   onSubDelayChange: (next: number) => void;
   onSubSizeChange: (next: number) => void;
-  audioTracks: AudioTrackOption[];
-  onSelectAudioTrack: (id: string) => void;
   isTv: boolean;
   currentSeason?: number;
   currentEpisode?: number;
@@ -78,7 +134,6 @@ interface PlayerDrawersProps {
 const PANEL_TITLES: Record<Exclude<PlayerPanel, 'none'>, string> = {
   sources: 'Switch Stream',
   subtitles: 'Subtitles & Timing',
-  audio: 'Audio Track',
   episodes: 'Episodes',
 };
 
@@ -88,8 +143,12 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
     renderedPanel,
     onClose,
     ranked,
+    embedStreams = [],
     activeStream,
     copiedUrl,
+    mediaTitle,
+    externalPlayer = 'auto',
+    onExternalPlayerChange,
     onSelectStream,
     onRefreshStreams,
     onCopyUrl,
@@ -112,8 +171,6 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
     onSelectSub,
     onSubDelayChange,
     onSubSizeChange,
-    audioTracks,
-    onSelectAudioTrack,
     isTv,
     currentSeason,
     currentEpisode,
@@ -127,16 +184,6 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
   } = props;
 
   const isOpen = panel !== 'none';
-
-  const languageStreams = (() => {
-    const map = new Map<string, EvaluatedStream>();
-    for (const s of ranked?.playableStreams || []) {
-      for (const lang of s.languages || []) {
-        if (!map.has(lang)) map.set(lang, s);
-      }
-    }
-    return Array.from(map.entries());
-  })();
 
   return (
     <>
@@ -168,6 +215,11 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
 
         {renderedPanel === 'sources' && (
           <div className="flex-1 overflow-y-auto p-5 space-y-5 scrollbar-thin">
+            <label className="block space-y-2">
+              <span className="block text-sm font-semibold text-[#9E9EA7]">External Player</span>
+              <ExternalPlayerSelect value={externalPlayer} onChange={onExternalPlayerChange} />
+            </label>
+
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold text-[#9E9EA7]">
                 Playable in Browser ({ranked?.playableStreams.length ?? 0})
@@ -211,13 +263,13 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                       </div>
                     </button>
                     <div className="mt-2.5 pt-2.5 border-t border-[#1C1D24] flex items-center gap-4 text-xs">
-                      <a
-                        href={buildExternalPlayerUrls(s.url).vlcUrl}
-                        className="inline-flex items-center gap-1.5 text-[#9E9EA7] hover:text-white"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        <span>VLC</span>
-                      </a>
+                      <ExternalPlayerTrigger
+                        stream={s}
+                        player={externalPlayer}
+                        title={mediaTitle}
+                        compact
+                        className="inline-flex items-center gap-1.5 text-[#9E9EA7] hover:text-white cursor-pointer"
+                      />
                       <button
                         type="button"
                         onClick={() => onCopyUrl(s.url)}
@@ -237,100 +289,74 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                 <div className="text-sm font-semibold text-[#9E9EA7]">
                   External Player Only ({ranked?.externalOnlyStreams.length})
                 </div>
-                {ranked?.externalOnlyStreams.map((s) => {
-                  const { vlcUrl, androidIntentUrl, isAndroid } = buildExternalPlayerUrls(s.url);
-                  return (
-                    <div
-                      key={s.url}
-                      className="rounded-xl bg-[#131418] border border-[#1C1D24] p-3.5 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-bold text-white">
-                          {s.quality} · {s.provider}
-                        </div>
-                        <div className="truncate text-xs text-[#6E717E] mt-0.5">{s.incompatibilityReason}</div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <a
-                          href={isAndroid ? androidIntentUrl : vlcUrl}
-                          className="rounded-lg bg-[#1C1D24] border border-[#30323E] px-3 py-1.5 text-xs font-semibold text-white"
-                        >
-                          VLC
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => onCopyUrl(s.url)}
-                          className="rounded-lg bg-[#1C1D24] border border-[#30323E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
-                        >
-                          {copiedUrl === s.url ? 'Copied' : 'Copy'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {renderedPanel === 'audio' && (
-          <div className="flex-1 overflow-y-auto p-5 space-y-5 scrollbar-thin">
-            <div className="space-y-2.5">
-              <div className="text-sm font-semibold text-[#9E9EA7]">Embedded Audio Tracks</div>
-              {audioTracks.length > 0 ? (
-                audioTracks.map((track) => (
-                  <button
-                    key={track.id}
-                    type="button"
-                    onClick={() => onSelectAudioTrack(track.id)}
-                    className={`w-full text-left rounded-xl border p-3.5 flex items-center justify-between gap-3 cursor-pointer ${
-                      track.active
-                        ? 'bg-[#E50914]/15 border-[#E50914] text-white'
-                        : 'bg-[#131418] border-[#1C1D24] text-[#E0E0E6] hover:border-[#30323E]'
-                    }`}
+                {ranked?.externalOnlyStreams.map((s) => (
+                  <div
+                    key={s.url}
+                    className="rounded-xl bg-[#131418] border border-[#1C1D24] p-3.5 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold">{track.label}</div>
-                      {track.language && <div className="text-xs text-[#9E9EA7] mt-0.5">{track.language}</div>}
-                    </div>
-                    {track.active && <Check className="h-4 w-4 text-[#E50914] shrink-0" />}
-                  </button>
-                ))
-              ) : (
-                <div className="rounded-xl bg-[#131418] border border-[#1C1D24] p-3.5 text-sm text-[#9E9EA7]">
-                  {activeStream?.languages?.length
-                    ? `Current stream audio: ${activeStream.languages.join(', ')}`
-                    : 'Single embedded audio track active in this stream.'}
-                </div>
-              )}
-            </div>
-
-            {languageStreams.length > 0 && (
-              <div className="space-y-2.5">
-                <div className="text-sm font-semibold text-[#9E9EA7]">Switch Stream by Audio Language</div>
-                {languageStreams.map(([lang, stream]) => {
-                  const isCurrent = activeStream?.url === stream.url;
-                  return (
-                    <button
-                      key={`${lang}:${stream.url}`}
-                      type="button"
-                      onClick={() => onSelectStream(stream)}
-                      className={`w-full text-left rounded-xl border p-3.5 flex items-center justify-between gap-3 cursor-pointer ${
-                        isCurrent
-                          ? 'bg-[#E50914]/15 border-[#E50914] text-white'
-                          : 'bg-[#131418] border-[#1C1D24] text-[#E0E0E6] hover:border-[#30323E]'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-white">{lang}</div>
-                        <div className="truncate text-xs text-[#9E9EA7] mt-0.5">
-                          {stream.quality} · {stream.provider}
-                        </div>
+                      <div className="truncate text-sm font-bold text-white">
+                        {s.quality} · {s.provider}
                       </div>
-                      {isCurrent && <Check className="h-4 w-4 text-[#E50914] shrink-0" />}
-                    </button>
-                  );
-                })}
+                      <div className="truncate text-xs text-[#6E717E] mt-0.5">{s.incompatibilityReason}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <ExternalPlayerTrigger
+                        stream={s}
+                        player={externalPlayer}
+                        title={mediaTitle}
+                        compact
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#1C1D24] border border-[#30323E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onCopyUrl(s.url)}
+                        className="rounded-lg bg-[#1C1D24] border border-[#30323E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        {copiedUrl === s.url ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {embedStreams.length > 0 && (
+              <div className="space-y-2.5 pt-2">
+                <div className="text-sm font-semibold text-[#9E9EA7]">
+                  Web Embeds ({embedStreams.length})
+                </div>
+                <div className="space-y-2">
+                  {embedStreams.map((s) => {
+                    const isCurrent = activeStream?.url === s.url;
+                    const note =
+                      s.sandboxCompatible === false
+                        ? 'Needs Popups Allowed · Direct iframe'
+                        : s.embedTier === 'extras'
+                          ? 'Extras mirror · In-page embed player'
+                          : 'Core mirror · In-page embed player';
+                    return (
+                      <button
+                        key={s.url}
+                        type="button"
+                        onClick={() => onSelectStream(s)}
+                        className={`w-full text-left rounded-xl border p-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                          isCurrent
+                            ? 'bg-[#E50914]/15 border-[#E50914]'
+                            : 'bg-[#131418] border-[#1C1D24] hover:border-[#30323E]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-white">{s.provider}</div>
+                          <div className="text-xs text-[#9E9EA7] mt-0.5">{note}</div>
+                        </div>
+                        <span className="rounded bg-[#1C1D24] px-2 py-0.5 text-[11px] font-semibold uppercase text-[#E0E0E6] shrink-0">
+                          EMBED
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

@@ -9,17 +9,20 @@ import {
   Captions,
   Check,
   Copy,
-  ExternalLink,
   Layers,
   ListVideo,
   Loader2,
+  Play,
   RefreshCw,
+  Shield,
+  ShieldOff,
   SkipForward,
-  Volume2,
 } from 'lucide-react';
 import type {
+  EmbedProvider,
   EpisodeProgressRecord,
   EvaluatedStream,
+  ExternalPlayerId,
   MediaType,
   MovieSummary,
   RankedStreamsResult,
@@ -30,13 +33,14 @@ import type {
 } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { getCachedMovieSummary } from '../lib/movieCache';
-import { loadSettings } from '../lib/settings';
+import { loadSettings, saveSettings } from '../lib/settings';
 import { storage, toMovieSummary } from '../lib/storage';
-import { buildExternalPlayerUrls, rankStreamsForBrowser } from '../lib/streamRanker';
+import { buildEmbedStreams, rankStreamsForBrowser } from '../lib/streamRanker';
 import { fetchSubtitleAsVttUrl, normalizeSubtitleLanguage } from '../lib/subtitles';
 import {
+  ExternalPlayerSelect,
+  ExternalPlayerTrigger,
   PlayerDrawers,
-  type AudioTrackOption,
   type EmbeddedSubtitleOption,
   type PlayerPanel,
   type SubtitleLanguageOption,
@@ -72,13 +76,12 @@ export function PlayerPage() {
   const [streamError, setStreamError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [embedProviders, setEmbedProviders] = useState<EmbedProvider[] | undefined>(undefined);
 
   const [panel, setPanel] = useState<PlayerPanel>(navState.openManualPicker ? 'sources' : 'none');
   const [renderedPanel, setRenderedPanel] = useState<Exclude<PlayerPanel, 'none'>>(
     navState.openManualPicker ? 'sources' : 'sources',
   );
-
-  const [audioTracks, setAudioTracks] = useState<AudioTrackOption[]>([]);
 
   const [seasons, setSeasons] = useState<TvSeasonSummary[]>(navState.seasons || []);
   const [drawerSeasonNum, setDrawerSeasonNum] = useState<number>(season || 1);
@@ -97,6 +100,8 @@ export function PlayerPage() {
   const [subRawText, setSubRawText] = useState<string>('');
   const [subDelay, setSubDelay] = useState<number>(() => loadSettings().subtitleDelaySeconds);
   const [subSize, setSubSize] = useState<number>(() => loadSettings().subtitleFontSize);
+  const [externalPlayer, setExternalPlayer] = useState<ExternalPlayerId>(() => loadSettings().preferredExternalPlayer);
+  const [allowEmbedPopups, setAllowEmbedPopups] = useState(false);
 
   const [showUpNext, setShowUpNext] = useState(false);
 
@@ -122,6 +127,11 @@ export function PlayerPage() {
     setPanel(next);
   }
 
+  function handleExternalPlayerChange(next: ExternalPlayerId) {
+    setExternalPlayer(next);
+    saveSettings({ preferredExternalPlayer: next });
+  }
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape' && panel !== 'none') setPanel('none');
@@ -134,7 +144,6 @@ export function PlayerPage() {
     resumeSecRef.current = navState.initialPositionSec || 0;
     didInitialSeekRef.current = false;
     setShowUpNext(false);
-    setAudioTracks([]);
     if (season) setDrawerSeasonNum(season);
   }, [season, episode, navState.initialPositionSec]);
 
@@ -204,7 +213,12 @@ export function PlayerPage() {
           setActiveStream(result.topStream);
         } else {
           setActiveStream(null);
-          setStreamError('Only external-player streams are available for this title.');
+          const hasFallback = result.externalOnlyStreams.length > 0;
+          setStreamError(
+            hasFallback
+              ? 'Only external-player streams are available for this title.'
+              : 'No browser-playable streams are available for this title.',
+          );
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -215,6 +229,19 @@ export function PlayerPage() {
     },
     [effectiveImdb, mediaType, season, episode, movie?.original_language, movie?.runtime, navState.openManualPicker],
   );
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .getDomainConfig()
+      .then((cfg) => {
+        if (active && cfg.embed_providers?.length) setEmbedProviders(cfg.embed_providers);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     resolveAndRank(false);
@@ -383,71 +410,6 @@ export function PlayerPage() {
     }
   }, [panel, mediaType, drawerSeasonNum, loadDrawerSeason]);
 
-  const syncAudioTracks = useCallback(() => {
-    const engine = hlsAdapterRef.current?.engine;
-    if (engine && Array.isArray(engine.audioTracks) && engine.audioTracks.length > 0) {
-      setAudioTracks(
-        engine.audioTracks.map((t, idx) => ({
-          id: String(t.id ?? idx),
-          label: t.name || t.lang || `Track ${idx + 1}`,
-          language: t.lang || '',
-          active: (t.id ?? idx) === engine.audioTrack,
-        })),
-      );
-      return;
-    }
-
-    const nativeList = (videoRef.current as (HTMLVideoElement & { audioTracks?: ArrayLike<{ id: string; label: string; language: string; enabled: boolean }> }) | null)?.audioTracks;
-    if (nativeList && nativeList.length > 0) {
-      const parsed: AudioTrackOption[] = [];
-      for (let i = 0; i < nativeList.length; i++) {
-        const t = nativeList[i];
-        parsed.push({
-          id: t.id || String(i),
-          label: t.label || t.language || `Audio ${i + 1}`,
-          language: t.language || '',
-          active: Boolean(t.enabled),
-        });
-      }
-      setAudioTracks(parsed);
-      return;
-    }
-    setAudioTracks([]);
-  }, []);
-
-  useEffect(() => {
-    const adapter = hlsAdapterRef.current;
-    const engine = adapter?.engine;
-    if (!engine) return;
-    const onUpdate = () => syncAudioTracks();
-    engine.on(Hls.Events.AUDIO_TRACKS_UPDATED, onUpdate);
-    engine.on(Hls.Events.AUDIO_TRACK_SWITCHED, onUpdate);
-    syncAudioTracks();
-    return () => {
-      engine.off(Hls.Events.AUDIO_TRACKS_UPDATED, onUpdate);
-      engine.off(Hls.Events.AUDIO_TRACK_SWITCHED, onUpdate);
-    };
-  }, [activeStream, syncAudioTracks]);
-
-  function handleSelectAudioTrack(idStr: string) {
-    const engine = hlsAdapterRef.current?.engine;
-    if (engine && Array.isArray(engine.audioTracks)) {
-      const targetId = Number(idStr);
-      if (!Number.isNaN(targetId)) engine.audioTrack = targetId;
-      syncAudioTracks();
-      setNotice('Audio track switched');
-      setTimeout(() => setNotice(null), 2000);
-      return;
-    }
-    const nativeList = (videoRef.current as (HTMLVideoElement & { audioTracks?: ArrayLike<{ id: string; enabled: boolean }> }) | null)?.audioTracks;
-    if (nativeList) {
-      for (let i = 0; i < nativeList.length; i++) {
-        nativeList[i].enabled = (nativeList[i].id || String(i)) === idStr;
-      }
-      syncAudioTracks();
-    }
-  }
-
   const syncTextTracks = useCallback(() => {
     const el = videoRef.current;
     if (!el) return;
@@ -569,7 +531,6 @@ export function PlayerPage() {
       el.currentTime = resumeSecRef.current;
       didInitialSeekRef.current = true;
     }
-    syncAudioTracks();
     syncTextTracks();
     ensureMediaOnce().catch(() => {});
   }
@@ -599,7 +560,7 @@ export function PlayerPage() {
       return;
     }
     setActiveStream(null);
-    setStreamError('Browser could not play the available stream formats directly. Try an external player like VLC.');
+    setStreamError('Browser could not play the available stream formats directly. Open it in an external player below.');
   }
 
   function selectManualStream(stream: EvaluatedStream) {
@@ -608,6 +569,7 @@ export function PlayerPage() {
       return;
     }
     if (videoRef.current?.currentTime) resumeSecRef.current = videoRef.current.currentTime;
+    if (activeStream && activeStream.kind !== 'embed' && stream.kind === 'embed') persistProgress(false);
     didInitialSeekRef.current = false;
     triedUrlsRef.current.add(stream.url);
     setStreamError(null);
@@ -694,6 +656,19 @@ export function PlayerPage() {
     ...(ranked?.playableStreams.filter((s) => s.kind === 'mkv') || []),
   ];
 
+  const embedStreams = useMemo(
+    () =>
+      buildEmbedStreams({
+        imdbId: effectiveImdb,
+        tmdbId: movie?.tmdb_id,
+        mediaType: mediaType as MediaType,
+        season,
+        episode,
+        providers: embedProviders,
+      }),
+    [effectiveImdb, movie?.tmdb_id, mediaType, season, episode, embedProviders],
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 bg-[#07080B] text-white flex flex-col"
@@ -736,31 +711,34 @@ export function PlayerPage() {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => togglePanel('audio')}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-              panel === 'audio'
-                ? 'bg-[#E50914] border-[#E50914] text-white'
-                : 'bg-[#131418] border-[#252730] text-[#E0E0E6] hover:text-white'
-            }`}
-          >
-            <Volume2 className="h-4 w-4" />
-            <span className="hidden sm:inline">Audio</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => togglePanel('subtitles')}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-              panel === 'subtitles'
-                ? 'bg-[#E50914] border-[#E50914] text-white'
-                : 'bg-[#131418] border-[#252730] text-[#E0E0E6] hover:text-white'
-            }`}
-          >
-            <Captions className="h-4 w-4" />
-            <span className="hidden sm:inline">Subtitles</span>
-          </button>
+          {activeStream?.kind === 'embed' ? (
+            <button
+              type="button"
+              onClick={() => setAllowEmbedPopups((prev) => !prev)}
+              title="Blocks embed popups by default. Toggle on if a VidSrc mirror shows a blank screen."
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                allowEmbedPopups
+                  ? 'bg-[#131418] border-[#252730] text-amber-300 hover:text-white'
+                  : 'bg-[#131418] border-[#252730] text-emerald-400 hover:text-white'
+              }`}
+            >
+              {allowEmbedPopups ? <ShieldOff className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
+              <span className="hidden sm:inline">{allowEmbedPopups ? 'Popups Allowed' : 'Popups Blocked'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => togglePanel('subtitles')}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                panel === 'subtitles'
+                  ? 'bg-[#E50914] border-[#E50914] text-white'
+                  : 'bg-[#131418] border-[#252730] text-[#E0E0E6] hover:text-white'
+              }`}
+            >
+              <Captions className="h-4 w-4" />
+              <span className="hidden sm:inline">Subtitles</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -785,64 +763,77 @@ export function PlayerPage() {
           </div>
         ) : activeStream ? (
           <div className="relative w-full h-full flex items-center justify-center">
-            <VideoPlayer poster={movie?.backdrop_path || movie?.poster_path || ''}>
-              <VideoSkin className="w-full h-full max-h-full">
-                {activeStream.kind === 'hls' ? (
-                  <HlsJsVideo
-                    key={activeStream.url}
-                    ref={videoRef}
-                    mediaRef={hlsAdapterRef}
-                    src={activeStream.url}
-                    autoPlay
-                    playsInline
-                    preload="auto"
-                    onLoadedMetadata={handleLoadedMetadata}
-                    onTimeUpdate={handleTimeUpdate}
-                    onEnded={() => persistProgress(true)}
-                    onError={handlePlaybackError}
-                  >
-                    {subVttUrl && selectedSub && (
-                      <track
-                        ref={extTrackRef}
-                        data-ezmv-external="true"
-                        key={subVttUrl}
-                        kind="subtitles"
-                        src={subVttUrl}
-                        srcLang={selectedSub.language}
-                        label={selectedSub.name || selectedSub.language}
-                        onLoad={applyExternalTrackMode}
-                      />
-                    )}
-                  </HlsJsVideo>
-                ) : (
-                  <Video
-                    key={activeStream.url}
-                    ref={videoRef}
-                    src={activeStream.url}
-                    autoPlay
-                    playsInline
-                    preload="auto"
-                    onLoadedMetadata={handleLoadedMetadata}
-                    onTimeUpdate={handleTimeUpdate}
-                    onEnded={() => persistProgress(true)}
-                    onError={handlePlaybackError}
-                  >
-                    {subVttUrl && selectedSub && (
-                      <track
-                        ref={extTrackRef}
-                        data-ezmv-external="true"
-                        key={subVttUrl}
-                        kind="subtitles"
-                        src={subVttUrl}
-                        srcLang={selectedSub.language}
-                        label={selectedSub.name || selectedSub.language}
-                        onLoad={applyExternalTrackMode}
-                      />
-                    )}
-                  </Video>
-                )}
-              </VideoSkin>
-            </VideoPlayer>
+            {activeStream.kind === 'embed' ? (
+              <iframe
+                key={`${activeStream.url}:${allowEmbedPopups}`}
+                src={activeStream.url}
+                title={headingTitle}
+                allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                allowFullScreen
+                referrerPolicy="no-referrer"
+                sandbox={allowEmbedPopups ? undefined : 'allow-scripts allow-same-origin allow-presentation allow-forms'}
+                className="w-full h-full border-0 bg-black"
+              />
+            ) : (
+              <VideoPlayer poster={movie?.backdrop_path || movie?.poster_path || ''}>
+                <VideoSkin className="w-full h-full max-h-full">
+                  {activeStream.kind === 'hls' ? (
+                    <HlsJsVideo
+                      key={activeStream.url}
+                      ref={videoRef}
+                      mediaRef={hlsAdapterRef}
+                      src={activeStream.url}
+                      autoPlay
+                      playsInline
+                      preload="auto"
+                      onLoadedMetadata={handleLoadedMetadata}
+                      onTimeUpdate={handleTimeUpdate}
+                      onEnded={() => persistProgress(true)}
+                      onError={handlePlaybackError}
+                    >
+                      {subVttUrl && selectedSub && (
+                        <track
+                          ref={extTrackRef}
+                          data-ezmv-external="true"
+                          key={subVttUrl}
+                          kind="subtitles"
+                          src={subVttUrl}
+                          srcLang={selectedSub.language}
+                          label={selectedSub.name || selectedSub.language}
+                          onLoad={applyExternalTrackMode}
+                        />
+                      )}
+                    </HlsJsVideo>
+                  ) : (
+                    <Video
+                      key={activeStream.url}
+                      ref={videoRef}
+                      src={activeStream.url}
+                      autoPlay
+                      playsInline
+                      preload="auto"
+                      onLoadedMetadata={handleLoadedMetadata}
+                      onTimeUpdate={handleTimeUpdate}
+                      onEnded={() => persistProgress(true)}
+                      onError={handlePlaybackError}
+                    >
+                      {subVttUrl && selectedSub && (
+                        <track
+                          ref={extTrackRef}
+                          data-ezmv-external="true"
+                          key={subVttUrl}
+                          kind="subtitles"
+                          src={subVttUrl}
+                          srcLang={selectedSub.language}
+                          label={selectedSub.name || selectedSub.language}
+                          onLoad={applyExternalTrackMode}
+                        />
+                      )}
+                    </Video>
+                  )}
+                </VideoSkin>
+              </VideoPlayer>
+            )}
 
             {notice && (
               <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded-full bg-[#131418]/90 border border-[#30323E] px-4 py-1.5 text-xs font-medium text-[#E0E0E6]">
@@ -870,54 +861,82 @@ export function PlayerPage() {
             )}
           </div>
         ) : (
-          <div className="max-w-md w-full mx-4 rounded-2xl bg-[#131418] border border-[#252730] p-6 space-y-4 text-center">
-            <h2 className="text-lg font-bold text-white">External Player Needed</h2>
+          <div className="max-w-lg w-full mx-4 rounded-2xl bg-[#131418] border border-[#252730] p-7 space-y-5 text-center">
+            <h2 className="text-xl font-bold text-white">
+              {externalFallbackList.length > 0 ? 'External Player Needed' : 'No Playable Streams'}
+            </h2>
             <p className="text-sm text-[#9E9EA7]">
-              {streamError || 'This title uses video formats or host headers that web browsers block directly.'}
+              {streamError || 'No browser-playable streams are available for this title.'}
             </p>
-            <div className="flex flex-col gap-2.5 text-left">
-              {externalFallbackList.slice(0, 3).map((s) => {
-                const { androidIntentUrl, isAndroid, vlcUrl } = buildExternalPlayerUrls(s.url);
-                return (
-                  <div
-                    key={s.url}
-                    className="rounded-xl bg-[#1C1D24] border border-[#252730] p-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-bold text-white">
-                        {s.quality} · {s.provider}
+            {embedStreams.length > 0 && (
+              <div className="space-y-2.5 text-left">
+                <div className="text-xs font-semibold text-[#9E9EA7]">Web Embeds · VidSrc (English Audio)</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {embedStreams.map((s) => (
+                    <button
+                      key={s.url}
+                      type="button"
+                      onClick={() => selectManualStream(s)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E50914] hover:bg-[#FF3B30] px-3 py-2.5 text-xs font-bold text-white cursor-pointer"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>{s.provider}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {externalFallbackList.length > 0 && (
+              <>
+                <label className="block space-y-2 text-left">
+                  <span className="block text-sm font-semibold text-[#9E9EA7]">Preferred External Player</span>
+                  <ExternalPlayerSelect
+                    value={externalPlayer}
+                    onChange={handleExternalPlayerChange}
+                    className="w-full h-11 rounded-xl bg-[#1C1D24] border border-[#252730] px-3.5 text-sm font-semibold text-white cursor-pointer"
+                  />
+                </label>
+                <div className="flex flex-col gap-3 text-left">
+                  {externalFallbackList.slice(0, 3).map((s) => (
+                    <div
+                      key={s.url}
+                      className="rounded-xl bg-[#1C1D24] border border-[#252730] p-4 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-white">
+                          {s.quality} · {s.provider}
+                        </div>
+                        <div className="truncate text-xs text-[#9E9EA7] mt-0.5">
+                          {s.incompatibilityReason || s.kind.toUpperCase()}
+                        </div>
                       </div>
-                      <div className="truncate text-[11px] text-[#9E9EA7]">
-                        {s.incompatibilityReason || s.kind.toUpperCase()}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <ExternalPlayerTrigger
+                          stream={s}
+                          player={externalPlayer}
+                          title={headingTitle}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#E50914] hover:bg-[#FF3B30] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(s.url)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#252730] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white cursor-pointer"
+                        >
+                          {copiedUrl === s.url ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                          <span>{copiedUrl === s.url ? 'Copied' : 'Copy'}</span>
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <a
-                        href={isAndroid ? androidIntentUrl : vlcUrl}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#E50914] px-2.5 py-1.5 text-xs font-semibold text-white"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                        <span>Open VLC</span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(s.url)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#252730] px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
-                      >
-                        {copiedUrl === s.url ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                        <span>{copiedUrl === s.url ? 'Copied' : 'Copy'}</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  ))}
+                </div>
+              </>
+            )}
             <button
               type="button"
               onClick={() => resolveAndRank(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#1C1D24] border border-[#30323E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#252730] cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#1C1D24] border border-[#30323E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#252730] cursor-pointer"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className="h-4 w-4" />
               <span>Retry Search</span>
             </button>
           </div>
@@ -928,8 +947,12 @@ export function PlayerPage() {
           renderedPanel={renderedPanel}
           onClose={() => setPanel('none')}
           ranked={ranked}
+          embedStreams={embedStreams}
           activeStream={activeStream}
           copiedUrl={copiedUrl}
+          mediaTitle={headingTitle}
+          externalPlayer={externalPlayer}
+          onExternalPlayerChange={handleExternalPlayerChange}
           onSelectStream={selectManualStream}
           onRefreshStreams={() => resolveAndRank(true)}
           onCopyUrl={copyToClipboard}
@@ -952,8 +975,6 @@ export function PlayerPage() {
           onSelectSub={handleSelectOpenSub}
           onSubDelayChange={setSubDelay}
           onSubSizeChange={setSubSize}
-          audioTracks={audioTracks}
-          onSelectAudioTrack={handleSelectAudioTrack}
           isTv={mediaType === 'tv'}
           currentSeason={season}
           currentEpisode={episode}

@@ -1,4 +1,4 @@
-import type { AppSettings, DashboardId } from '../types';
+import type { AppSettings, DashboardId, ExternalPlayerId } from '../types';
 
 export const DEFAULT_API_BASE_URL = 'https://backend-revised.mkdummy2025.workers.dev';
 const SETTINGS_KEY = 'ezmv_web_settings_v1';
@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   apiBaseUrl: DEFAULT_API_BASE_URL,
   activeDashboard: 'tamil',
   preferredQuality: 'Auto',
+  preferredExternalPlayer: 'auto',
   preferredAudioLangs: ['Tamil', 'English', 'Japanese'],
   preferredSubtitleLang: 'English',
   subtitleFontSize: DEFAULT_SUBTITLE_FONT_SIZE,
@@ -35,6 +36,7 @@ export function loadSettings(): AppSettings {
       apiBaseUrl: normalizeBaseUrl(parsed.apiBaseUrl) || DEFAULT_API_BASE_URL,
       activeDashboard: isDashboardId(parsed.activeDashboard) ? parsed.activeDashboard : 'tamil',
       preferredQuality: parsed.preferredQuality || 'Auto',
+      preferredExternalPlayer: isExternalPlayerId(parsed.preferredExternalPlayer) ? parsed.preferredExternalPlayer : 'auto',
       preferredAudioLangs: Array.isArray(parsed.preferredAudioLangs) ? parsed.preferredAudioLangs : DEFAULT_SETTINGS.preferredAudioLangs,
       preferredSubtitleLang: parsed.preferredSubtitleLang || 'English',
       subtitleFontSize: normalizeSubtitleFontSize(parsed.subtitleFontSize),
@@ -66,4 +68,8 @@ export function normalizeBaseUrl(url?: string | null): string {
 
 function isDashboardId(val: unknown): val is DashboardId {
   return val === 'tamil' || val === 'english' || val === 'anime';
+}
+
+function isExternalPlayerId(val: unknown): val is ExternalPlayerId {
+  return val === 'auto' || val === 'm3u' || val === 'vlc' || val === 'mpv-handler' || val === 'iina' || val === 'potplayer';
 }

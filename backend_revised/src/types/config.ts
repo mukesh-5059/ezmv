@@ -20,3 +20,19 @@ export interface RatingRules {
 }
 
 export type DashboardsList = DashboardSummary[];
+
+export interface EmbedProvider {
+  id: string;
+  provider: string;
+  tier: 'core' | 'extras';
+  movieTemplate: string;
+  tvTemplate: string;
+  sandboxCompatible: boolean;
+}
+
+export type SourceDomainsMap = Record<string, string>;
+
+export interface DomainsConfig {
+  embed_providers: EmbedProvider[];
+  source_domains: SourceDomainsMap;
+}

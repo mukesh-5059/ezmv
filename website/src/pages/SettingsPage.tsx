@@ -3,6 +3,7 @@ import { Check, Download, RotateCcw, Trash2, Upload } from 'lucide-react';
 import type { AppSettings } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { DEFAULT_API_BASE_URL, loadSettings, resetApiBaseUrl, saveSettings } from '../lib/settings';
+import { ExternalPlayerSelect } from '../components/PlayerDrawers';
 import { storage } from '../lib/storage';
 
 export function SettingsPage() {
@@ -106,6 +107,15 @@ export function SettingsPage() {
               <option value="Spanish">Spanish</option>
               <option value="All">Off / Manual</option>
             </select>
+          </label>
+
+          <label className="space-y-1.5 text-sm sm:col-span-2">
+            <span className="block text-xs font-semibold text-[#9E9EA7]">Preferred External Player</span>
+            <ExternalPlayerSelect
+              value={settings.preferredExternalPlayer}
+              onChange={(next) => updatePref('preferredExternalPlayer', next)}
+              className="w-full h-11 rounded-xl bg-[#1C1D24] border border-[#252730] px-3.5 text-sm font-medium text-white cursor-pointer"
+            />
           </label>
         </div>
       </section>

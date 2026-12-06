@@ -1,7 +1,7 @@
 import type { DashboardId, MovieSummary, StreamSource, TvSeasonSummary } from './backend';
 
 export type LibraryMediaState = 'none' | 'watching' | 'caught_up' | 'completed';
-export type StreamKind = 'hls' | 'native' | 'mkv' | 'external';
+export type StreamKind = 'hls' | 'native' | 'mkv' | 'embed' | 'external';
 
 export interface StreamMetrics {
   ttfbMs: number;
@@ -17,6 +17,8 @@ export interface EvaluatedStream extends StreamSource {
   kind: StreamKind;
   browserCompatible: boolean;
   incompatibilityReason?: string;
+  sandboxCompatible?: boolean;
+  embedTier?: 'core' | 'extras';
   metrics?: StreamMetrics;
   isFailed?: boolean;
   failureReason?: string;
@@ -72,10 +74,13 @@ export interface WatchlistEntry {
   addedAt: number;
 }
 
+export type ExternalPlayerId = 'auto' | 'm3u' | 'vlc' | 'mpv-handler' | 'iina' | 'potplayer';
+
 export interface AppSettings {
   apiBaseUrl: string;
   activeDashboard: DashboardId;
   preferredQuality: 'Auto' | '4K UHD' | '1080p' | '720p';
+  preferredExternalPlayer: ExternalPlayerId;
   preferredAudioLangs: string[];
   preferredSubtitleLang: string;
   subtitleFontSize: number;
