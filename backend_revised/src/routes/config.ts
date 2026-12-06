@@ -11,7 +11,7 @@ configRouter.get('/domains', async (c) => {
     config.getEmbedProviders(refresh),
     config.getSourceDomains(refresh),
   ]);
-  c.header('Cache-Control', 'public, max-age=3600, stale-while-revalidate=600');
+  c.header('Cache-Control', refresh ? 'no-store' : 'public, max-age=300, stale-while-revalidate=60');
   return c.json({ embed_providers, source_domains });
 });
 
@@ -19,6 +19,6 @@ configRouter.get('/domains/sources', async (c) => {
   const refresh = c.req.query('refresh') === 'true' || c.req.query('cache') === 'false';
   const config = new ConfigService(c.env.CONFIG_KV);
   const sourceDomains = await config.getSourceDomains(refresh);
-  c.header('Cache-Control', 'public, max-age=3600, stale-while-revalidate=600');
+  c.header('Cache-Control', refresh ? 'no-store' : 'public, max-age=300, stale-while-revalidate=60');
   return c.json(sourceDomains);
 });

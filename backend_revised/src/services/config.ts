@@ -15,7 +15,7 @@ export class ConfigService {
   }
 
   private async loadConfig<T>(key: string, defaultVal: T, ttlSeconds = 3600, refresh = false): Promise<T> {
-    const cacheUrl = `https://cache.internal/config/${key}`;
+    const cacheUrl = `https://cache.internal/config/v2/${key}`;
     const cached = refresh ? null : await this.cache.get<T>(cacheUrl);
     if (cached) return cached;
 
@@ -43,10 +43,10 @@ export class ConfigService {
   }
 
   async getEmbedProviders(refresh = false): Promise<EmbedProvider[]> {
-    return this.loadConfig<EmbedProvider[]>('embed_providers', defaultDomains.embed_providers as EmbedProvider[], 3600, refresh);
+    return this.loadConfig<EmbedProvider[]>('embed_providers', defaultDomains.embed_providers as EmbedProvider[], 300, refresh);
   }
 
   async getSourceDomains(refresh = false): Promise<SourceDomainsMap> {
-    return this.loadConfig<SourceDomainsMap>('source_domains', defaultDomains.source_domains as SourceDomainsMap, 3600, refresh);
+    return this.loadConfig<SourceDomainsMap>('source_domains', defaultDomains.source_domains as SourceDomainsMap, 300, refresh);
   }
 }
