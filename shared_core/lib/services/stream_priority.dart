@@ -1,4 +1,5 @@
 import '../models/stream_source.dart';
+import '../models/subtitle_track.dart';
 
 const Map<String, String> languageMap = {
   'ta': 'Tamil',
@@ -283,6 +284,7 @@ class StreamPriorityCalculator {
     if (proxyHeaders != null) {
       proxyHeaders.forEach((k, v) => headers[k] = v.toString());
     }
+    final subtitles = SubtitleTrack.parseScraperList(raw['subtitles'], source: provider);
 
     final priority = calculatePriority(
       provider: provider,
@@ -309,6 +311,7 @@ class StreamPriorityCalculator {
       host: host,
       languages: languages,
       headers: headers,
+      subtitles: subtitles,
     );
   }
 }

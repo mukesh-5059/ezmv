@@ -225,6 +225,7 @@ class _SeriesEpisodesScreenState extends State<SeriesEpisodesScreen> {
             posterPath: widget.details.posterPath,
             backdropPath: widget.details.backdropPath,
             availableStreams: loadedStreams.isNotEmpty ? loadedStreams : [selected],
+            initialSubtitles: selected.subtitles,
             provider: selected.provider,
             quality: selected.quality,
             seasons: widget.details.seasons,

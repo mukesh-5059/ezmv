@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../api/api_client.dart';
 import '../models/stream_progress_event.dart';
 import '../models/stream_source.dart';
+import '../models/subtitle_track.dart';
 import 'settings_service.dart';
 import 'stream_priority.dart';
 import 'stream_ranker.dart';
@@ -783,6 +784,7 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
           final languages = (map['languages'] is List)
               ? (map['languages'] as List).map((l) => l.toString()).toList()
               : <String>[];
+          final subtitles = SubtitleTrack.parseScraperList(map['subtitles'], source: extractorId);
 
           int? sizeBytes;
           if (map['sizeBytes'] is num) {
@@ -815,6 +817,7 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
             priority: priority,
             languages: languages,
             sizeBytes: sizeBytes,
+            subtitles: subtitles,
           ));
         }
       }

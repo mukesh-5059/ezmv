@@ -22,7 +22,7 @@ configure_avd() {
 if [ -d "$AVD_DIR" ]; then
   configure_avd
   echo "==> Starting 'MiTV_720p' Android TV Emulator (gpu=$GPU_MODE)..."
-  exec "$EMULATOR_BIN" -avd MiTV_720p -gpu "$GPU_MODE"
+  exec "$EMULATOR_BIN" -avd MiTV_720p -gpu "$GPU_MODE" -no-snapshot-load
 fi
 
 echo "==> AVD not found. Initializing Android TV 720p setup..."
@@ -37,4 +37,4 @@ echo "==> Configuring 1024MB RAM, GPU ($GPU_MODE) & Keyboard D-pad..."
 configure_avd
 
 echo "==> Launching Android TV Emulator with GPU ($GPU_MODE)..."
-exec "$EMULATOR_BIN" -avd MiTV_720p -gpu "$GPU_MODE"
+exec "$EMULATOR_BIN" -avd MiTV_720p -gpu "$GPU_MODE" -no-snapshot-load

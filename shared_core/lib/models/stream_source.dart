@@ -1,3 +1,5 @@
+import 'subtitle_track.dart';
+
 class StreamSource {
   final String url;
   final String quality;
@@ -13,6 +15,7 @@ class StreamSource {
   final bool isFailed;
   final String? failureReason;
   final int? batchNumber;
+  final List<SubtitleTrack> subtitles;
 
   const StreamSource({
     required this.url,
@@ -29,6 +32,7 @@ class StreamSource {
     this.isFailed = false,
     this.failureReason,
     this.batchNumber,
+    this.subtitles = const [],
   });
 
   StreamSource copyWith({
@@ -46,6 +50,7 @@ class StreamSource {
     bool? isFailed,
     String? failureReason,
     int? batchNumber,
+    List<SubtitleTrack>? subtitles,
   }) {
     return StreamSource(
       url: url ?? this.url,
@@ -62,6 +67,7 @@ class StreamSource {
       isFailed: isFailed ?? this.isFailed,
       failureReason: failureReason ?? this.failureReason,
       batchNumber: batchNumber ?? this.batchNumber,
+      subtitles: subtitles ?? this.subtitles,
     );
   }
 
@@ -73,6 +79,12 @@ class StreamSource {
         (key, value) => MapEntry(key.toString(), value.toString()),
       );
     }
+    final rawSubtitles = json['subtitles'] as List? ?? const [];
+    final parsedSubtitles = rawSubtitles
+        .whereType<Map>()
+        .map((s) => SubtitleTrack.fromJson(Map<String, dynamic>.from(s)))
+        .where((s) => s.url.isNotEmpty || s.id != null)
+        .toList();
 
     return StreamSource(
       url: json['url'] as String? ?? '',
@@ -89,6 +101,7 @@ class StreamSource {
       isFailed: json['is_failed'] as bool? ?? false,
       failureReason: json['failure_reason'] as String?,
       batchNumber: (json['batch_number'] as num?)?.toInt(),
+      subtitles: parsedSubtitles,
     );
   }
 
@@ -107,5 +120,6 @@ class StreamSource {
     'is_failed': isFailed,
     'failure_reason': failureReason,
     'batch_number': batchNumber,
+    if (subtitles.isNotEmpty) 'subtitles': subtitles.map((s) => s.toJson()).toList(),
   };
 }

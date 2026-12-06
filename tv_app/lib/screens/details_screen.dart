@@ -428,6 +428,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
             posterPath: poster,
             backdropPath: backdrop,
             availableStreams: allStreams,
+            initialSubtitles: stream.subtitles,
             provider: stream.provider,
             quality: stream.quality,
             seasons: _details?.seasons,

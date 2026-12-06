@@ -385,7 +385,14 @@ class ApiClient {
 
     final data = await _get('/api/v1/subtitles/$mediaType/$imdbId', queryParams);
     final list = data as List? ?? [];
-    return list.map((s) => SubtitleTrack.fromJson(s as Map<String, dynamic>)).toList();
+    return list
+        .whereType<Map>()
+        .map((s) {
+          final map = Map<String, dynamic>.from(s);
+          map.putIfAbsent('source', () => 'OpenSubtitles');
+          return SubtitleTrack.fromJson(map);
+        })
+        .toList();
   }
 
   Future<List<ActorSummary>> getActors() async {

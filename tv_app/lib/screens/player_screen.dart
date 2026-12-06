@@ -52,6 +52,7 @@ class PlayerScreen extends StatefulWidget {
   final String? posterPath;
   final String? backdropPath;
   final List<StreamSource>? availableStreams;
+  final List<SubtitleTrackInfo>? initialSubtitles;
   final List<SeasonSummary>? seasons;
   final String? overview;
   final String? releaseDate;
@@ -78,6 +79,7 @@ class PlayerScreen extends StatefulWidget {
     this.posterPath,
     this.backdropPath,
     this.availableStreams,
+    this.initialSubtitles,
     this.seasons,
     this.overview,
     this.releaseDate,
@@ -106,6 +108,9 @@ class PlayerScreen extends StatefulWidget {
       backdropPath: map['backdropPath'] as String?,
       availableStreams: (map['availableStreams'] as List?)
           ?.map((s) => s is StreamSource ? s : StreamSource.fromJson(Map<String, dynamic>.from(s as Map)))
+          .toList(),
+      initialSubtitles: (map['initialSubtitles'] as List?)
+          ?.map((s) => s is SubtitleTrackInfo ? s : SubtitleTrackInfo.fromJson(Map<String, dynamic>.from(s as Map)))
           .toList(),
       seasons: (map['seasons'] as List?)?.map((s) => s is SeasonSummary ? s : SeasonSummary.fromJson(s as Map<String, dynamic>)).toList(),
       overview: map['overview'] as String?,
@@ -172,6 +177,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // Subtitles & Audio
   List<SubtitleTrackInfo> _subtitles = [];
+  List<SubtitleTrackInfo> _currentStreamSubtitles = [];
+  List<SubtitleTrackInfo> _backendSubtitles = [];
   SubtitleTrackInfo? _selectedSubtitle;
   bool _userManuallySelectedSubtitle = false;
   bool _isLoadingSubtitles = false;
@@ -209,6 +216,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _currentProvider = widget.provider;
     _currentHeaders = widget.headers;
     _availableStreams = widget.availableStreams != null ? List<StreamSource>.from(widget.availableStreams!) : [];
+    _currentStreamSubtitles = _resolveInitialStreamSubtitles();
     _currentSeason = widget.mediaType == 'tv' ? (widget.season ?? 1) : widget.season;
     _currentEpisode = widget.mediaType == 'tv' ? (widget.episode ?? 1) : widget.episode;
     _seasonsList = widget.seasons ?? [];
@@ -624,6 +632,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  List<SubtitleTrackInfo> _resolveInitialStreamSubtitles() {
+    if (widget.initialSubtitles != null && widget.initialSubtitles!.isNotEmpty) {
+      return List<SubtitleTrackInfo>.from(widget.initialSubtitles!);
+    }
+    for (final s in _availableStreams) {
+      if (s.url == _currentStreamUrl && s.subtitles.isNotEmpty) {
+        return List<SubtitleTrackInfo>.from(s.subtitles);
+      }
+    }
+    return [];
+  }
+
+  static int _autoPriorityRank(SubtitleTrackInfo track) {
+    if (track.isFromStream) return track.isDefault ? 0 : 1;
+    if (track.isEmbedded) return 2;
+    return 3;
+  }
+
   List<SubtitleTrackInfo> _getEmbeddedSubtitles() {
     final embedded = <SubtitleTrackInfo>[];
     for (final t in _player.state.tracks.subtitle) {
@@ -644,74 +670,55 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return embedded;
   }
 
-  List<SubtitleTrackInfo> _sortSubtitles(
-    List<SubtitleTrackInfo> tracks, {
-    required String prefClean,
-  }) {
-    final prefEmbedded = <SubtitleTrackInfo>[];
-    final prefExternal = <SubtitleTrackInfo>[];
-    final otherEmbedded = <SubtitleTrackInfo>[];
-    final otherExternal = <SubtitleTrackInfo>[];
-
-    for (final t in tracks) {
-      final isPref = _matchesSubLang(t, prefClean);
-      if (isPref) {
-        if (t.isEmbedded) {
-          prefEmbedded.add(t);
-        } else {
-          prefExternal.add(t);
-        }
-      } else {
-        if (t.isEmbedded) {
-          otherEmbedded.add(t);
-        } else {
-          otherExternal.add(t);
-        }
-      }
-    }
-
-    prefExternal.sort((a, b) => b.popularity.compareTo(a.popularity));
-    otherExternal.sort((a, b) => b.popularity.compareTo(a.popularity));
-
-    return [
-      ...prefEmbedded,
-      ...prefExternal,
-      ...otherEmbedded,
-      ...otherExternal,
-    ];
-  }
-
   Future<void> _mergeEmbeddedSubtitles() async {
     final embedded = _getEmbeddedSubtitles();
-    if (embedded.isEmpty) return;
+    if (embedded.isEmpty && _currentStreamSubtitles.isEmpty) return;
 
     final existingIds = _subtitles.where((s) => s.isEmbedded).map((s) => s.id).toSet();
-    final newEmbedded = embedded.where((s) => !existingIds.contains(s.id)).toList();
-    if (newEmbedded.isEmpty) return;
+    final hasNewEmbedded = embedded.any((s) => !existingIds.contains(s.id));
+    if (!hasNewEmbedded && _subtitles.isNotEmpty) return;
 
     final prefSub = await AppSettingsService.instance.getPreferredSubtitleLanguage();
     final prefClean = prefSub.toLowerCase();
 
-    final all = [...newEmbedded, ..._subtitles];
-    final sorted = _sortSubtitles(all, prefClean: prefClean);
+    final sorted = SubtitleTrackInfo.mergeAndPrioritize(
+      streamSubtitles: _currentStreamSubtitles,
+      embeddedSubtitles: embedded,
+      backendSubtitles: _backendSubtitles,
+      preferredLanguage: prefSub,
+    );
 
     if (mounted) {
       setState(() {
         _subtitles = sorted;
       });
-      if (!_userManuallySelectedSubtitle && (_selectedSubtitle == null || !_selectedSubtitle!.isEmbedded)) {
-        await _autoSelectSubtitle(sorted, prefClean: prefClean);
-      }
+      await _autoSelectSubtitle(sorted, prefClean: prefClean);
     }
   }
 
   Future<void> _loadSubtitlesAsync() async {
     setState(() => _isLoadingSubtitles = true);
     try {
-      List<SubtitleTrackInfo> tracks = [];
+      final prefSub = await AppSettingsService.instance.getPreferredSubtitleLanguage();
+      final prefClean = prefSub.toLowerCase();
+
+      if (_currentStreamSubtitles.isNotEmpty || _getEmbeddedSubtitles().isNotEmpty) {
+        final initialSorted = SubtitleTrackInfo.mergeAndPrioritize(
+          streamSubtitles: _currentStreamSubtitles,
+          embeddedSubtitles: _getEmbeddedSubtitles(),
+          backendSubtitles: _backendSubtitles,
+          preferredLanguage: prefSub,
+        );
+        if (mounted) {
+          setState(() => _subtitles = initialSorted);
+          await _autoSelectSubtitle(initialSorted, prefClean: prefClean);
+        }
+      }
+
+      List<SubtitleTrackInfo> backendTracks = [];
       if (widget.imdbId.isNotEmpty) {
         try {
-          tracks = await ApiClient.instance.getSubtitles(
+          backendTracks = await ApiClient.instance.getSubtitles(
             widget.mediaType,
             widget.imdbId,
             season: _currentSeason,
@@ -721,12 +728,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       if (!mounted) return;
 
-      final prefSub = await AppSettingsService.instance.getPreferredSubtitleLanguage();
-      final prefClean = prefSub.toLowerCase();
-
-      final embedded = _getEmbeddedSubtitles();
-      final all = [...embedded, ...tracks];
-      final sortedTracks = _sortSubtitles(all, prefClean: prefClean);
+      _backendSubtitles = backendTracks;
+      final sortedTracks = SubtitleTrackInfo.mergeAndPrioritize(
+        streamSubtitles: _currentStreamSubtitles,
+        embeddedSubtitles: _getEmbeddedSubtitles(),
+        backendSubtitles: _backendSubtitles,
+        preferredLanguage: prefSub,
+      );
 
       setState(() {
         _subtitles = sortedTracks;
@@ -751,14 +759,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_userManuallySelectedSubtitle || tracks.isEmpty) return;
     if (prefClean == 'off' || prefClean == 'none') return;
 
-    final target = tracks.where((t) => t.isEmbedded && _matchesSubLang(t, prefClean)).firstOrNull ??
-        tracks.where((t) => !t.isEmbedded && _matchesSubLang(t, prefClean)).firstOrNull;
-
+    final target = tracks.where((t) => _matchesSubLang(t, prefClean)).firstOrNull;
     if (target == null) return;
 
     if (_selectedSubtitle != null) {
       if (_selectedSubtitle!.id == target.id && _selectedSubtitle!.url == target.url) return;
-      if (_matchesSubLang(_selectedSubtitle!, prefClean)) return;
+      if (_matchesSubLang(_selectedSubtitle!, prefClean) &&
+          _autoPriorityRank(_selectedSubtitle!) <= _autoPriorityRank(target)) {
+        return;
+      }
     }
 
     if (!mounted || _userManuallySelectedSubtitle) return;
@@ -1026,7 +1035,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final existingIds = _subtitles.where((s) => s.isEmbedded).map((s) => s.id).toSet();
       final newEmbedded = embedded.where((s) => !existingIds.contains(s.id)).toList();
       if (newEmbedded.isNotEmpty) {
-        _subtitles = _sortSubtitles([...newEmbedded, ..._subtitles], prefClean: prefClean);
+        _subtitles = SubtitleTrackInfo.mergeAndPrioritize(
+          streamSubtitles: _currentStreamSubtitles,
+          embeddedSubtitles: embedded,
+          backendSubtitles: _backendSubtitles,
+          preferredLanguage: prefSub,
+        );
       }
     }
     if (!_userManuallySelectedSubtitle && _subtitles.isNotEmpty) {
@@ -1359,6 +1373,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _userManuallySelectedSubtitle = false;
         _selectedSubtitle = null;
         _subtitles.clear();
+        _currentStreamSubtitles = List<SubtitleTrackInfo>.from(stream.subtitles);
+        _backendSubtitles.clear();
       });
 
       // Dispose the previous player only after the frame swaps Video's ValueKey(_videoController).

@@ -289,9 +289,15 @@ class _SubtitlePickerDialogState extends State<SubtitlePickerDialog> {
                                       final isSelected = sub.isEmbedded
                                           ? (widget.selectedSubtitle?.id != null && widget.selectedSubtitle?.id == sub.id)
                                           : (widget.selectedSubtitle?.url != null && widget.selectedSubtitle?.url == sub.url);
+                                      final sourceBadge = sub.isEmbedded
+                                          ? 'Embedded'
+                                          : sub.isFromStream
+                                              ? (sub.source ?? 'Stream')
+                                              : 'OpenSubtitles';
                                       return _SubtitleOptionTile(
                                         label: sub.label,
-                                        isEmbedded: sub.isEmbedded,
+                                        sourceBadge: sourceBadge,
+                                        isHighlightedBadge: sub.isEmbedded || sub.isFromStream,
                                         isSelected: isSelected,
                                         autofocus: isSelected,
                                         onSelected: () => Navigator.pop(context, SubtitlePickerResult.selected(sub)),
@@ -389,14 +395,16 @@ class _MiniStepperButtonState extends State<_MiniStepperButton> {
 
 class _SubtitleOptionTile extends StatefulWidget {
   final String label;
-  final bool isEmbedded;
+  final String? sourceBadge;
+  final bool isHighlightedBadge;
   final bool isSelected;
   final bool autofocus;
   final VoidCallback onSelected;
 
   const _SubtitleOptionTile({
     required this.label,
-    this.isEmbedded = false,
+    this.sourceBadge,
+    this.isHighlightedBadge = false,
     required this.isSelected,
     this.autofocus = false,
     required this.onSelected,
@@ -491,21 +499,26 @@ class _SubtitleOptionTileState extends State<_SubtitleOptionTile> {
                         ),
                       ),
                     ),
-                    if (widget.isEmbedded) ...[
+                    if (widget.sourceBadge != null) ...[
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: TVTheme.primary.withValues(alpha: 0.25),
+                          color: widget.isHighlightedBadge
+                              ? TVTheme.primary.withValues(alpha: 0.25)
+                              : Colors.white.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: TVTheme.primary, width: 1),
+                          border: Border.all(
+                            color: widget.isHighlightedBadge ? TVTheme.primary : Colors.white24,
+                            width: 1,
+                          ),
                         ),
-                        child: const Text(
-                          'Embedded',
+                        child: Text(
+                          widget.sourceBadge!,
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.bold,
-                            color: TVTheme.primary,
+                            color: widget.isHighlightedBadge ? TVTheme.primary : Colors.white70,
                             letterSpacing: 0.4,
                           ),
                         ),
