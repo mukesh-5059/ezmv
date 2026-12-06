@@ -143,6 +143,8 @@ export interface EmbedProvider {
   id: string;
   provider: string;
   tier: 'core' | 'extras';
+  bias?: 'global' | 'asian-friendly' | 'anime';
+  description?: string;
   movieTemplate: string;
   tvTemplate: string;
   sandboxCompatible: boolean;

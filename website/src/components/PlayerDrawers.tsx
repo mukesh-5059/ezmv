@@ -329,29 +329,39 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                 <div className="space-y-2">
                   {embedStreams.map((s) => {
                     const isCurrent = activeStream?.url === s.url;
-                    const note =
-                      s.sandboxCompatible === false
-                        ? 'Needs Popups Allowed · Direct iframe'
-                        : s.embedTier === 'extras'
-                          ? 'Extras mirror · In-page embed player'
-                          : 'Core mirror · In-page embed player';
+                    const tierLabel = s.embedTier === 'extras' ? 'Extras' : 'Core';
+                    const biasLabel = s.embedBias === 'asian-friendly' ? 'Asian-friendly' : s.embedBias === 'anime' ? 'Anime' : null;
+                    const fallbackDesc = s.sandboxCompatible === false ? 'Needs Popups Allowed · Direct iframe' : `${tierLabel} mirror · In-page embed player`;
+                    const desc = s.embedDescription || fallbackDesc;
                     return (
                       <button
                         key={s.url}
                         type="button"
                         onClick={() => onSelectStream(s)}
-                        className={`w-full text-left rounded-xl border p-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        className={`w-full text-left rounded-xl border p-3.5 flex items-start justify-between gap-3 transition-colors cursor-pointer ${
                           isCurrent
                             ? 'bg-[#E50914]/15 border-[#E50914]'
                             : 'bg-[#131418] border-[#1C1D24] hover:border-[#30323E]'
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="text-sm font-bold text-white">{s.provider}</div>
-                          <div className="text-xs text-[#9E9EA7] mt-0.5">{note}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-bold text-white">{s.provider}</span>
+                            {biasLabel && (
+                              <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[10px] font-medium text-[#E0E0E6]">
+                                {biasLabel}
+                              </span>
+                            )}
+                            {s.sandboxCompatible === false && (
+                              <span className="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                Needs Popups Allowed
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#9E9EA7] mt-1 leading-relaxed">{desc}</div>
                         </div>
                         <span className="rounded bg-[#1C1D24] px-2 py-0.5 text-[11px] font-semibold uppercase text-[#E0E0E6] shrink-0">
-                          EMBED
+                          {tierLabel}
                         </span>
                       </button>
                     );

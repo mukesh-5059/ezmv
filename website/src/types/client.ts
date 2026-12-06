@@ -19,6 +19,8 @@ export interface EvaluatedStream extends StreamSource {
   incompatibilityReason?: string;
   sandboxCompatible?: boolean;
   embedTier?: 'core' | 'extras';
+  embedBias?: 'global' | 'asian-friendly' | 'anime';
+  embedDescription?: string;
   metrics?: StreamMetrics;
   isFailed?: boolean;
   failureReason?: string;

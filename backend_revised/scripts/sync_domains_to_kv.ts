@@ -6,6 +6,8 @@ interface EmbedProvider {
   id: string;
   provider: string;
   tier: 'core' | 'extras';
+  bias?: 'global' | 'asian-friendly' | 'anime';
+  description?: string;
   movieTemplate: string;
   tvTemplate: string;
   sandboxCompatible: boolean;
@@ -47,21 +49,24 @@ function parseEmbedTracker(source: string): EmbedProvider[] {
 
     const labelMatch = block.match(/\blabel:\s*['"]([^'"]+)['"]/);
     const tierMatch = block.match(/\btier:\s*['"](core|extras)['"]/);
+    const biasMatch = block.match(/\bbias:\s*['"](global|asian-friendly|anime)['"]/);
     const movieMatch = block.match(/\bbuildMovieUrl:\s*\([^)]*\)\s*=>\s*`([^`]+)`/);
     const tvMatch = block.match(/\bbuildTvUrl:\s*\([^)]*\)\s*=>\s*`([^`]+)`/);
     if (!labelMatch || !movieMatch || !tvMatch) continue;
 
-    const notesMatch = block.match(/\bnotes:\s*['"]([^'"]+)['"]/);
-    const notes = notesMatch ? notesMatch[1] : '';
+    const notesMatch = block.match(/\bnotes:\s*(['"])((?:\\.|(?!\1).)*)\1/);
+    const description = notesMatch ? notesMatch[2].replace(/\\'/g, "'").trim() : '';
 
     seen.add(id);
     providers.push({
       id,
       provider: labelMatch[1].trim(),
       tier: tierMatch?.[1] === 'extras' ? 'extras' : 'core',
+      bias: (biasMatch?.[1] as EmbedProvider['bias']) || 'global',
+      description,
       movieTemplate: toUrlTemplate(movieMatch[1]),
       tvTemplate: toUrlTemplate(tvMatch[1]),
-      sandboxCompatible: !/refuses.*sandbox/i.test(notes),
+      sandboxCompatible: !/sandbox/i.test(description),
     });
   }
 

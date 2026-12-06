@@ -341,18 +341,18 @@ export async function rankStreamsForBrowser(
 }
 
 const DEFAULT_EMBED_PROVIDERS: EmbedProvider[] = [
-  { id: 'vidfast', provider: 'VidFast', tier: 'core', movieTemplate: 'https://vidfast.pro/movie/{id}?autoPlay=true', tvTemplate: 'https://vidfast.pro/tv/{id}/{s}/{e}?autoPlay=true', sandboxCompatible: false },
-  { id: 'vidlink', provider: 'VidLink', tier: 'core', movieTemplate: 'https://vidlink.pro/movie/{id}', tvTemplate: 'https://vidlink.pro/tv/{id}/{s}/{e}', sandboxCompatible: false },
-  { id: 'vidsrc-pm', provider: 'vidsrc.pm', tier: 'core', movieTemplate: 'https://vidsrc.pm/embed/movie/{id}', tvTemplate: 'https://vidsrc.pm/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
-  { id: '2embed-skin', provider: '2embed.skin', tier: 'core', movieTemplate: 'https://www.2embed.skin/embed/{id}', tvTemplate: 'https://www.2embed.skin/embedtv/{id}&s={s}&e={e}', sandboxCompatible: true },
-  { id: 'vidsrc-to', provider: 'vidsrc.to', tier: 'core', movieTemplate: 'https://vidsrc.to/embed/movie/{id}', tvTemplate: 'https://vidsrc.to/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
-  { id: 'vidsrc-cc', provider: 'vidsrc.cc', tier: 'core', movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{id}', tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
-  { id: '2embed-cc', provider: '2embed.cc', tier: 'core', movieTemplate: 'https://www.2embed.cc/embed/{id}', tvTemplate: 'https://www.2embed.cc/embedtv/{id}&s={s}&e={e}', sandboxCompatible: true },
-  { id: 'nontongo', provider: 'nontongo.win', tier: 'extras', movieTemplate: 'https://www.nontongo.win/embed/movie/{id}', tvTemplate: 'https://www.nontongo.win/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
-  { id: 'autoembed-co', provider: 'autoembed.co', tier: 'extras', movieTemplate: 'https://autoembed.co/movie/tmdb/{id}', tvTemplate: 'https://autoembed.co/tv/tmdb/{id}-{s}-{e}', sandboxCompatible: true },
-  { id: 'moviesapi-to', provider: 'moviesapi.to', tier: 'extras', movieTemplate: 'https://moviesapi.to/movie/{id}', tvTemplate: 'https://moviesapi.to/tv/{id}-{s}-{e}', sandboxCompatible: true },
-  { id: 'smashystream', provider: 'smashystream', tier: 'extras', movieTemplate: 'https://player.smashystream.com/playere.php?tmdb={id}', tvTemplate: 'https://player.smashystream.com/playere.php?tmdb={id}&season={s}&episode={e}', sandboxCompatible: true },
-  { id: 'frembed', provider: 'frembed', tier: 'extras', movieTemplate: 'https://frembed.icu/api/film.php?id={id}', tvTemplate: 'https://frembed.icu/api/serie.php?id={id}&sa={s}&epi={e}', sandboxCompatible: true },
+  { id: 'vidfast', provider: 'VidFast', tier: 'core', bias: 'global', description: 'Refuses to play inside a sandboxed iframe — load direct.', movieTemplate: 'https://vidfast.pro/movie/{id}?autoPlay=true', tvTemplate: 'https://vidfast.pro/tv/{id}/{s}/{e}?autoPlay=true', sandboxCompatible: false },
+  { id: 'vidlink', provider: 'VidLink', tier: 'core', bias: 'global', description: 'Same sandbox-detection behaviour as vidfast.', movieTemplate: 'https://vidlink.pro/movie/{id}', tvTemplate: 'https://vidlink.pro/tv/{id}/{s}/{e}', sandboxCompatible: false },
+  { id: 'vidsrc-pm', provider: 'vidsrc.pm', tier: 'core', bias: 'global', description: 'vidsrc family mirror with multi-language subtitle tracks.', movieTemplate: 'https://vidsrc.pm/embed/movie/{id}', tvTemplate: 'https://vidsrc.pm/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
+  { id: '2embed-skin', provider: '2embed.skin', tier: 'core', bias: 'global', description: '', movieTemplate: 'https://www.2embed.skin/embed/{id}', tvTemplate: 'https://www.2embed.skin/embedtv/{id}&s={s}&e={e}', sandboxCompatible: true },
+  { id: 'vidsrc-to', provider: 'vidsrc.to', tier: 'core', bias: 'global', description: 'Cloudflare-gated server-side. Load as direct iframe, not via reverse-proxy.', movieTemplate: 'https://vidsrc.to/embed/movie/{id}', tvTemplate: 'https://vidsrc.to/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
+  { id: 'vidsrc-cc', provider: 'vidsrc.cc', tier: 'core', bias: 'global', description: 'Cloudflare-gated server-side. Load as direct iframe.', movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{id}', tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
+  { id: '2embed-cc', provider: '2embed.cc', tier: 'core', bias: 'global', description: 'Cloudflare-gated server-side. Load as direct iframe.', movieTemplate: 'https://www.2embed.cc/embed/{id}', tvTemplate: 'https://www.2embed.cc/embedtv/{id}&s={s}&e={e}', sandboxCompatible: true },
+  { id: 'nontongo', provider: 'nontongo.win', tier: 'extras', bias: 'asian-friendly', description: 'Indonesian-focused. Strongest K-drama / C-drama / J-drama coverage of the extras tier.', movieTemplate: 'https://www.nontongo.win/embed/movie/{id}', tvTemplate: 'https://www.nontongo.win/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
+  { id: 'autoembed-co', provider: 'autoembed.co', tier: 'extras', bias: 'asian-friendly', description: 'Multi-language subs across drama + anime catalogues.', movieTemplate: 'https://autoembed.co/movie/tmdb/{id}', tvTemplate: 'https://autoembed.co/tv/tmdb/{id}-{s}-{e}', sandboxCompatible: true },
+  { id: 'moviesapi-to', provider: 'moviesapi.to', tier: 'extras', bias: 'asian-friendly', description: 'Multi-language subs common on dramas + anime.', movieTemplate: 'https://moviesapi.to/movie/{id}', tvTemplate: 'https://moviesapi.to/tv/{id}-{s}-{e}', sandboxCompatible: true },
+  { id: 'smashystream', provider: 'smashystream', tier: 'extras', bias: 'asian-friendly', description: 'Aggregator across multiple servers; frequently surfaces Asian-drama uploads.', movieTemplate: 'https://player.smashystream.com/playere.php?tmdb={id}', tvTemplate: 'https://player.smashystream.com/playere.php?tmdb={id}&season={s}&episode={e}', sandboxCompatible: true },
+  { id: 'frembed', provider: 'frembed', tier: 'extras', bias: 'global', description: 'French-origin aggregator. Multilingual subtitle coverage including French, Arabic, Spanish.', movieTemplate: 'https://frembed.icu/api/film.php?id={id}', tvTemplate: 'https://frembed.icu/api/serie.php?id={id}&sa={s}&epi={e}', sandboxCompatible: true },
 ];
 
 export function buildEmbedStreams(params: {
@@ -386,6 +386,8 @@ export function buildEmbedStreams(params: {
         browserCompatible: true,
         sandboxCompatible: p.sandboxCompatible,
         embedTier: p.tier,
+        embedBias: p.bias,
+        embedDescription: p.description,
       };
     });
 }
