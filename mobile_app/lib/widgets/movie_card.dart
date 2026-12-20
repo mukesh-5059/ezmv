@@ -37,7 +37,7 @@ class MovieCard extends StatelessWidget {
             ? (movie.year.isNotEmpty ? '${movie.year} · $episodeTag' : episodeTag!)
             : fallbackSub);
 
-    final cacheW = (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(120, 600);
+    final cacheW = width.isFinite ? (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(120, 360) : 360;
 
     return RepaintBoundary(
       child: SizedBox(

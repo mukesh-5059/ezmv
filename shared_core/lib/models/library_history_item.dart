@@ -1,6 +1,7 @@
 import 'continue_watching_entry.dart';
 import 'genre.dart';
 import 'movie_details.dart';
+import '../utils/tmdb_image.dart';
 import 'movie_summary.dart';
 
 enum LibraryMediaState {
@@ -119,11 +120,7 @@ class LibraryHistoryItem {
 
   bool get isUpNext => isTv && state == LibraryMediaState.watching && activePositionMs == 0;
 
-  String get posterUrl {
-    if (posterPath == null || posterPath!.isEmpty) return '';
-    if (posterPath!.startsWith('http')) return posterPath!;
-    return 'https://image.tmdb.org/t/p/w185$posterPath';
-  }
+  String get posterUrl => resolveTmdbImageUrl(posterPath, size: 'w185');
 
   MovieSummary toMovieSummary() => MovieSummary(
         imdbId: imdbId,

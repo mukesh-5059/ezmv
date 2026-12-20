@@ -4,6 +4,7 @@ import { ListVideo, Play, Settings, Star, Trash2 } from 'lucide-react';
 import type { MediaLibraryItem, TraktListSummary, WatchlistEntry } from '../types';
 import { formatRemaining, storage, toMovieSummary } from '../lib/storage';
 import { cacheMovieSummary } from '../lib/movieCache';
+import { tmdbSize } from '../lib/tmdbImage';
 import { MediaCard } from '../components/MediaCard';
 
 type LibraryTab = 'continue' | 'watchlist' | 'history' | 'lists';
@@ -152,7 +153,7 @@ export function LibraryPage() {
                     >
                       {(summary.backdrop_path || summary.poster_path) && (
                         <img
-                          src={summary.backdrop_path || summary.poster_path}
+                          src={tmdbSize(summary.backdrop_path || summary.poster_path, 'w300')}
                           alt={summary.title}
                           loading="lazy"
                           decoding="async"

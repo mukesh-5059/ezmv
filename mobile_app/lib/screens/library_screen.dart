@@ -389,7 +389,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _mobileResumeRow(ContinueWatchingEntry entry) {
     final movie = entry.toMovieSummary();
-    final thumb = movie.backdropUrl.isNotEmpty ? movie.backdropUrl : movie.posterUrl;
+    final thumb = movie.backdropUrlSized('w300').isNotEmpty ? movie.backdropUrlSized('w300') : movie.posterUrl;
     final sub = (entry.isTv && entry.season != null && entry.episode != null)
         ? 'S${entry.season} E${entry.episode} · ${_formatRemaining(entry.positionMs, entry.durationMs)}'
         : _formatRemaining(entry.positionMs, entry.durationMs);
@@ -418,7 +418,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ? Image.network(
                             thumb,
                             fit: BoxFit.cover,
-                            cacheWidth: (104 * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 480),
+                            cacheWidth: (104 * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 300),
                             errorBuilder: (_, __, ___) => Container(color: MobileTheme.rail),
                           )
                         : Container(color: MobileTheme.rail),

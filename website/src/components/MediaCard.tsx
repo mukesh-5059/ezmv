@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Check, Star } from 'lucide-react';
 import type { MovieSummary } from '../types';
 import { cacheMovieSummary } from '../lib/movieCache';
-import { tmdbSrcSet } from '../lib/tmdbImage';
+import { tmdbSize, tmdbSrcSet } from '../lib/tmdbImage';
 
 interface MediaCardProps {
   movie: MovieSummary;
@@ -33,7 +33,8 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
   }
 
   const year = movie.release_date?.slice(0, 4);
-  const posterSrcSet = tmdbSrcSet(movie.poster_path, [185, 342, 500]);
+  const posterSrc = tmdbSize(movie.poster_path, 'w185');
+  const posterSrcSet = tmdbSrcSet(movie.poster_path, [185, 342]);
 
   return (
     <button
@@ -44,7 +45,7 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#131418] border border-[#1C1D24] transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-hover:border-[#30323E] group-focus-visible:border-white">
         {movie.poster_path && !imgFailed ? (
           <img
-            src={movie.poster_path}
+            src={posterSrc}
             srcSet={posterSrcSet}
             sizes="(max-width: 640px) 42vw, 188px"
             alt={movie.title}

@@ -1,3 +1,4 @@
+import '../utils/tmdb_image.dart';
 import 'genre.dart';
 
 class MovieSummary {
@@ -36,17 +37,13 @@ class MovieSummary {
 
   String get year => releaseDate.length >= 4 ? releaseDate.substring(0, 4) : '';
 
-  String get posterUrl {
-    if (posterPath.isEmpty) return '';
-    if (posterPath.startsWith('http')) return posterPath;
-    return 'https://image.tmdb.org/t/p/w185$posterPath';
-  }
+  String get posterUrl => resolveTmdbImageUrl(posterPath, size: 'w185');
 
-  String get backdropUrl {
-    if (backdropPath.isEmpty) return '';
-    if (backdropPath.startsWith('http')) return backdropPath;
-    return 'https://image.tmdb.org/t/p/w1280$backdropPath';
-  }
+  String posterUrlSized(String size) => resolveTmdbImageUrl(posterPath, size: size);
+
+  String get backdropUrl => resolveTmdbImageUrl(backdropPath, size: 'w1280');
+
+  String backdropUrlSized(String size) => resolveTmdbImageUrl(backdropPath, size: size);
 
   String get formattedRating => ratingScore > 0 ? ratingScore.toStringAsFixed(1) : '';
 

@@ -681,7 +681,12 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       if (hasPoster) ...[
-                        _buildPosterImage(movie.posterUrl, width: 192),
+                        _buildPosterImage(
+                          movie.posterUrlSized('w342'),
+                          fullUrl: movie.posterUrlSized('original'),
+                          title: movie.title,
+                          width: 192,
+                        ),
                         const SizedBox(width: 28),
                       ],
                       Expanded(
@@ -717,7 +722,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
                   )
                 else ...[
                   if (hasPoster)
-                    Center(child: _buildPosterImage(movie.posterUrl, width: 144)),
+                    Center(
+                      child: _buildPosterImage(
+                        movie.posterUrlSized('w342'),
+                        fullUrl: movie.posterUrlSized('original'),
+                        title: movie.title,
+                        width: 144,
+                      ),
+                    ),
                   const SizedBox(height: 14),
                   Text(
                     movie.title,
@@ -757,24 +769,117 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
-  Widget _buildPosterImage(String url, {required double width}) {
-    return Container(
-      width: width,
-      height: width * 1.5,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: MobileTheme.borderStrong),
-        boxShadow: const [
-          BoxShadow(color: Colors.black87, blurRadius: 24, offset: Offset(0, 12)),
-        ],
+  Widget _buildPosterImage(
+    String previewUrl, {
+    required String fullUrl,
+    required String title,
+    required double width,
+  }) {
+    return GestureDetector(
+      onTap: () => _showExpandedPoster(previewUrl, fullUrl, title),
+      child: Container(
+        width: width,
+        height: width * 1.5,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: MobileTheme.borderStrong),
+          boxShadow: const [
+            BoxShadow(color: Colors.black87, blurRadius: 24, offset: Offset(0, 12)),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Image.network(
+          previewUrl,
+          fit: BoxFit.cover,
+          cacheWidth: 380,
+          errorBuilder: (_, __, ___) => Container(color: MobileTheme.surfaceElevated),
+        ),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Image.network(
-        url,
-        fit: BoxFit.cover,
-        cacheWidth: 420,
-        errorBuilder: (_, __, ___) => Container(color: MobileTheme.surfaceElevated),
-      ),
+    );
+  }
+
+  void _showExpandedPoster(String previewUrl, String fullUrl, String title) {
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close poster',
+      barrierColor: Colors.black.withValues(alpha: 0.92),
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (dialogCtx, _, __) {
+        return Material(
+          type: MaterialType.transparency,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(dialogCtx).pop(),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 36),
+                  child: InteractiveViewer(
+                    minScale: 1.0,
+                    maxScale: 4.0,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: AspectRatio(
+                        aspectRatio: 2 / 3,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Image.network(
+                              previewUrl,
+                              fit: BoxFit.cover,
+                              cacheWidth: 380,
+                              errorBuilder: (_, __, ___) => Container(color: MobileTheme.surfaceElevated),
+                            ),
+                            if (fullUrl.isNotEmpty && fullUrl != previewUrl)
+                              Image.network(
+                                fullUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              SafeArea(
+                child: Align(
+                  alignment: Alignment.topRight,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: IconButton.filled(
+                      tooltip: 'Close',
+                      style: IconButton.styleFrom(
+                        backgroundColor: MobileTheme.surface.withValues(alpha: 0.88),
+                        foregroundColor: MobileTheme.textPrimary,
+                      ),
+                      onPressed: () => Navigator.of(dialogCtx).pop(),
+                      icon: const Icon(Icons.close_rounded, size: 22),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+      transitionBuilder: (_, anim, __, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
     );
   }
 

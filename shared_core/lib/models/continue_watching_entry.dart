@@ -1,4 +1,5 @@
 import 'genre.dart';
+import '../utils/tmdb_image.dart';
 import 'movie_summary.dart';
 
 class ContinueWatchingEntry {
@@ -47,17 +48,9 @@ class ContinueWatchingEntry {
 
   bool get isCompleted => progress >= 0.92;
 
-  String get posterUrl {
-    if (posterPath == null || posterPath!.isEmpty) return '';
-    if (posterPath!.startsWith('http')) return posterPath!;
-    return 'https://image.tmdb.org/t/p/w185$posterPath';
-  }
+  String get posterUrl => resolveTmdbImageUrl(posterPath, size: 'w185');
 
-  String get backdropUrl {
-    if (backdropPath == null || backdropPath!.isEmpty) return '';
-    if (backdropPath!.startsWith('http')) return backdropPath!;
-    return 'https://image.tmdb.org/t/p/w1280$backdropPath';
-  }
+  String get backdropUrl => resolveTmdbImageUrl(backdropPath, size: 'w1280');
 
   MovieSummary toMovieSummary() {
     return MovieSummary(

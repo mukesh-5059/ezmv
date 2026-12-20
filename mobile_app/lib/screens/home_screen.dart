@@ -390,7 +390,7 @@ class HomeScreenState extends State<HomeScreen> {
     required VoidCallback onPlay,
     required bool isResume,
   }) {
-    final thumb = movie.backdropUrl.isNotEmpty ? movie.backdropUrl : movie.posterUrl;
+    final thumb = movie.backdropUrlSized('w300').isNotEmpty ? movie.backdropUrlSized('w300') : movie.posterUrl;
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
@@ -414,7 +414,7 @@ class HomeScreenState extends State<HomeScreen> {
                         ? Image.network(
                             thumb,
                             fit: BoxFit.cover,
-                            cacheWidth: (98 * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 420),
+                            cacheWidth: (98 * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 300),
                             errorBuilder: (_, __, ___) => Container(color: MobileTheme.rail),
                           )
                         : Container(color: MobileTheme.rail),
@@ -697,6 +697,8 @@ class _HeroBannerState extends State<_HeroBanner> {
     final heroCacheW = (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round().clamp(480, 1280);
 
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => widget.onDetails(movie),
       onHorizontalDragEnd: (details) {
         final v = details.primaryVelocity ?? 0;
         if (v.abs() < 180) return;

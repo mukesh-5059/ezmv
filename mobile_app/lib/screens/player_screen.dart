@@ -150,10 +150,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _currentBatch = 1;
   int _totalBatches = 1;
   final Set<String> _failedStreamUrls = {};
+  final Map<String, int> _failedHostCounts = {};
   bool _autoSwitchEnabled = true;
   bool _playedFromCache = false;
   bool _hasAutoRescrapedFromCache = false;
   Timer? _playbackWatchdogTimer;
+  Timer? _bufferingWatchdogTimer;
   final ValueNotifier<String?> _failoverNotice = ValueNotifier(null);
   Timer? _failoverNoticeTimer;
   SourceOrchestrator? _drawerRefreshOrchestrator;
@@ -417,6 +419,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _playedFromCache = false;
     _failedStreamUrls.clear();
+    _failedHostCounts.clear();
     _scrapeStatus.value = forceRefresh ? 'Rescraping sources...' : 'Checking cached streams...';
     _availableStreams.value = const [];
     setState(() {
@@ -533,13 +536,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
 
       var streams = collected;
-      if (streams.isEmpty) {
-        streams = await orchestrator.scrapeWithBackendFallback(
+      if (!streams.any((s) => !s.isFailed)) {
+        final backendStreams = await orchestrator.scrapeWithBackendFallback(
           target: target,
           onProgress: (status) {
             if (mounted) _scrapeStatus.value = status;
           },
         );
+        if (backendStreams.isNotEmpty) {
+          final seen = streams.map((s) => s.url).toSet();
+          streams = [...streams, ...backendStreams.where((s) => !seen.contains(s.url))];
+        }
       }
 
       if (!mounted) return;
@@ -553,27 +560,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return;
       }
 
-      if (streams.every((s) => s.headroomRatio == null)) {
+      if (streams.any((s) => !s.isFailed && s.headroomRatio == null)) {
         _scrapeStatus.value = 'Ranking ${streams.length} streams by speed & quality...';
         try {
           final ranked = await StreamRanker.rankStreams(
-            streams,
+            streams.where((s) => !s.isFailed).toList(),
             runtimeMinutes: widget.runtimeMinutes,
             onProgress: (msg, _, __) {
               if (mounted) _scrapeStatus.value = msg;
             },
           );
+          final priorFailed = streams.where((s) => s.isFailed).toList();
           streams = [
             ranked.topStream,
             ...ranked.fallbackStreams,
             ...ranked.unprobedStreams,
             ...ranked.failedStreams,
+            ...priorFailed,
           ];
         } catch (_) {}
       }
 
       if (!mounted) return;
-      final optimal = streams.firstWhere((s) => !s.isFailed, orElse: () => streams.first);
+      final firstHealthyIdx = streams.indexWhere((s) => !s.isFailed && !_failedStreamUrls.contains(s.url));
+      if (firstHealthyIdx == -1) {
+        _availableStreams.value = streams;
+        setState(() {
+          _totalBatches = totalBatches;
+          _currentBatch = usedBatch;
+          _isScrapingStreams = false;
+          _errorMessage = 'All discovered streams failed responsiveness checks. Open Sources or Retry.';
+        });
+        return;
+      }
+      final optimal = streams[firstHealthyIdx];
       _playedFromCache = false;
       await StorageService.instance.saveCachedStreams(
         widget.mediaType,
@@ -618,14 +638,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Timer? errorDebounceTimer;
     _subscriptions.add(activePlayer.stream.error.listen((error) {
       if (!mounted || activeEpoch != _playerEpoch || error.isEmpty || _isScrapingStreams || _isSwitchingStream) return;
+      final posAtError = activePlayer.state.position;
       errorDebounceTimer?.cancel();
-      errorDebounceTimer = Timer(const Duration(milliseconds: 3500), () {
-        if (mounted &&
-            activeEpoch == _playerEpoch &&
-            !_isScrapingStreams &&
-            !_isSwitchingStream &&
-            !activePlayer.state.playing &&
-            activePlayer.state.buffering) {
+      errorDebounceTimer = Timer(const Duration(milliseconds: 1800), () {
+        if (!mounted || activeEpoch != _playerEpoch || _isScrapingStreams || _isSwitchingStream) return;
+        final stalledOrStopped = !activePlayer.state.playing ||
+            (activePlayer.state.buffering && (activePlayer.state.position - posAtError).abs() <= const Duration(seconds: 1));
+        if (stalledOrStopped) {
           _handlePlaybackFailure(error);
         }
       });
@@ -663,16 +682,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _subscriptions.add(activePlayer.stream.buffering.listen((isBuffering) {
       if (!mounted || activeEpoch != _playerEpoch) return;
-      if (!isBuffering && _ensurePlayAfterResume) {
-        _ensurePlayAfterResume = false;
-        if (!activePlayer.state.playing) activePlayer.play();
+      if (!isBuffering) {
+        _bufferingWatchdogTimer?.cancel();
+        _bufferingWatchdogTimer = null;
+        if (_ensurePlayAfterResume) {
+          _ensurePlayAfterResume = false;
+          if (!activePlayer.state.playing) activePlayer.play();
+        }
+      } else if (!_isScrapingStreams && !_isSwitchingStream) {
+        _startBufferingWatchdog(activePlayer, activeEpoch);
       }
     }));
 
     _subscriptions.add(activePlayer.stream.playing.listen((playing) {
       if (!mounted || activeEpoch != _playerEpoch) return;
       if (!playing) {
-        _cancelPlaybackWatchdog();
+        if (!activePlayer.state.buffering && !_ensurePlayAfterResume && _pendingResumePosition == null) {
+          _cancelPlaybackWatchdog();
+        }
         _saveProgress();
       } else {
         if (!activePlayer.state.buffering) _ensurePlayAfterResume = false;
@@ -684,7 +711,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _subscriptions.add(activePlayer.stream.position.listen((pos) {
       if (!mounted || activeEpoch != _playerEpoch || _isSwitchingStream) return;
-      if (pos > Duration.zero) _cancelPlaybackWatchdog();
+      if (pos > Duration.zero) {
+        _playbackWatchdogTimer?.cancel();
+        _playbackWatchdogTimer = null;
+      }
       final dur = activePlayer.state.duration;
       if (_pendingResumePosition != null && _surfaceAttachedForCurrentPlayer && dur > Duration.zero) {
         if ((pos - _pendingResumePosition!).inSeconds.abs() <= 5) {
@@ -764,15 +794,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _startPlaybackWatchdog() {
     _playbackWatchdogTimer?.cancel();
     final expectedEpoch = _playerEpoch;
-    _playbackWatchdogTimer = Timer(const Duration(seconds: 20), () {
+    _playbackWatchdogTimer = Timer(const Duration(seconds: 10), () {
       if (mounted &&
           expectedEpoch == _playerEpoch &&
           !_isScrapingStreams &&
           !_isSwitchingStream &&
-          _player.state.playing &&
           _player.state.position == Duration.zero &&
-          _player.state.buffer == Duration.zero) {
-        _handlePlaybackFailure('Stream stalled: failed to decode within 20 seconds');
+          _player.state.duration == Duration.zero) {
+        _handlePlaybackFailure('Stream stalled: failed to load within 10 seconds');
+      }
+    });
+  }
+
+  void _startBufferingWatchdog(Player activePlayer, int expectedEpoch) {
+    _bufferingWatchdogTimer?.cancel();
+    final posAtStart = activePlayer.state.position;
+    final waitDuration = _pendingResumePosition != null ? const Duration(seconds: 14) : const Duration(seconds: 12);
+    _bufferingWatchdogTimer = Timer(waitDuration, () {
+      if (!mounted || expectedEpoch != _playerEpoch || _isScrapingStreams || _isSwitchingStream) return;
+      if (!activePlayer.state.buffering) return;
+      if (!activePlayer.state.playing && !_ensurePlayAfterResume && _pendingResumePosition == null) return;
+      if ((activePlayer.state.position - posAtStart).abs() <= const Duration(seconds: 1)) {
+        _handlePlaybackFailure('Stream stalled: buffering timed out');
+      } else {
+        _startBufferingWatchdog(activePlayer, expectedEpoch);
       }
     });
   }
@@ -780,6 +825,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _cancelPlaybackWatchdog() {
     _playbackWatchdogTimer?.cancel();
     _playbackWatchdogTimer = null;
+    _bufferingWatchdogTimer?.cancel();
+    _bufferingWatchdogTimer = null;
   }
 
   void _showFailoverNotice(String message) {
@@ -791,36 +838,59 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  String _classifyPlaybackError(String err) {
+    final low = err.toLowerCase();
+    for (final code in const ['401', '403', '404', '410', '429', '500', '502', '503', '504']) {
+      if (err.contains(code)) return 'HTTP $code';
+    }
+    if (low.contains('html challenge')) return 'HTML Challenge';
+    if (low.contains('invalid playlist') || low.contains('empty playlist')) return 'Invalid Playlist';
+    if (low.contains('ssl') || low.contains('handshake') || low.contains('certificate')) return 'SSL Error';
+    if (low.contains('codec') || low.contains('decode')) return 'Decode Error';
+    if (low.contains('timeout') || low.contains('timed out') || low.contains('stalled')) return 'Timed Out';
+    if (low.contains('network') || low.contains('connection') || low.contains('socket') || low.contains('failed to open')) {
+      return 'Network Error';
+    }
+    return 'Failed';
+  }
+
+  bool _isHostLevelFailure(String badge) => const {
+        'Timed Out',
+        'Network Error',
+        'SSL Error',
+        'HTTP 429',
+        'HTTP 502',
+        'HTTP 503',
+        'HTTP 504',
+      }.contains(badge);
+
   Future<void> _handlePlaybackFailure(String err) async {
     if (!mounted || _isSwitchingStream || _currentStreamUrl.isEmpty) return;
     _cancelPlaybackWatchdog();
     _failedStreamUrls.add(_currentStreamUrl);
 
-    final low = err.toLowerCase();
-    final isTimeout = low.contains('timeout') || low.contains('stalled');
-    String badge = 'Failed';
-    if (err.contains('403')) {
-      badge = 'HTTP 403';
-    } else if (err.contains('404')) {
-      badge = 'HTTP 404';
-    } else if (err.contains('503')) {
-      badge = 'HTTP 503';
-    } else if (low.contains('codec') || low.contains('decode')) {
-      badge = 'Decode Error';
-    } else if (low.contains('network') || low.contains('connection')) {
-      badge = 'Network Error';
-    } else if (isTimeout) {
-      badge = 'Timed Out';
+    final badge = _classifyPlaybackError(err);
+    final failedHost = Uri.tryParse(_currentStreamUrl)?.host.toLowerCase() ?? '';
+    bool quarantineHost = false;
+    if (failedHost.isNotEmpty && _isHostLevelFailure(badge)) {
+      final count = (_failedHostCounts[failedHost] ?? 0) + 1;
+      _failedHostCounts[failedHost] = count;
+      quarantineHost = count >= 2 || badge == 'SSL Error';
     }
 
     final updated = List<StreamSource>.from(_availableStreams.value);
-    final idx = updated.indexWhere((s) => s.url == _currentStreamUrl);
-    if (idx != -1) {
-      updated[idx] = updated[idx].copyWith(isFailed: true, failureReason: badge);
-      final active = updated.where((s) => !s.isFailed && !_failedStreamUrls.contains(s.url)).toList();
-      final failed = updated.where((s) => s.isFailed || _failedStreamUrls.contains(s.url)).toList();
-      _availableStreams.value = [...active, ...failed];
+    for (var i = 0; i < updated.length; i++) {
+      final s = updated[i];
+      if (s.url == _currentStreamUrl) {
+        updated[i] = s.copyWith(isFailed: true, failureReason: badge);
+      } else if (quarantineHost && !s.isFailed && Uri.tryParse(s.url)?.host.toLowerCase() == failedHost) {
+        _failedStreamUrls.add(s.url);
+        updated[i] = s.copyWith(isFailed: true, failureReason: 'Host Unresponsive');
+      }
     }
+    final active = updated.where((s) => !s.isFailed && !_failedStreamUrls.contains(s.url)).toList();
+    final failed = updated.where((s) => s.isFailed || _failedStreamUrls.contains(s.url)).toList();
+    _availableStreams.value = [...active, ...failed];
 
     if (!_autoSwitchEnabled) {
       if (mounted) setState(() => _errorMessage = 'Playback failed ($badge). Auto-fallback is disabled.');
@@ -829,11 +899,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     StreamSource? fallback;
     for (final s in _availableStreams.value) {
-      if (!_failedStreamUrls.contains(s.url) && !s.isFailed && s.url != _currentStreamUrl) {
+      if (_failedStreamUrls.contains(s.url) || s.isFailed || s.url == _currentStreamUrl) continue;
+      final h = Uri.tryParse(s.url)?.host.toLowerCase() ?? '';
+      if (!_failedHostCounts.containsKey(h)) {
         fallback = s;
         break;
       }
     }
+    fallback ??= _availableStreams.value.cast<StreamSource?>().firstWhere(
+          (s) => s != null && !_failedStreamUrls.contains(s.url) && !s.isFailed && s.url != _currentStreamUrl,
+          orElse: () => null,
+        );
 
     if (fallback == null) {
       if (_playedFromCache && !_hasAutoRescrapedFromCache) {
@@ -892,11 +968,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         final idx = updated.indexWhere((s) => s.url == stream.url);
         if (idx == -1) continue;
 
-        if (metrics?.explicitError != null) {
+        if (metrics == null || metrics.explicitError != null || metrics.headroomRatio <= 0.0) {
           _failedStreamUrls.add(stream.url);
-          updated[idx] = stream.copyWith(isFailed: true, failureReason: 'Unreachable');
+          updated[idx] = stream.copyWith(isFailed: true, failureReason: metrics?.explicitError ?? 'Stalled');
         } else {
-          updated[idx] = stream.copyWith(headroomRatio: metrics?.headroomRatio ?? 0.0);
+          updated[idx] = stream.copyWith(headroomRatio: metrics.headroomRatio);
         }
 
         final active = updated.where((s) => !s.isFailed && !_failedStreamUrls.contains(s.url)).toList()
@@ -936,7 +1012,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final oldPlayer = _player;
     _playerEpoch++;
 
+    Object? openError;
     try {
+      _cancelPlaybackWatchdog();
       _resumeSafetyTimer?.cancel();
       _widResyncDisposer?.call();
       _widResyncDisposer = null;
@@ -990,9 +1068,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         play: true,
       );
     } catch (e) {
-      if (mounted) await _handlePlaybackFailure(e.toString());
+      openError = e;
     } finally {
       _isSwitchingStream = false;
+    }
+    if (openError != null && mounted) {
+      await _handlePlaybackFailure(openError.toString());
     }
   }
 
@@ -1500,6 +1581,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _orchestrator?.cancel();
     _drawerRefreshOrchestrator?.cancel();
     _playbackWatchdogTimer?.cancel();
+    _bufferingWatchdogTimer?.cancel();
     _failoverNoticeTimer?.cancel();
     _resumeSafetyTimer?.cancel();
     _widResyncDisposer?.call();

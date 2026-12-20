@@ -30,3 +30,6 @@ export 'services/settings_service.dart';
 
 // Storage Service
 export 'storage/storage_service.dart';
+
+// Utils
+export 'utils/tmdb_image.dart';

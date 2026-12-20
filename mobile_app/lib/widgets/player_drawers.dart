@@ -127,8 +127,19 @@ class SourcesDrawerContent extends StatefulWidget {
   State<SourcesDrawerContent> createState() => _SourcesDrawerContentState();
 }
 
+class _FilterOption {
+  final String key;
+  final String label;
+  final int count;
+
+  const _FilterOption(this.key, this.label, this.count);
+}
+
 class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
-  String _selectedQuality = 'All';
+  final Set<String> _selectedQualities = {};
+  final Set<String> _selectedLanguages = {};
+  final Set<String> _selectedSources = {};
+  bool _filtersOpen = false;
   String? _copiedUrl;
   Timer? _copiedTimer;
 
@@ -136,6 +147,81 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
   void dispose() {
     _copiedTimer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant SourcesDrawerContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.streams, widget.streams)) {
+      _pruneStaleFilters();
+    }
+  }
+
+  void _pruneStaleFilters() {
+    final validQualities = widget.streams.map((s) => s.quality.trim()).where((q) => q.isNotEmpty).toSet();
+    final validLangs = widget.streams.expand((s) => s.languages).map((l) => l.trim().toLowerCase()).where((l) => l.isNotEmpty).toSet();
+    final validSources = widget.streams.map((s) => s.provider.trim().toLowerCase()).where((p) => p.isNotEmpty).toSet();
+    _selectedQualities.removeWhere((k) => !validQualities.contains(k));
+    _selectedLanguages.removeWhere((k) => !validLangs.contains(k));
+    _selectedSources.removeWhere((k) => !validSources.contains(k));
+  }
+
+  int get _activeFilterAxes =>
+      (_selectedQualities.isNotEmpty ? 1 : 0) +
+      (_selectedLanguages.isNotEmpty ? 1 : 0) +
+      (_selectedSources.isNotEmpty ? 1 : 0);
+
+  void _resetFilters() {
+    setState(() {
+      _selectedQualities.clear();
+      _selectedLanguages.clear();
+      _selectedSources.clear();
+    });
+  }
+
+  void _toggleFilterKey(Set<String> target, String key) {
+    setState(() {
+      if (!target.add(key)) target.remove(key);
+    });
+  }
+
+  int _qualitySortWeight(String q) {
+    final lower = q.toLowerCase();
+    if (lower.contains('4k') || lower.contains('2160') || lower.contains('uhd')) return 4;
+    if (lower.contains('1080') || lower.contains('fhd')) return 3;
+    if (lower.contains('720') || lower.contains('hd')) return 2;
+    if (lower.contains('480') || lower.contains('sd')) return 1;
+    return 0;
+  }
+
+  String _formatLangLabel(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return '${trimmed[0].toUpperCase()}${trimmed.substring(1)}';
+  }
+
+  List<_FilterOption> _collectOptions(
+    Iterable<String> Function(StreamSource s) extractor, {
+    required bool normalizeLowerKey,
+    int Function(String a, String b)? customSort,
+    String Function(String raw)? labelBuilder,
+  }) {
+    final counts = <String, int>{};
+    final labels = <String, String>{};
+    for (final s in widget.streams) {
+      final seenInStream = <String>{};
+      for (final raw in extractor(s)) {
+        final trimmed = raw.trim();
+        if (trimmed.isEmpty) continue;
+        final key = normalizeLowerKey ? trimmed.toLowerCase() : trimmed;
+        if (!seenInStream.add(key)) continue;
+        counts[key] = (counts[key] ?? 0) + 1;
+        labels.putIfAbsent(key, () => labelBuilder != null ? labelBuilder(trimmed) : trimmed);
+      }
+    }
+    final keys = counts.keys.toList()
+      ..sort(customSort ?? (a, b) => labels[a]!.toLowerCase().compareTo(labels[b]!.toLowerCase()));
+    return keys.map((k) => _FilterOption(k, labels[k]!, counts[k]!)).toList();
   }
 
   void _copyUrl(String url) {
@@ -158,12 +244,20 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
   bool _isStreamFailed(StreamSource s) =>
       s.isFailed || widget.failedStreamUrls.contains(s.url);
 
+  bool _matchesFilters(StreamSource s) {
+    if (_selectedQualities.isNotEmpty && !_selectedQualities.contains(s.quality.trim())) return false;
+    if (_selectedLanguages.isNotEmpty &&
+        !s.languages.any((l) => _selectedLanguages.contains(l.trim().toLowerCase()))) {
+      return false;
+    }
+    if (_selectedSources.isNotEmpty && !_selectedSources.contains(s.provider.trim().toLowerCase())) {
+      return false;
+    }
+    return true;
+  }
+
   List<StreamSource> get _filteredStreams {
-    final base = _selectedQuality == 'All'
-        ? widget.streams
-        : widget.streams
-            .where((s) => s.quality.toLowerCase().contains(_selectedQuality.toLowerCase()))
-            .toList();
+    final base = widget.streams.where(_matchesFilters).toList();
     final active = base.where((s) => !_isStreamFailed(s)).toList();
     final failed = base.where(_isStreamFailed).toList();
     return [...active, ...failed];
@@ -193,14 +287,173 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
     );
   }
 
+  Widget _buildFilterChip({
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: active ? MobileTheme.accent : MobileTheme.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: active ? Colors.white : MobileTheme.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterSection(
+    String heading,
+    List<_FilterOption> options,
+    Set<String> selectedKeys,
+  ) {
+    if (options.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            heading,
+            style: const TextStyle(color: MobileTheme.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _buildFilterChip(
+                label: 'All',
+                active: selectedKeys.isEmpty,
+                onTap: () => setState(() => selectedKeys.clear()),
+              ),
+              ...options.map((opt) => _buildFilterChip(
+                    label: '${opt.label} (${opt.count})',
+                    active: selectedKeys.contains(opt.key),
+                    onTap: () => _toggleFilterKey(selectedKeys, opt.key),
+                  )),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterPanel(
+    List<_FilterOption> qualityOpts,
+    List<_FilterOption> languageOpts,
+    List<_FilterOption> sourceOpts,
+    int matchedCount,
+  ) {
+    final activeAxes = _activeFilterAxes;
+    final hasAnyOptions = qualityOpts.isNotEmpty || languageOpts.isNotEmpty || sourceOpts.isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Filter Streams',
+                  style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.bold),
+                ),
+              ),
+              if (activeAxes > 0)
+                GestureDetector(
+                  onTap: _resetFilters,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text(
+                      'Reset',
+                      style: TextStyle(color: MobileTheme.accent, fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const Divider(height: 1, color: MobileTheme.borderSubtle),
+        Expanded(
+          child: hasAnyOptions
+              ? SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildFilterSection('Quality', qualityOpts, _selectedQualities),
+                      _buildFilterSection('Language', languageOpts, _selectedLanguages),
+                      _buildFilterSection('Source', sourceOpts, _selectedSources),
+                    ],
+                  ),
+                )
+              : const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Text(
+                      'No filter metadata available for these streams.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: MobileTheme.textSecondary, fontSize: 12.5),
+                    ),
+                  ),
+                ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+          child: SizedBox(
+            height: 40,
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: MobileTheme.accent,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () => setState(() => _filtersOpen = false),
+              child: Text(
+                'Show $matchedCount Stream${matchedCount == 1 ? '' : 's'}',
+                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final qualities = [
-      'All',
-      ...widget.streams.map((s) => s.quality.trim()).where((q) => q.isNotEmpty).toSet(),
-    ];
-    if (!qualities.contains(_selectedQuality)) _selectedQuality = 'All';
+    final qualityOpts = _collectOptions(
+      (s) => [s.quality],
+      normalizeLowerKey: false,
+      customSort: (a, b) {
+        final wCmp = _qualitySortWeight(b).compareTo(_qualitySortWeight(a));
+        return wCmp != 0 ? wCmp : a.compareTo(b);
+      },
+    );
+    final languageOpts = _collectOptions(
+      (s) => s.languages,
+      normalizeLowerKey: true,
+      labelBuilder: _formatLangLabel,
+    );
+    final sourceOpts = _collectOptions(
+      (s) => [s.provider],
+      normalizeLowerKey: true,
+    );
+
     final filtered = _filteredStreams;
+    final activeAxes = _activeFilterAxes;
     final hasMoreBatches = widget.onScrapeMore != null &&
         (widget.currentBatch < widget.totalBatches || widget.isScrapingMore);
     final busy = widget.isRefreshing || widget.isScrapingMore;
@@ -248,7 +501,7 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
                 ),
               ),
               const Spacer(),
-              if (hasMoreBatches)
+              if (hasMoreBatches) ...[
                 GestureDetector(
                   onTap: busy ? null : widget.onScrapeMore,
                   child: Container(
@@ -281,6 +534,47 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
                     ),
                   ),
                 ),
+                const SizedBox(width: 6),
+              ],
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  GestureDetector(
+                    onTap: () => setState(() => _filtersOpen = !_filtersOpen),
+                    child: Container(
+                      width: 34,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: (_filtersOpen || activeAxes > 0)
+                            ? MobileTheme.accent.withValues(alpha: 0.16)
+                            : MobileTheme.surface,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: (_filtersOpen || activeAxes > 0) ? MobileTheme.accent : MobileTheme.borderStrong,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.tune_rounded,
+                        size: 16,
+                        color: (_filtersOpen || activeAxes > 0) ? Colors.white : MobileTheme.textBody,
+                      ),
+                    ),
+                  ),
+                  if (activeAxes > 0)
+                    Positioned(
+                      top: -4,
+                      right: -4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: const BoxDecoration(color: MobileTheme.accent, shape: BoxShape.circle),
+                        child: Text(
+                          '$activeAxes',
+                          style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -289,7 +583,7 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
           child: Text(
             busy
                 ? widget.statusMessage
-                : '${widget.streams.length} streams${widget.totalBatches > 1 ? " · Batch ${widget.currentBatch}/${widget.totalBatches}" : ""}',
+                : '${activeAxes > 0 ? "${filtered.length} of ${widget.streams.length}" : "${widget.streams.length}"} streams${widget.totalBatches > 1 ? " · Batch ${widget.currentBatch}/${widget.totalBatches}" : ""}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -307,56 +601,39 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
               minHeight: 2,
             ),
           ),
-        if (qualities.length > 2) ...[
-          const SizedBox(height: 6),
-          SizedBox(
-            height: 32,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              itemCount: qualities.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 6),
-              itemBuilder: (_, idx) {
-                final q = qualities[idx];
-                final active = _selectedQuality == q;
-                return GestureDetector(
-                  onTap: () => setState(() => _selectedQuality = q),
-                  child: Container(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 11),
-                    decoration: BoxDecoration(
-                      color: active ? MobileTheme.accent : MobileTheme.surface,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
-                    ),
-                    child: Text(
-                      q,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: active ? Colors.white : MobileTheme.textSecondary,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Expanded(
-          child: filtered.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Text(
-                      busy ? widget.statusMessage : 'No streams match this quality.',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 12.5),
-                    ),
-                  ),
-                )
-              : ListView.separated(
+          child: _filtersOpen
+              ? _buildFilterPanel(qualityOpts, languageOpts, sourceOpts, filtered.length)
+              : filtered.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              busy ? widget.statusMessage : 'No streams match the active filters.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 12.5),
+                            ),
+                            if (!busy && activeAxes > 0) ...[
+                              const SizedBox(height: 10),
+                              OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: const BorderSide(color: MobileTheme.borderStrong),
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                ),
+                                onPressed: _resetFilters,
+                                child: const Text('Reset Filters', style: TextStyle(fontSize: 12)),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
                   itemCount: filtered.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 8),

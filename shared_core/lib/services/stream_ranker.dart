@@ -76,39 +76,166 @@ class StreamRanker {
     return 0.50;
   }
 
+  static bool _isManifestStream(StreamSource stream, String contentType) {
+    final lowUrl = stream.url.toLowerCase();
+    return lowUrl.contains('.m3u8') ||
+        lowUrl.contains('.mpd') ||
+        contentType.contains('mpegurl') ||
+        contentType.contains('dash+xml');
+  }
+
+  static StreamMetrics _failedMetrics(String reason, {int ttfbMs = 9999}) => StreamMetrics(
+        ttfbMs: ttfbMs,
+        throughputMbPerSec: 0.0,
+        estimatedBitrateMbPerSec: 0.0,
+        headroomRatio: 0.0,
+        isQualified: false,
+        bytesTransferred: 0,
+        explicitError: reason,
+      );
+
+  static String? _validatePayload(
+    StreamSource stream,
+    String contentType,
+    List<int> bytes, {
+    required bool isManifest,
+    required bool reachedEof,
+  }) {
+    if (contentType.contains('text/html')) return 'HTML Challenge';
+    if (contentType.contains('application/json')) return 'Error Payload';
+    if (!isManifest && contentType.contains('text/plain')) return 'Invalid Media';
+    if (bytes.isEmpty) return 'Empty Response';
+
+    final prefix = String.fromCharCodes(bytes.take(512)).replaceFirst('\uFEFF', '').trimLeft();
+    final lowPrefix = prefix.toLowerCase();
+    if (lowPrefix.startsWith('<!doctype') || lowPrefix.startsWith('<html')) return 'HTML Challenge';
+    if (lowPrefix.startsWith('{') || lowPrefix.startsWith('[')) return 'Error Payload';
+
+    if (isManifest) {
+      final lowUrl = stream.url.toLowerCase();
+      final isHls = lowUrl.contains('.m3u8') || contentType.contains('mpegurl') || !lowUrl.contains('.mpd');
+      if (isHls) {
+        if (!lowPrefix.contains('#extm3u')) return 'Invalid Playlist';
+        if (reachedEof) {
+          final body = String.fromCharCodes(bytes).toLowerCase();
+          final hasEntries = body.contains('#extinf') ||
+              body.contains('#ext-x-stream-inf') ||
+              body.split('\n').any((line) {
+                final t = line.trim();
+                return t.isNotEmpty && !t.startsWith('#');
+              });
+          if (!hasEntries) return 'Empty Playlist';
+        }
+      } else if (!lowPrefix.contains('<mpd')) {
+        return 'Invalid Manifest';
+      }
+    }
+    return null;
+  }
+
+  static Future<({List<int> bytes, bool reachedEof, Object? streamError})> _readSampleBytes(
+    http.StreamedResponse response,
+    int targetBytes,
+    Duration remainingTimeout,
+  ) async {
+    final bytes = <int>[];
+    var reachedEof = false;
+    Object? streamError;
+    final completer = Completer<void>();
+    late StreamSubscription<List<int>> sub;
+
+    sub = response.stream.listen(
+      (chunk) {
+        bytes.addAll(chunk);
+        if (bytes.length >= targetBytes && !completer.isCompleted) {
+          completer.complete();
+          unawaited(sub.cancel().catchError((_) {}));
+        }
+      },
+      onError: (e) {
+        streamError = e;
+        if (!completer.isCompleted) completer.complete();
+      },
+      onDone: () {
+        reachedEof = true;
+        if (!completer.isCompleted) completer.complete();
+      },
+      cancelOnError: true,
+    );
+
+    if (remainingTimeout > const Duration(milliseconds: 50)) {
+      await completer.future.timeout(remainingTimeout, onTimeout: () {
+        unawaited(sub.cancel().catchError((_) {}));
+      });
+    } else {
+      unawaited(sub.cancel().catchError((_) {}));
+    }
+
+    return (bytes: bytes, reachedEof: reachedEof, streamError: streamError);
+  }
+
   static Future<StreamSource> checkStreamHealth(
     StreamSource stream, {
     http.Client? client,
-    Duration timeout = const Duration(milliseconds: 900),
+    Duration timeout = const Duration(milliseconds: 2200),
   }) async {
     final httpClient = client ?? _sharedClient;
     try {
       final uri = Uri.tryParse(stream.url);
-      if (uri == null) return stream.copyWith(isFailed: true, failureReason: 'Invalid URL');
+      if (uri == null || !uri.hasScheme) return stream.copyWith(isFailed: true, failureReason: 'Invalid URL');
 
       final headers = Map<String, String>.from(stream.headers ?? {});
       if (!headers.containsKey('User-Agent')) {
         headers['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
       }
-      final isManifest = stream.url.contains('.m3u8') || stream.url.contains('.mpd');
-      if (!isManifest) headers['Range'] = 'bytes=0-1024';
+      final lowUrl = stream.url.toLowerCase();
+      final isManifestUrl = lowUrl.contains('.m3u8') || lowUrl.contains('.mpd');
+      if (!isManifestUrl) headers['Range'] = 'bytes=0-2047';
 
+      final stopwatch = Stopwatch()..start();
       final request = http.Request('GET', uri)..headers.addAll(headers);
       final streamedResponse = await httpClient.send(request).timeout(timeout);
       final status = streamedResponse.statusCode;
       final contentType = (streamedResponse.headers['content-type'] ?? '').toLowerCase();
-      unawaited(streamedResponse.stream.drain().catchError((_) {}));
+      final isManifest = _isManifestStream(stream, contentType);
 
       if (status >= 400 && status != 416) {
+        unawaited(streamedResponse.stream.drain().catchError((_) {}));
         return stream.copyWith(isFailed: true, failureReason: 'HTTP $status');
       }
       if (contentType.contains('text/html')) {
+        unawaited(streamedResponse.stream.drain().catchError((_) {}));
         return stream.copyWith(isFailed: true, failureReason: 'HTML Challenge');
+      }
+      if (contentType.contains('application/json')) {
+        unawaited(streamedResponse.stream.drain().catchError((_) {}));
+        return stream.copyWith(isFailed: true, failureReason: 'Error Payload');
+      }
+      if (!isManifest && contentType.contains('text/plain')) {
+        unawaited(streamedResponse.stream.drain().catchError((_) {}));
+        return stream.copyWith(isFailed: true, failureReason: 'Invalid Media');
+      }
+
+      final remaining = Duration(milliseconds: (timeout.inMilliseconds - stopwatch.elapsedMilliseconds).clamp(0, timeout.inMilliseconds));
+      final sample = await _readSampleBytes(streamedResponse, isManifest ? 4096 : 1024, remaining);
+      if (sample.streamError != null && sample.bytes.isEmpty) {
+        return stream.copyWith(isFailed: true, failureReason: 'Connection Dropped');
+      }
+
+      final payloadError = _validatePayload(
+        stream,
+        contentType,
+        sample.bytes,
+        isManifest: isManifest,
+        reachedEof: sample.reachedEof,
+      );
+      if (payloadError != null) {
+        final reason = payloadError == 'Empty Response' && remaining.inMilliseconds <= 50 ? 'Timed Out' : payloadError;
+        return stream.copyWith(isFailed: true, failureReason: reason);
       }
       return stream;
     } on TimeoutException {
-      // Do not count timeout as failed stream
-      return stream;
+      return stream.copyWith(isFailed: true, failureReason: 'Timed Out');
     } on http.ClientException {
       return stream.copyWith(isFailed: true, failureReason: 'Connection Dropped');
     } on SocketException {
@@ -116,7 +243,7 @@ class StreamRanker {
     } on HandshakeException {
       return stream.copyWith(isFailed: true, failureReason: 'SSL Error');
     } catch (_) {
-      return stream;
+      return stream.copyWith(isFailed: true, failureReason: 'Unreachable');
     }
   }
 
@@ -129,93 +256,73 @@ class StreamRanker {
     final httpClient = client ?? _sharedClient;
     try {
       final uri = Uri.tryParse(stream.url);
-      if (uri == null) return null;
+      if (uri == null || !uri.hasScheme) return _failedMetrics('Invalid URL');
 
       final headers = Map<String, String>.from(stream.headers ?? {});
       if (!headers.containsKey('User-Agent')) {
         headers['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
       }
 
-      final isManifest = stream.url.contains('.m3u8') || stream.url.contains('.mpd');
-      if (!isManifest) {
-        headers['Range'] = 'bytes=0-65535';
-      }
+      final lowUrl = stream.url.toLowerCase();
+      final isManifestUrl = lowUrl.contains('.m3u8') || lowUrl.contains('.mpd');
+      if (!isManifestUrl) headers['Range'] = 'bytes=0-65535';
 
       final request = http.Request('GET', uri)..headers.addAll(headers);
       final stopwatch = Stopwatch()..start();
 
       final streamedResponse = await httpClient.send(request).timeout(timeout);
       final ttfbMs = stopwatch.elapsedMilliseconds;
-
       final contentType = (streamedResponse.headers['content-type'] ?? '').toLowerCase();
+      final isManifest = _isManifestStream(stream, contentType);
+
+      if (streamedResponse.statusCode >= 400 && streamedResponse.statusCode != 416) {
+        unawaited(streamedResponse.stream.drain().catchError((_) {}));
+        return _failedMetrics('HTTP ${streamedResponse.statusCode}');
+      }
       if (contentType.contains('text/html')) {
         unawaited(streamedResponse.stream.drain().catchError((_) {}));
-        return const StreamMetrics(
-          ttfbMs: 9999,
-          throughputMbPerSec: 0.0,
-          estimatedBitrateMbPerSec: 0.0,
-          headroomRatio: 0.0,
-          isQualified: false,
-          bytesTransferred: 0,
-          explicitError: 'HTML Challenge',
-        );
+        return _failedMetrics('HTML Challenge');
       }
-
-      if (streamedResponse.statusCode >= 400 && streamedResponse.statusCode != 403 && streamedResponse.statusCode != 416) {
+      if (contentType.contains('application/json')) {
         unawaited(streamedResponse.stream.drain().catchError((_) {}));
-        return StreamMetrics(
-          ttfbMs: 9999,
-          throughputMbPerSec: 0.0,
-          estimatedBitrateMbPerSec: 0.0,
-          headroomRatio: 0.0,
-          isQualified: false,
-          bytesTransferred: 0,
-          explicitError: 'HTTP ${streamedResponse.statusCode}',
-        );
+        return _failedMetrics('Error Payload');
+      }
+      if (!isManifest && contentType.contains('text/plain')) {
+        unawaited(streamedResponse.stream.drain().catchError((_) {}));
+        return _failedMetrics('Invalid Media');
       }
 
       final targetBytes = isManifest ? 16384 : 65536;
-      final bytes = <int>[];
-      final completer = Completer<void>();
-      late StreamSubscription sub;
-      sub = streamedResponse.stream.listen(
-        (chunk) {
-          bytes.addAll(chunk);
-          if (bytes.length >= targetBytes && !completer.isCompleted) {
-            completer.complete();
-            sub.cancel();
-          }
-        },
-        onError: (e) {
-          if (!completer.isCompleted) completer.complete();
-        },
-        onDone: () {
-          if (!completer.isCompleted) completer.complete();
-        },
-        cancelOnError: true,
+      final remainingMs = timeout.inMilliseconds - stopwatch.elapsedMilliseconds;
+      final sample = await _readSampleBytes(
+        streamedResponse,
+        targetBytes,
+        Duration(milliseconds: remainingMs > 0 ? remainingMs : 0),
       );
-
-      final elapsed = stopwatch.elapsedMilliseconds;
-      final remainingMs = timeout.inMilliseconds - elapsed;
-      if (remainingMs > 50) {
-        await completer.future.timeout(Duration(milliseconds: remainingMs), onTimeout: () {
-          sub.cancel();
-        });
-      } else {
-        sub.cancel();
+      if (sample.streamError != null && sample.bytes.isEmpty) {
+        return _failedMetrics('Connection Dropped');
       }
 
-      if (bytes.isEmpty) {
-        return null;
+      final payloadError = _validatePayload(
+        stream,
+        contentType,
+        sample.bytes,
+        isManifest: isManifest,
+        reachedEof: sample.reachedEof,
+      );
+      if (payloadError != null) {
+        final reason = payloadError == 'Empty Response' && remainingMs <= 50 ? 'Timed Out' : payloadError;
+        return _failedMetrics(reason, ttfbMs: ttfbMs);
       }
 
+      final bytes = sample.bytes;
       final downloadDuration = (stopwatch.elapsedMilliseconds - ttfbMs) / 1000.0;
       final throughputMbPerSec = (bytes.length / (1024 * 1024)) / (downloadDuration > 0 ? downloadDuration : 0.001);
 
       final bitrate = estimateBitrateMbPerSec(stream, runtimeMinutes: runtimeMinutes);
       final headroom = bitrate > 0 ? throughputMbPerSec / bitrate : 1.0;
 
-      final isMkv = stream.url.toLowerCase().contains('.mkv');
+      final isMkv = lowUrl.contains('.mkv');
       final totalSize = stream.sizeBytes ?? parseSizeBytes('${stream.filename ?? ''} ${stream.formattedSize ?? ''}');
       final minHeadroom = (isMkv && (totalSize ?? 0) > 4 * 1024 * 1024 * 1024) ? 2.0 : 1.4;
 
@@ -229,28 +336,16 @@ class StreamRanker {
         isQualified: isQualified,
         bytesTransferred: bytes.length,
       );
+    } on TimeoutException {
+      return _failedMetrics('Timed Out');
     } on http.ClientException {
-      return const StreamMetrics(
-        ttfbMs: 9999,
-        throughputMbPerSec: 0.0,
-        estimatedBitrateMbPerSec: 0.0,
-        headroomRatio: 0.0,
-        isQualified: false,
-        bytesTransferred: 0,
-        explicitError: 'Connection Dropped',
-      );
+      return _failedMetrics('Connection Dropped');
     } on SocketException {
-      return const StreamMetrics(
-        ttfbMs: 9999,
-        throughputMbPerSec: 0.0,
-        estimatedBitrateMbPerSec: 0.0,
-        headroomRatio: 0.0,
-        isQualified: false,
-        bytesTransferred: 0,
-        explicitError: 'Connection Refused',
-      );
+      return _failedMetrics('Connection Refused');
+    } on HandshakeException {
+      return _failedMetrics('SSL Error');
     } catch (_) {
-      return null;
+      return _failedMetrics('Unreachable');
     }
   }
 
@@ -381,8 +476,8 @@ class StreamRanker {
     final probedList = <StreamSource>[];
     int probedCount = 0;
 
-    // Stage 2: Sliding Pool (concurrency 3) on healthy candidates
-    final poolCandidates = List<StreamSource>.from(healthy.isNotEmpty ? healthy : sortedCandidates);
+    // Stage 2: Sliding Pool (concurrency 3) on healthy candidates only
+    final poolCandidates = List<StreamSource>.from(healthy);
     final totalToProbe = poolCandidates.length < maxProbes ? poolCandidates.length : maxProbes;
     const poolConcurrency = 3;
     final activeProbes = <Future<void>>{};
@@ -413,29 +508,21 @@ class StreamRanker {
         );
         probedCount++;
 
-        if (metrics?.explicitError != null) {
-          failed.add(stream.copyWith(isFailed: true, failureReason: metrics!.explicitError));
+        if (metrics == null || metrics.explicitError != null || metrics.headroomRatio <= 0.0) {
+          failed.add(stream.copyWith(isFailed: true, failureReason: metrics?.explicitError ?? 'Stalled'));
           return;
         }
 
-        final headroom = metrics?.headroomRatio ?? 0.0;
+        final headroom = metrics.headroomRatio;
         final enriched = stream.copyWith(headroomRatio: headroom);
         probedList.add(enriched);
-        metricsMap[stream.url] = metrics ?? const StreamMetrics(
-          ttfbMs: 9999,
-          throughputMbPerSec: 0.0,
-          estimatedBitrateMbPerSec: 0.0,
-          headroomRatio: 0.0,
-          isQualified: false,
-          bytesTransferred: 0,
-        );
+        metricsMap[stream.url] = metrics;
 
-        final isQual = metrics != null && metrics.isQualified;
-        if (isQual && !qualified.any((q) => q.url == stream.url)) {
+        if (metrics.isQualified && !qualified.any((q) => q.url == stream.url)) {
           qualified.add(enriched);
         }
 
-        final msg = isQual
+        final msg = metrics.isQualified
             ? 'Stage 2/2: Qualified ${stream.provider.toUpperCase()} ${stream.quality} (${headroom.toStringAsFixed(1)}x)'
             : 'Stage 2/2: Probing speed ($probedCount/$totalToProbe) - $summary';
         onProgress?.call(msg, probedCount, qualified.length);
@@ -467,23 +554,27 @@ class StreamRanker {
         .toList()
       ..sort(compareBySpeed);
 
-    // 2. Unprobed healthy streams, sorted by quality
+    // 2. Unprobed Stage 1 healthy streams, sorted by quality
     final probedUrls = probedList.map((s) => s.url).toSet();
     final failedUrls = failed.map((f) => f.url).toSet();
-    final unprobed = (healthy.isNotEmpty ? healthy : sortedCandidates)
+    final unprobed = healthy
         .where((s) => !probedUrls.contains(s.url) && !failedUrls.contains(s.url))
         .toList()
       ..sort(compareBySpeed);
 
-    // 3. Stalled streams (probed but 0.0x throughput)
-    final stalled = probedList
-        .where((s) => !failed.any((f) => f.url == s.url) && (s.headroomRatio ?? 0.0) <= 0.0)
-        .toList()
-      ..sort(compareBySpeed);
+    final allActive = [...speedRankedProbed, ...unprobed];
+    if (allActive.isEmpty) {
+      return RankedStreamResult(
+        topStream: failed.first,
+        fallbackStreams: const [],
+        unprobedStreams: const [],
+        failedStreams: failed,
+        metrics: metricsMap,
+        hasQualifiedStreams: false,
+      );
+    }
 
-    final allActive = [...speedRankedProbed, ...unprobed, ...stalled];
-    final defaultCandidates = healthy.isNotEmpty ? healthy : sortedCandidates;
-    final top = allActive.isNotEmpty ? allActive.first : defaultCandidates.first;
+    final top = allActive.first;
     final remainingActive = allActive.where((s) => s.url != top.url).toList();
     final fallbacks = remainingActive.take(2).toList();
     final unprobedRemaining = remainingActive.skip(fallbacks.length).toList();
@@ -506,7 +597,7 @@ class StreamRanker {
   }) async {
     final pool = List<StreamSource>.from(unprobedStreams);
     StreamSource? bestCandidate;
-    double highestHeadroom = -1;
+    double highestHeadroom = 0.0;
 
     while (pool.isNotEmpty) {
       final candidate = pool.removeAt(0);
@@ -516,13 +607,13 @@ class StreamRanker {
         client: client,
         timeout: timeout,
       );
-      final headroom = metrics?.headroomRatio ?? 0.0;
-      final enriched = candidate.copyWith(headroomRatio: headroom);
-      if (metrics != null && metrics.isQualified) {
+      if (metrics == null || metrics.explicitError != null || metrics.headroomRatio <= 0.0) continue;
+      final enriched = candidate.copyWith(headroomRatio: metrics.headroomRatio);
+      if (metrics.isQualified) {
         return enriched;
       }
-      if (headroom > highestHeadroom) {
-        highestHeadroom = headroom;
+      if (metrics.headroomRatio > highestHeadroom) {
+        highestHeadroom = metrics.headroomRatio;
         bestCandidate = enriched;
       }
     }

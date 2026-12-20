@@ -13,7 +13,9 @@ import {
   Plus,
   Star,
   User,
+  X,
 } from 'lucide-react';
+import { tmdbSize } from '../lib/tmdbImage';
 import type {
   AdditionalMovieDetails,
   EpisodeProgressRecord,
@@ -62,7 +64,17 @@ export function DetailsPage() {
   const [loadingSeason, setLoadingSeason] = useState(false);
   const [seasonSheetOpen, setSeasonSheetOpen] = useState(false);
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
+  const [posterExpanded, setPosterExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!posterExpanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPosterExpanded(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [posterExpanded]);
 
   const isTv = mediaType === 'tv';
 
@@ -398,11 +410,18 @@ export function DetailsPage() {
             }`}
           >
             {movie.poster_path && (
-              <img
-                src={movie.poster_path}
-                alt={movie.title}
-                className="w-36 mx-auto sm:mx-0 sm:w-48 sm:row-span-2 aspect-[2/3] rounded-2xl object-cover border border-[#30323E] shadow-[0_12px_28px_rgba(0,0,0,0.85)] shrink-0 self-end"
-              />
+              <button
+                type="button"
+                onClick={() => setPosterExpanded(true)}
+                aria-label={`Expand ${movie.title} poster`}
+                className="w-36 mx-auto sm:mx-0 sm:w-48 sm:row-span-2 aspect-[2/3] rounded-2xl overflow-hidden border border-[#30323E] shadow-[0_12px_28px_rgba(0,0,0,0.85)] shrink-0 self-end cursor-zoom-in transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98]"
+              >
+                <img
+                  src={tmdbSize(movie.poster_path, 'w342')}
+                  alt={movie.title}
+                  className="h-full w-full object-cover"
+                />
+              </button>
             )}
 
             <div className="min-w-0 space-y-2 sm:space-y-3 text-center sm:text-left self-end">
@@ -728,6 +747,31 @@ export function DetailsPage() {
         )}
 
         {renderCastStrip(false)}
+        </div>
+      )}
+
+      {posterExpanded && movie.poster_path && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${movie.title} poster`}
+          onClick={() => setPosterExpanded(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-5 sm:p-8 backdrop-blur-sm animate-[fadeIn_160ms_ease-out]"
+        >
+          <button
+            type="button"
+            onClick={() => setPosterExpanded(false)}
+            aria-label="Close expanded poster"
+            className="fixed top-4 right-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-[#1C1D24]/90 text-white border border-[#30323E] hover:bg-[#252730] cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={tmdbSize(movie.poster_path, 'original')}
+            alt={movie.title}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[88dvh] max-w-[92vw] w-auto aspect-[2/3] rounded-2xl object-contain border border-[#30323E] shadow-[0_24px_64px_rgba(0,0,0,0.9)]"
+          />
         </div>
       )}
     </div>

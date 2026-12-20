@@ -5,7 +5,7 @@ import type { ActorSummary, DashboardId, DashboardResponse, MediaLibraryItem, Mo
 import { apiClient } from '../lib/apiClient';
 import { cacheMovieSummary } from '../lib/movieCache';
 import { storage, toMovieSummary, formatRemaining } from '../lib/storage';
-import { tmdbSrcSet } from '../lib/tmdbImage';
+import { tmdbSize, tmdbSrcSet } from '../lib/tmdbImage';
 import { MediaCard } from '../components/MediaCard';
 
 interface HeroBillboardProps {
@@ -19,6 +19,7 @@ const HeroBillboard = memo(function HeroBillboard({ heroPool, onPlay, onDetails 
   const [heroInteractTick, setHeroInteractTick] = useState(0);
   const [heroWatchlisted, setHeroWatchlisted] = useState(false);
   const heroTouchRef = useRef<{ x: number; y: number } | null>(null);
+  const heroSwipedRef = useRef(false);
 
   useEffect(() => {
     setHeroIndex(0);
@@ -56,6 +57,7 @@ const HeroBillboard = memo(function HeroBillboard({ heroPool, onPlay, onDetails 
   function handleHeroTouchStart(e: TouchEvent<HTMLDivElement>) {
     const t = e.touches[0];
     if (!t) return;
+    heroSwipedRef.current = false;
     heroTouchRef.current = { x: t.clientX, y: t.clientY };
   }
 
@@ -67,6 +69,7 @@ const HeroBillboard = memo(function HeroBillboard({ heroPool, onPlay, onDetails 
     const dx = t.clientX - start.x;
     const dy = t.clientY - start.y;
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      heroSwipedRef.current = true;
       stepHero(dx < 0 ? 1 : -1);
     }
   }
@@ -81,7 +84,15 @@ const HeroBillboard = memo(function HeroBillboard({ heroPool, onPlay, onDetails 
     <div
       onTouchStart={handleHeroTouchStart}
       onTouchEnd={handleHeroTouchEnd}
-      className="relative min-h-[244px] sm:min-h-[420px] lg:min-h-[470px] xl:min-h-[500px] rounded-2xl overflow-hidden bg-[#131418] border border-[#252730] flex flex-col justify-end p-4 sm:p-9 touch-pan-y select-none"
+      onClick={(e) => {
+        if (heroSwipedRef.current) {
+          heroSwipedRef.current = false;
+          return;
+        }
+        if ((e.target as HTMLElement).closest('button, a')) return;
+        onDetails(activeHero);
+      }}
+      className="relative min-h-[244px] sm:min-h-[420px] lg:min-h-[470px] xl:min-h-[500px] rounded-2xl overflow-hidden bg-[#131418] border border-[#252730] flex flex-col justify-end p-4 sm:p-9 touch-pan-y select-none cursor-pointer"
     >
       {activeHero.backdrop_path && (
         <img
@@ -404,7 +415,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
                       >
                         {(summary.backdrop_path || summary.poster_path) && (
                           <img
-                            src={summary.backdrop_path || summary.poster_path}
+                            src={tmdbSize(summary.backdrop_path || summary.poster_path, 'w300')}
                             alt={summary.title}
                             loading="lazy"
                             decoding="async"
@@ -459,7 +470,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
                     >
                       {(movie.backdrop_path || movie.poster_path) && (
                         <img
-                          src={movie.backdrop_path || movie.poster_path}
+                          src={tmdbSize(movie.backdrop_path || movie.poster_path, 'w300')}
                           alt={movie.title}
                           loading="lazy"
                           decoding="async"
