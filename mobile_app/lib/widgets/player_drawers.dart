@@ -1,0 +1,1115 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:media_kit/media_kit.dart' show AudioTrack;
+import 'package:shared_core/shared_core.dart' hide SubtitleTrack;
+import '../theme.dart';
+
+enum PlayerDrawerKind { none, episodes, sources, subtitles, audio }
+
+class PlayerDrawerShell extends StatelessWidget {
+  final String title;
+  final Widget? headerTrailing;
+  final VoidCallback onClose;
+  final Widget child;
+
+  const PlayerDrawerShell({
+    super.key,
+    required this.title,
+    this.headerTrailing,
+    required this.onClose,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final screenW = MediaQuery.sizeOf(context).width;
+    final drawerWidth = (screenW * 0.44).clamp(340.0, 420.0);
+
+    return Positioned.fill(
+      child: Stack(
+        children: [
+          GestureDetector(
+            onTap: onClose,
+            child: Container(color: Colors.black.withValues(alpha: 0.55)),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Material(
+              color: MobileTheme.rail,
+              child: Container(
+                width: drawerWidth,
+                height: double.infinity,
+                decoration: const BoxDecoration(
+                  color: MobileTheme.rail,
+                  border: Border(left: BorderSide(color: MobileTheme.borderSubtle)),
+                ),
+                child: SafeArea(
+                  left: false,
+                  top: false,
+                  bottom: false,
+                  child: Column(
+                    children: [
+                      Container(
+                        height: 48,
+                        padding: const EdgeInsets.only(left: 14, right: 6),
+                        decoration: const BoxDecoration(
+                          border: Border(bottom: BorderSide(color: MobileTheme.borderSubtle)),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            if (headerTrailing != null) headerTrailing!,
+                            IconButton(
+                              icon: const Icon(Icons.close_rounded, color: MobileTheme.textSecondary, size: 20),
+                              onPressed: onClose,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(child: child),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SourcesDrawerContent extends StatefulWidget {
+  final List<StreamSource> streams;
+  final String currentStreamUrl;
+  final bool isRefreshing;
+  final bool isScrapingMore;
+  final int currentBatch;
+  final int totalBatches;
+  final String statusMessage;
+  final ValueChanged<StreamSource> onSelectStream;
+  final VoidCallback onRefresh;
+  final VoidCallback? onScrapeMore;
+
+  const SourcesDrawerContent({
+    super.key,
+    required this.streams,
+    required this.currentStreamUrl,
+    required this.isRefreshing,
+    this.isScrapingMore = false,
+    this.currentBatch = 1,
+    this.totalBatches = 1,
+    required this.statusMessage,
+    required this.onSelectStream,
+    required this.onRefresh,
+    this.onScrapeMore,
+  });
+
+  @override
+  State<SourcesDrawerContent> createState() => _SourcesDrawerContentState();
+}
+
+class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
+  String _selectedQuality = 'All';
+  String? _copiedUrl;
+  Timer? _copiedTimer;
+
+  @override
+  void dispose() {
+    _copiedTimer?.cancel();
+    super.dispose();
+  }
+
+  void _copyUrl(String url) {
+    Clipboard.setData(ClipboardData(text: url));
+    _copiedTimer?.cancel();
+    setState(() => _copiedUrl = url);
+    _copiedTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copiedUrl = null);
+    });
+  }
+
+  Color _qualityColor(String q) {
+    final lower = q.toLowerCase();
+    if (lower.contains('4k') || lower.contains('2160') || lower.contains('uhd')) return const Color(0xFFF59E0B);
+    if (lower.contains('1080') || lower.contains('fhd')) return const Color(0xFF3B82F6);
+    if (lower.contains('720') || lower.contains('hd')) return const Color(0xFF10B981);
+    return MobileTheme.textSecondary;
+  }
+
+  List<StreamSource> get _filteredStreams {
+    if (_selectedQuality == 'All') return widget.streams;
+    return widget.streams
+        .where((s) => s.quality.toLowerCase().contains(_selectedQuality.toLowerCase()))
+        .toList();
+  }
+
+  Widget _pill(String text, {IconData? icon, Color? color}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: MobileTheme.surfaceElevated,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: MobileTheme.borderSubtle),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 11, color: color ?? MobileTheme.textSecondary),
+            const SizedBox(width: 3),
+          ],
+          Text(
+            text,
+            style: TextStyle(color: color ?? MobileTheme.textBody, fontSize: 10.5, fontWeight: FontWeight.w500),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final qualities = [
+      'All',
+      ...widget.streams.map((s) => s.quality.trim()).where((q) => q.isNotEmpty).toSet(),
+    ];
+    if (!qualities.contains(_selectedQuality)) _selectedQuality = 'All';
+    final filtered = _filteredStreams;
+    final hasMoreBatches = widget.onScrapeMore != null &&
+        (widget.currentBatch < widget.totalBatches || widget.isScrapingMore);
+    final busy = widget.isRefreshing || widget.isScrapingMore;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  busy
+                      ? widget.statusMessage
+                      : '${widget.streams.length} streams${widget.totalBatches > 1 ? " · Batch ${widget.currentBatch}/${widget.totalBatches}" : ""}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: busy ? MobileTheme.accent : MobileTheme.textSecondary,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: busy ? null : widget.onRefresh,
+                icon: Icon(
+                  Icons.refresh_rounded,
+                  size: 14,
+                  color: busy ? MobileTheme.textMuted : MobileTheme.accent,
+                ),
+                label: Text(
+                  widget.isRefreshing ? 'Refreshing…' : 'Refresh',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: busy ? MobileTheme.textMuted : MobileTheme.accent,
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: const Size(0, 30),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (busy)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12),
+            child: LinearProgressIndicator(
+              backgroundColor: MobileTheme.surfaceElevated,
+              color: MobileTheme.accent,
+              minHeight: 2,
+            ),
+          ),
+        if (qualities.length > 2) ...[
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 32,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              itemCount: qualities.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (_, idx) {
+                final q = qualities[idx];
+                final active = _selectedQuality == q;
+                return GestureDetector(
+                  onTap: () => setState(() => _selectedQuality = q),
+                  child: Container(
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 11),
+                    decoration: BoxDecoration(
+                      color: active ? MobileTheme.accent : MobileTheme.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
+                    ),
+                    child: Text(
+                      q,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: active ? Colors.white : MobileTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 6),
+        Expanded(
+          child: (filtered.isEmpty && !hasMoreBatches)
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(
+                      busy ? widget.statusMessage : 'No streams match this quality.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 12.5),
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+                  itemCount: filtered.length + (hasMoreBatches ? 1 : 0),
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (_, idx) {
+                    if (idx == filtered.length) {
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(11),
+                        onTap: widget.isScrapingMore ? null : widget.onScrapeMore,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: MobileTheme.surface,
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(color: MobileTheme.borderStrong),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (widget.isScrapingMore) ...[
+                                const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: MobileTheme.accent),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    widget.statusMessage,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: MobileTheme.textBody, fontSize: 12, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ] else ...[
+                                const Icon(Icons.layers_outlined, size: 16, color: MobileTheme.accent),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Scrape Next Batch (${widget.currentBatch + 1}/${widget.totalBatches})',
+                                  style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    final s = filtered[idx];
+                    final isCurrent = s.url == widget.currentStreamUrl;
+                    final qColor = _qualityColor(s.quality);
+                    final isCopied = _copiedUrl == s.url;
+
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(11),
+                      onTap: () => widget.onSelectStream(s),
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: isCurrent ? MobileTheme.accent.withValues(alpha: 0.14) : MobileTheme.surface,
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: isCurrent ? MobileTheme.accent : MobileTheme.borderSubtle),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                  decoration: BoxDecoration(
+                                    color: qColor.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(5),
+                                    border: Border.all(color: qColor.withValues(alpha: 0.4)),
+                                  ),
+                                  child: Text(
+                                    s.quality.isNotEmpty ? s.quality.toUpperCase() : 'STREAM',
+                                    style: TextStyle(color: qColor, fontWeight: FontWeight.bold, fontSize: 11),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                if (s.provider.isNotEmpty)
+                                  Flexible(
+                                    child: Text(
+                                      s.provider,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: MobileTheme.textPrimary,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                const Spacer(),
+                                if (isCurrent)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: MobileTheme.accent,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: const Text(
+                                      'Playing',
+                                      style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                    ),
+                                  )
+                                else
+                                  GestureDetector(
+                                    onTap: () => _copyUrl(s.url),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: MobileTheme.surfaceElevated,
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            isCopied ? Icons.check_rounded : Icons.copy_rounded,
+                                            size: 11,
+                                            color: isCopied ? MobileTheme.accent : MobileTheme.textSecondary,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            isCopied ? 'Copied' : 'Copy',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              color: isCopied ? MobileTheme.accent : MobileTheme.textSecondary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 5,
+                              runSpacing: 4,
+                              children: [
+                                if (s.formattedSize != null && s.formattedSize!.isNotEmpty)
+                                  _pill(s.formattedSize!, icon: Icons.folder_zip_outlined),
+                                if (s.headroomRatio != null && s.headroomRatio! > 0)
+                                  _pill(
+                                    '${s.headroomRatio!.toStringAsFixed(1)}x',
+                                    icon: Icons.speed_rounded,
+                                    color: s.headroomRatio! >= 1.4 ? const Color(0xFF10B981) : MobileTheme.textBody,
+                                  ),
+                                if (s.subtitles.isNotEmpty)
+                                  _pill('${s.subtitles.length} subs', icon: Icons.subtitles_outlined),
+                                ...s.languages.take(3).map((l) => _pill(l)),
+                              ],
+                            ),
+                            if (s.filename != null && s.filename!.isNotEmpty) ...[
+                              const SizedBox(height: 5),
+                              Text(
+                                s.filename!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: MobileTheme.textMuted, fontSize: 10.5),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class SubtitlesDrawerContent extends StatefulWidget {
+  final List<SubtitleTrackInfo> subtitles;
+  final SubtitleTrackInfo? selectedSubtitle;
+  final bool isLoading;
+  final double fontSize;
+  final double delaySeconds;
+  final VoidCallback onDisableSubtitles;
+  final ValueChanged<SubtitleTrackInfo> onSelectSubtitle;
+  final ValueChanged<double> onFontSizeChanged;
+  final ValueChanged<double> onDelayChanged;
+
+  const SubtitlesDrawerContent({
+    super.key,
+    required this.subtitles,
+    required this.selectedSubtitle,
+    required this.isLoading,
+    required this.fontSize,
+    required this.delaySeconds,
+    required this.onDisableSubtitles,
+    required this.onSelectSubtitle,
+    required this.onFontSizeChanged,
+    required this.onDelayChanged,
+  });
+
+  @override
+  State<SubtitlesDrawerContent> createState() => _SubtitlesDrawerContentState();
+}
+
+class _SubtitlesDrawerContentState extends State<SubtitlesDrawerContent> {
+  String _selectedLanguage = 'All';
+
+  static const Map<String, String> _displayLangNames = {
+    'en': 'English',
+    'eng': 'English',
+    'english': 'English',
+    'ta': 'Tamil',
+    'tam': 'Tamil',
+    'tamil': 'Tamil',
+    'hi': 'Hindi',
+    'hin': 'Hindi',
+    'hindi': 'Hindi',
+    'te': 'Telugu',
+    'tel': 'Telugu',
+    'telugu': 'Telugu',
+    'ml': 'Malayalam',
+    'mal': 'Malayalam',
+    'malayalam': 'Malayalam',
+    'kn': 'Kannada',
+    'kan': 'Kannada',
+    'kannada': 'Kannada',
+    'ja': 'Japanese',
+    'jpn': 'Japanese',
+    'japanese': 'Japanese',
+    'ko': 'Korean',
+    'kor': 'Korean',
+    'korean': 'Korean',
+    'es': 'Spanish',
+    'spa': 'Spanish',
+    'spanish': 'Spanish',
+    'fr': 'French',
+    'fre': 'French',
+    'fra': 'French',
+    'french': 'French',
+    'de': 'German',
+    'ger': 'German',
+    'deu': 'German',
+    'german': 'German',
+    'ar': 'Arabic',
+    'ara': 'Arabic',
+    'arabic': 'Arabic',
+    'pt': 'Portuguese',
+    'por': 'Portuguese',
+    'portuguese': 'Portuguese',
+    'zh': 'Chinese',
+    'chi': 'Chinese',
+    'zho': 'Chinese',
+    'chinese': 'Chinese',
+    'id': 'Indonesian',
+    'ind': 'Indonesian',
+    'indonesian': 'Indonesian',
+    'und': 'Unknown',
+  };
+
+  String _readableLang(String raw) {
+    final clean = raw.trim();
+    if (clean.isEmpty) return 'Unknown';
+    final lower = clean.toLowerCase();
+    final primary = lower.split(RegExp(r'[-_\s(/]+')).first;
+    final mapped = _displayLangNames[lower] ?? _displayLangNames[primary];
+    if (mapped != null) return mapped;
+    return clean.length <= 4 ? clean.toUpperCase() : clean[0].toUpperCase() + clean.substring(1);
+  }
+
+  bool _isSameTrack(SubtitleTrackInfo? a, SubtitleTrackInfo b) {
+    if (a == null) return false;
+    if (a.isExternal != b.isExternal || a.isFromStream != b.isFromStream) return false;
+    if (a.isExternal) return a.url == b.url;
+    if (a.id != null || b.id != null) return a.id == b.id;
+    return a.name == b.name && a.language == b.language;
+  }
+
+  Widget _groupHeader(String label) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 6),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: MobileTheme.textSecondary,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+
+  Widget _trackTile(SubtitleTrackInfo sub, String sourceLabel) {
+    final active = _isSameTrack(widget.selectedSubtitle, sub);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => widget.onSelectSubtitle(sub),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+          decoration: BoxDecoration(
+            color: active ? MobileTheme.accent.withValues(alpha: 0.14) : MobileTheme.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      sub.name.isNotEmpty ? sub.name : _readableLang(sub.language),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: active ? FontWeight.bold : FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${_readableLang(sub.language)} · $sourceLabel',
+                      style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              if (active) ...[
+                const SizedBox(width: 8),
+                const Icon(Icons.check_rounded, color: MobileTheme.accent, size: 17),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _stepperBtn(IconData icon, {VoidCallback? onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 34,
+        height: 30,
+        decoration: BoxDecoration(
+          color: MobileTheme.surfaceElevated,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: MobileTheme.borderSubtle),
+        ),
+        child: Icon(
+          icon,
+          size: 16,
+          color: onTap != null ? Colors.white : MobileTheme.textMuted.withValues(alpha: 0.4),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final langCounts = <String, int>{};
+    for (final s in widget.subtitles) {
+      final lang = _readableLang(s.language);
+      langCounts[lang] = (langCounts[lang] ?? 0) + 1;
+    }
+    final langKeys = ['All', ...langCounts.keys];
+    if (!langKeys.contains(_selectedLanguage)) _selectedLanguage = 'All';
+
+    final filtered = _selectedLanguage == 'All'
+        ? widget.subtitles
+        : widget.subtitles.where((s) => _readableLang(s.language) == _selectedLanguage).toList();
+
+    final streamTracks = filtered.where((s) => s.isFromStream).toList();
+    final embeddedTracks = filtered.where((s) => s.isEmbedded).toList();
+    final openSubTracks = filtered.where((s) => s.isExternal && !s.isFromStream).toList();
+    final isOff = widget.selectedSubtitle == null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: widget.onDisableSubtitles,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: isOff ? MobileTheme.accent.withValues(alpha: 0.14) : MobileTheme.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: isOff ? MobileTheme.accent : MobileTheme.borderSubtle),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.subtitles_off_outlined, size: 17, color: MobileTheme.textBody),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Off (No Subtitles)',
+                      style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (widget.isLoading)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 8),
+                      child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: MobileTheme.accent),
+                      ),
+                    ),
+                  if (isOff) const Icon(Icons.check_rounded, color: MobileTheme.accent, size: 17),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (langKeys.length > 2) ...[
+          SizedBox(
+            height: 32,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              itemCount: langKeys.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (_, idx) {
+                final lang = langKeys[idx];
+                final active = _selectedLanguage == lang;
+                final count = lang == 'All' ? widget.subtitles.length : langCounts[lang]!;
+                return GestureDetector(
+                  onTap: () => setState(() => _selectedLanguage = lang),
+                  child: Container(
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: active ? MobileTheme.accent : MobileTheme.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
+                    ),
+                    child: Text(
+                      '$lang ($count)',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: active ? Colors.white : MobileTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 4),
+        ],
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: Text(
+                    widget.isLoading ? 'Loading subtitles…' : 'No subtitles found.',
+                    style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 12.5),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  children: [
+                    if (streamTracks.isNotEmpty) ...[
+                      _groupHeader('Stream Subtitles (${streamTracks.length})'),
+                      ...streamTracks.map((t) => _trackTile(t, t.source ?? 'Stream')),
+                    ],
+                    if (embeddedTracks.isNotEmpty) ...[
+                      _groupHeader('Embedded Tracks (${embeddedTracks.length})'),
+                      ...embeddedTracks.map((t) => _trackTile(t, 'Embedded')),
+                    ],
+                    if (openSubTracks.isNotEmpty) ...[
+                      _groupHeader('OpenSubtitles (${openSubTracks.length})'),
+                      ...openSubTracks.map((t) => _trackTile(t, 'OpenSubtitles')),
+                    ],
+                  ],
+                ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: const BoxDecoration(
+            color: MobileTheme.background,
+            border: Border(top: BorderSide(color: MobileTheme.borderSubtle)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Text('Size', style: TextStyle(color: MobileTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
+                  const Spacer(),
+                  _stepperBtn(
+                    Icons.remove_rounded,
+                    onTap: widget.fontSize > 14.0
+                        ? () => widget.onFontSizeChanged((widget.fontSize - 2.0).clamp(14.0, 48.0))
+                        : null,
+                  ),
+                  SizedBox(
+                    width: 58,
+                    child: Text(
+                      '${widget.fontSize.toInt()} px',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  _stepperBtn(
+                    Icons.add_rounded,
+                    onTap: widget.fontSize < 48.0
+                        ? () => widget.onFontSizeChanged((widget.fontSize + 2.0).clamp(14.0, 48.0))
+                        : null,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Text('Sync', style: TextStyle(color: MobileTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
+                  const Spacer(),
+                  _stepperBtn(
+                    Icons.remove_rounded,
+                    onTap: widget.delaySeconds > -10.0
+                        ? () {
+                            final next = double.parse((widget.delaySeconds - 0.5).clamp(-10.0, 10.0).toStringAsFixed(1));
+                            widget.onDelayChanged(next);
+                          }
+                        : null,
+                  ),
+                  GestureDetector(
+                    onTap: widget.delaySeconds != 0.0 ? () => widget.onDelayChanged(0.0) : null,
+                    child: SizedBox(
+                      width: 58,
+                      child: Text(
+                        '${widget.delaySeconds > 0 ? "+" : ""}${widget.delaySeconds.toStringAsFixed(1)}s',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: widget.delaySeconds != 0.0 ? MobileTheme.accent : Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  _stepperBtn(
+                    Icons.add_rounded,
+                    onTap: widget.delaySeconds < 10.0
+                        ? () {
+                            final next = double.parse((widget.delaySeconds + 0.5).clamp(-10.0, 10.0).toStringAsFixed(1));
+                            widget.onDelayChanged(next);
+                          }
+                        : null,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class AudioDrawerContent extends StatelessWidget {
+  final List<AudioTrack> tracks;
+  final String selectedTrackId;
+  final ValueChanged<AudioTrack> onSelectTrack;
+
+  const AudioDrawerContent({
+    super.key,
+    required this.tracks,
+    required this.selectedTrackId,
+    required this.onSelectTrack,
+  });
+
+  String _trackTitle(AudioTrack t) {
+    if (t.id == 'auto') return 'Auto (Default)';
+    if (t.id == 'no') return 'Mute (No Audio)';
+    if (t.title != null && t.title!.trim().isNotEmpty) return t.title!.trim();
+    if (t.language != null && t.language!.trim().isNotEmpty) return t.language!.trim().toUpperCase();
+    return 'Audio Track ${t.id}';
+  }
+
+  String _trackSubtitle(AudioTrack t) {
+    if (t.id == 'auto') return 'Let player choose best track';
+    if (t.id == 'no') return 'Disable audio output';
+    final parts = <String>[];
+    if (t.language != null && t.language!.trim().isNotEmpty) parts.add(t.language!.trim().toUpperCase());
+    if (t.codec != null && t.codec!.trim().isNotEmpty) parts.add(t.codec!.trim().toUpperCase());
+    if (t.channels != null && t.channels!.trim().isNotEmpty) parts.add('${t.channels} ch');
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sorted = [
+      ...tracks.where((t) => t.id == 'auto'),
+      ...tracks.where((t) => t.id != 'auto' && t.id != 'no'),
+      ...tracks.where((t) => t.id == 'no'),
+    ];
+
+    if (sorted.isEmpty) {
+      return const Center(
+        child: Text('No audio tracks exposed by stream.', style: TextStyle(color: MobileTheme.textSecondary, fontSize: 12.5)),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.all(12),
+      itemCount: sorted.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (_, idx) {
+        final t = sorted[idx];
+        final active = t.id == selectedTrackId;
+        final subtitle = _trackSubtitle(t);
+
+        return InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => onSelectTrack(t),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: active ? MobileTheme.accent.withValues(alpha: 0.14) : MobileTheme.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  t.id == 'no' ? Icons.volume_off_rounded : Icons.audiotrack_rounded,
+                  size: 18,
+                  color: active ? MobileTheme.accent : MobileTheme.textSecondary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _trackTitle(t),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: active ? FontWeight.bold : FontWeight.w500,
+                        ),
+                      ),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 11),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (active) ...[
+                  const SizedBox(width: 8),
+                  const Icon(Icons.check_rounded, color: MobileTheme.accent, size: 17),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class EpisodesDrawerContent extends StatelessWidget {
+  final List<SeasonSummary> seasons;
+  final int selectedSeasonNum;
+  final TvSeason? seasonData;
+  final bool isLoading;
+  final int? currentSeason;
+  final int? currentEpisode;
+  final Map<String, EpisodeProgressRecord> episodeProgress;
+  final ValueChanged<int> onSeasonChanged;
+  final ValueChanged<TvEpisode> onSelectEpisode;
+
+  const EpisodesDrawerContent({
+    super.key,
+    required this.seasons,
+    required this.selectedSeasonNum,
+    required this.seasonData,
+    required this.isLoading,
+    required this.currentSeason,
+    required this.currentEpisode,
+    required this.episodeProgress,
+    required this.onSeasonChanged,
+    required this.onSelectEpisode,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        if (seasons.length > 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+            child: Container(
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: MobileTheme.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: MobileTheme.borderSubtle),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<int>(
+                  value: seasons.any((s) => s.seasonNumber == selectedSeasonNum)
+                      ? selectedSeasonNum
+                      : seasons.first.seasonNumber,
+                  isExpanded: true,
+                  dropdownColor: MobileTheme.surfaceElevated,
+                  style: const TextStyle(
+                    fontFamily: MobileTheme.fontFamily,
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  items: seasons
+                      .map((s) => DropdownMenuItem(
+                            value: s.seasonNumber,
+                            child: Text(s.name.isNotEmpty ? s.name : 'Season ${s.seasonNumber}', overflow: TextOverflow.ellipsis),
+                          ))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) onSeasonChanged(val);
+                  },
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: isLoading
+              ? const Center(child: CircularProgressIndicator(color: MobileTheme.accent))
+              : seasonData == null || seasonData!.episodes.isEmpty
+                  ? const Center(
+                      child: Text('No episodes available', style: TextStyle(color: MobileTheme.textSecondary, fontSize: 13)),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(12),
+                      itemCount: seasonData!.episodes.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (_, idx) {
+                        final ep = seasonData!.episodes[idx];
+                        final active = currentSeason == selectedSeasonNum && currentEpisode == ep.episodeNumber;
+                        final prog = episodeProgress['$selectedSeasonNum:${ep.episodeNumber}'];
+                        final watched = prog?.isCompleted == true;
+                        final ratio = (!watched && prog != null && prog.durationMs > 0)
+                            ? (prog.positionMs / prog.durationMs).clamp(0.0, 1.0)
+                            : 0.0;
+
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: ep.isUpcoming ? null : () => onSelectEpisode(ep),
+                          child: Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: active ? MobileTheme.accent.withValues(alpha: 0.14) : MobileTheme.surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Text('E${ep.episodeNumber}', style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 11.5, fontWeight: FontWeight.bold)),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              ep.name.isNotEmpty ? ep.name : 'Episode ${ep.episodeNumber}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (ratio > 0) ...[
+                                        const SizedBox(height: 6),
+                                        LinearProgressIndicator(
+                                          value: ratio,
+                                          minHeight: 2.5,
+                                          backgroundColor: MobileTheme.borderSubtle,
+                                          color: MobileTheme.accent,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                if (watched)
+                                  const Icon(Icons.check_circle_rounded, color: MobileTheme.accent, size: 16)
+                                else if (active)
+                                  const Icon(Icons.play_arrow_rounded, color: MobileTheme.accent, size: 18)
+                                else if (ep.isUpcoming)
+                                  const Text('Soon', style: TextStyle(color: Colors.amber, fontSize: 11)),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+        ),
+      ],
+    );
+  }
+}

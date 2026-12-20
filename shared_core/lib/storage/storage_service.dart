@@ -5,9 +5,22 @@ import '../models/continue_watching_entry.dart';
 import '../models/library_history_item.dart';
 import '../models/movie_details.dart';
 import '../models/movie_summary.dart';
+import '../models/subtitle_track.dart';
 import '../models/trakt_list_summary.dart';
 import '../models/tv_season.dart';
 import 'library_database.dart';
+
+class SavedSubtitlePreference {
+  final SubtitleTrack? track;
+  final bool isOff;
+  final double delaySeconds;
+
+  const SavedSubtitlePreference({
+    this.track,
+    this.isOff = false,
+    this.delaySeconds = 0.0,
+  });
+}
 
 class StorageService {
   static final StorageService instance = StorageService();
@@ -1565,9 +1578,9 @@ class StorageService {
     }
   }
 
-  // --- SUBTITLES & CONFIG (PREFS) ---
+  // --- SUBTITLES & CONFIG (PREFS + LOCAL LIBRARY DB) ---
 
-  Future<double> getSubtitleFontSize({double defaultSize = 20.0}) async {
+  Future<double> getSubtitleFontSize({double defaultSize = 22.0}) async {
     final prefs = await _instance;
     return prefs.getDouble(_subtitleFontSizeKey) ?? defaultSize;
   }
@@ -1577,31 +1590,178 @@ class StorageService {
     await prefs.setDouble(_subtitleFontSizeKey, size);
   }
 
-  Future<double> getSubtitleDelay(
+  Future<SavedSubtitlePreference> getSavedSubtitlePreference(
     String imdbId, {
+    int? tmdbId,
     String mediaType = 'movie',
     int? season,
     int? episode,
   }) async {
-    final prefs = await _instance;
-    final key = mediaType == 'tv' && season != null && episode != null
-        ? 'sub_delay_${imdbId}_s${season}e$episode'
-        : 'sub_delay_$imdbId';
-    return prefs.getDouble(key) ?? 0.0;
+    final db = await _db;
+    final prefKey = LibraryDatabase.buildSubtitlePrefKey(
+      mediaType,
+      imdbId,
+      tmdbId,
+      season: season,
+      episode: episode,
+    );
+    final rows = await db.query(
+      'subtitle_preferences',
+      where: 'pref_key = ?',
+      whereArgs: [prefKey],
+      limit: 1,
+    );
+    if (rows.isNotEmpty) {
+      final row = rows.first;
+      final url = (row['track_url'] as String?)?.trim() ?? '';
+      final isOff = ((row['is_off'] as num?)?.toInt() ?? 0) == 1;
+      final delay = (row['delay_seconds'] as num?)?.toDouble() ?? 0.0;
+      SubtitleTrack? track;
+      if (url.isNotEmpty) {
+        track = SubtitleTrack(
+          name: (row['track_name'] as String?)?.isNotEmpty == true
+              ? row['track_name'] as String
+              : 'Saved Subtitle',
+          language: (row['track_language'] as String?) ?? 'und',
+          url: url,
+          source: row['track_source'] as String?,
+          format: SubtitleTrack.inferFormat(url),
+        );
+      }
+      return SavedSubtitlePreference(track: track, isOff: isOff, delaySeconds: delay);
+    }
+
+    if (imdbId.isNotEmpty) {
+      final prefs = await _instance;
+      final legacyKey = mediaType == 'tv' && season != null && episode != null
+          ? 'sub_delay_${imdbId}_s${season}e$episode'
+          : 'sub_delay_$imdbId';
+      final legacyDelay = prefs.getDouble(legacyKey);
+      if (legacyDelay != null && legacyDelay != 0.0) {
+        await setSubtitleDelay(
+          imdbId,
+          legacyDelay,
+          tmdbId: tmdbId,
+          mediaType: mediaType,
+          season: season,
+          episode: episode,
+        );
+        return SavedSubtitlePreference(delaySeconds: legacyDelay);
+      }
+    }
+
+    return const SavedSubtitlePreference();
+  }
+
+  Future<void> setSavedSubtitleSelection(
+    String imdbId, {
+    int? tmdbId,
+    String mediaType = 'movie',
+    int? season,
+    int? episode,
+    SubtitleTrack? track,
+    bool isOff = false,
+  }) async {
+    if (imdbId.isEmpty && (tmdbId == null || tmdbId <= 0)) return;
+    final persistTrack = (track != null && track.isExternal && !track.isFromStream) ? track : null;
+    final db = await _db;
+    final mediaKey = LibraryDatabase.buildMediaKey(mediaType, imdbId, tmdbId);
+    final prefKey = LibraryDatabase.buildSubtitlePrefKey(
+      mediaType,
+      imdbId,
+      tmdbId,
+      season: season,
+      episode: episode,
+    );
+    final existing = await db.query(
+      'subtitle_preferences',
+      columns: ['delay_seconds'],
+      where: 'pref_key = ?',
+      whereArgs: [prefKey],
+      limit: 1,
+    );
+    final existingDelay = existing.isNotEmpty
+        ? ((existing.first['delay_seconds'] as num?)?.toDouble() ?? 0.0)
+        : 0.0;
+
+    await db.insert(
+      'subtitle_preferences',
+      {
+        'pref_key': prefKey,
+        'media_key': mediaKey,
+        'season': mediaType == 'tv' ? season : null,
+        'episode': mediaType == 'tv' ? episode : null,
+        'track_url': persistTrack?.url,
+        'track_name': persistTrack?.name,
+        'track_language': persistTrack?.language,
+        'track_source': persistTrack?.source,
+        'is_off': isOff ? 1 : 0,
+        'delay_seconds': existingDelay,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<double> getSubtitleDelay(
+    String imdbId, {
+    int? tmdbId,
+    String mediaType = 'movie',
+    int? season,
+    int? episode,
+  }) async {
+    final pref = await getSavedSubtitlePreference(
+      imdbId,
+      tmdbId: tmdbId,
+      mediaType: mediaType,
+      season: season,
+      episode: episode,
+    );
+    return pref.delaySeconds;
   }
 
   Future<void> setSubtitleDelay(
     String imdbId,
     double delay, {
+    int? tmdbId,
     String mediaType = 'movie',
     int? season,
     int? episode,
   }) async {
-    final prefs = await _instance;
-    final key = mediaType == 'tv' && season != null && episode != null
-        ? 'sub_delay_${imdbId}_s${season}e$episode'
-        : 'sub_delay_$imdbId';
-    await prefs.setDouble(key, delay);
+    if (imdbId.isEmpty && (tmdbId == null || tmdbId <= 0)) return;
+    final db = await _db;
+    final mediaKey = LibraryDatabase.buildMediaKey(mediaType, imdbId, tmdbId);
+    final prefKey = LibraryDatabase.buildSubtitlePrefKey(
+      mediaType,
+      imdbId,
+      tmdbId,
+      season: season,
+      episode: episode,
+    );
+    final existing = await db.query(
+      'subtitle_preferences',
+      where: 'pref_key = ?',
+      whereArgs: [prefKey],
+      limit: 1,
+    );
+    final row = existing.isNotEmpty ? existing.first : null;
+    await db.insert(
+      'subtitle_preferences',
+      {
+        'pref_key': prefKey,
+        'media_key': mediaKey,
+        'season': mediaType == 'tv' ? season : null,
+        'episode': mediaType == 'tv' ? episode : null,
+        'track_url': row?['track_url'],
+        'track_name': row?['track_name'],
+        'track_language': row?['track_language'],
+        'track_source': row?['track_source'],
+        'is_off': row?['is_off'] ?? 0,
+        'delay_seconds': delay,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   // --- API BASE URL ---

@@ -8,7 +8,7 @@ import '../models/trakt_list_summary.dart';
 
 class LibraryDatabase {
   static const String dbFileName = 'ezmv_library.db';
-  static const int dbVersion = 1;
+  static const int dbVersion = 2;
   static const String _migratedFlagKey = 'sqlite_library_migrated_v1';
 
   Database? _db;
@@ -19,6 +19,38 @@ class LibraryDatabase {
     if (imdbId.isNotEmpty) return '$normType:imdb:$imdbId';
     if (tmdbId != null && tmdbId > 0) return '$normType:tmdb:$tmdbId';
     return '$normType:unknown';
+  }
+
+  static String buildSubtitlePrefKey(
+    String mediaType,
+    String imdbId,
+    int? tmdbId, {
+    int? season,
+    int? episode,
+  }) {
+    final mediaKey = buildMediaKey(mediaType, imdbId, tmdbId);
+    if (mediaType == 'tv' && season != null && episode != null) {
+      return '${mediaKey}_s${season}_e$episode';
+    }
+    return mediaKey;
+  }
+
+  Future<void> _createSubtitlePreferencesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS subtitle_preferences (
+        pref_key TEXT PRIMARY KEY,
+        media_key TEXT NOT NULL,
+        season INTEGER,
+        episode INTEGER,
+        track_url TEXT,
+        track_name TEXT,
+        track_language TEXT,
+        track_source TEXT,
+        is_off INTEGER NOT NULL DEFAULT 0,
+        delay_seconds REAL NOT NULL DEFAULT 0.0,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
   }
 
   Future<Database> open({required SharedPreferences prefs}) async {
@@ -114,6 +146,11 @@ class LibraryDatabase {
             added_at INTEGER NOT NULL
           )
         ''');
+
+        await _createSubtitlePreferencesTable(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) await _createSubtitlePreferencesTable(db);
       },
     );
 

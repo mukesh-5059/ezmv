@@ -781,10 +781,19 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
             (map['headers'] as Map).forEach((k, v) => headers[k.toString()] = v.toString());
           }
 
-          final languages = (map['languages'] is List)
-              ? (map['languages'] as List).map((l) => l.toString()).toList()
+          final rawLangs = (map['languages'] is List)
+              ? (map['languages'] as List).map((l) => l.toString()).where((l) => l.trim().isNotEmpty).toList()
               : <String>[];
+          final metaText = '${map['filename'] ?? ''} ${map['title'] ?? ''} ${map['name'] ?? ''}'.trim();
+          final languages = rawLangs.isNotEmpty
+              ? rawLangs
+              : StreamPriorityCalculator.parseLanguages(
+                  metaText,
+                  defaultLanguage: target.defaultLanguage ?? target.originalLanguage,
+                );
           final subtitles = SubtitleTrack.parseScraperList(map['subtitles'], source: extractorId);
+          final filenameRaw = (map['filename'] ?? map['title'] ?? map['name'])?.toString().trim();
+          final filename = (filenameRaw != null && filenameRaw.isNotEmpty) ? filenameRaw : null;
 
           int? sizeBytes;
           if (map['sizeBytes'] is num) {
@@ -795,6 +804,10 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
             final rawSizeStr = map['size']?.toString() ?? map['title']?.toString() ?? map['name']?.toString();
             sizeBytes = StreamRanker.parseSizeBytes(rawSizeStr);
           }
+
+          final formattedSize = map['formattedSize']?.toString().trim().isNotEmpty == true
+              ? map['formattedSize'].toString().trim()
+              : StreamPriorityCalculator.formatSizeBytes(sizeBytes);
 
           final priority = StreamPriorityCalculator.calculatePriority(
             provider: extractorId,
@@ -812,6 +825,8 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
           out.add(StreamSource(
             url: url,
             quality: quality,
+            filename: filename,
+            formattedSize: formattedSize,
             provider: extractorId,
             headers: headers,
             priority: priority,
@@ -1042,7 +1057,28 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
       );
 
       if (fallbackStreams.isNotEmpty) {
-        return fallbackStreams;
+        final prefAudio = await AppSettingsService.instance.getPreferredAudioLanguage();
+        final prefQuality = await AppSettingsService.instance.getPreferredQuality();
+        final prefSize = await AppSettingsService.instance.getFileSizePreference();
+        final prioAudio = await AppSettingsService.instance.getPrioritizePreferredAudio();
+
+        return fallbackStreams.map((s) {
+          final rescoredPriority = StreamPriorityCalculator.calculatePriority(
+            provider: s.provider,
+            quality: s.quality,
+            languages: s.languages.isNotEmpty ? s.languages : null,
+            defaultLanguage: target.defaultLanguage,
+            originalLanguage: target.originalLanguage,
+            host: s.host,
+            sizeBytes: s.sizeBytes ?? StreamRanker.parseSizeBytes('${s.filename ?? ''} ${s.formattedSize ?? ''}'),
+            preferredAudioLanguage: prefAudio,
+            preferredQuality: prefQuality.name,
+            fileSizeTarget: prefSize.name,
+            prioritizeAudio: prioAudio,
+          );
+          return s.copyWith(priority: rescoredPriority);
+        }).toList()
+          ..sort(StreamRanker.compareBySpeed);
       }
     } catch (err) {
       if (allCollectedStreams.isEmpty) rethrow;

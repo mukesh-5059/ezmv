@@ -81,6 +81,30 @@ class StreamPriorityCalculator {
     return languageMap[clean] ?? (clean[0].toUpperCase() + clean.substring(1));
   }
 
+  static bool matchesAudioLanguage(
+    String preferredLanguage, {
+    String? trackLanguage,
+    String? trackTitle,
+  }) {
+    final prefClean = preferredLanguage.trim().toLowerCase();
+    if (prefClean.isEmpty) return false;
+    final normPref = normalizeLanguage(preferredLanguage)?.toLowerCase() ?? prefClean;
+
+    final lang = trackLanguage?.trim().toLowerCase() ?? '';
+    final normTrack = lang.isNotEmpty ? normalizeLanguage(lang)?.toLowerCase() : null;
+    if (normTrack != null && normTrack == normPref) return true;
+    if (lang.isNotEmpty &&
+        (lang == prefClean ||
+            (prefClean.length >= 3 && lang == prefClean.substring(0, 3)) ||
+            (prefClean.length >= 2 && lang == prefClean.substring(0, 2)))) {
+      return true;
+    }
+
+    final title = trackTitle?.trim().toLowerCase() ?? '';
+    if (title.isEmpty) return false;
+    return title.contains(prefClean) || title.contains(normPref);
+  }
+
   static bool isIndianLanguage(String? langOrCode) {
     if (langOrCode == null) return false;
     final norm = normalizeLanguage(langOrCode);
@@ -220,23 +244,28 @@ class StreamPriorityCalculator {
     }
 
     final qLow = quality.toLowerCase();
+    final is4k = qLow.contains('4k') || qLow.contains('2160') || qLow.contains('uhd');
+    final is1080 = qLow.contains('1080') || qLow.contains('fhd');
+    final is720 = qLow.contains('720') || (!is4k && !is1080 && RegExp(r'\bhd\b').hasMatch(qLow));
+    final is480 = qLow.contains('480') || RegExp(r'\bsd\b').hasMatch(qLow);
+
     if (preferredQuality != null && preferredQuality != 'auto') {
       final pqLow = preferredQuality.toLowerCase();
       if (pqLow.contains('4k') || pqLow.contains('uhd')) {
-        if (qLow.contains('4k') || qLow.contains('2160') || qLow.contains('uhd')) score -= 25;
+        if (is4k) score -= 25;
       } else if (pqLow.contains('1080') || pqLow.contains('fhd')) {
-        if (qLow.contains('1080') || qLow.contains('fhd')) score -= 25;
-      } else if (pqLow.contains('720') || pqLow.contains('hd')) {
-        if (qLow.contains('720') || qLow.contains('hd')) score -= 20;
-      } else if (pqLow.contains('480') || pqLow.contains('sd')) {
-        if (qLow.contains('480') || qLow.contains('sd')) score -= 20;
+        if (is1080) score -= 25;
+      } else if (pqLow.contains('720') || pqLow == 'hd') {
+        if (is720) score -= 20;
+      } else if (pqLow.contains('480') || pqLow == 'sd') {
+        if (is480) score -= 20;
       }
     } else {
-      if (quality == '1080p') {
+      if (is1080) {
         score -= 20;
-      } else if (quality == '4K UHD') {
+      } else if (is4k) {
         score -= 10;
-      } else if (quality == '720p') {
+      } else if (is720) {
         score -= 5;
       }
     }

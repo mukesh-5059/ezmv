@@ -173,16 +173,18 @@ class _MobileRootScreenState extends State<MobileRootScreen> {
 
   Widget _buildSidebar(bool expanded) {
     return Container(
-      width: expanded ? 220 : 72,
       decoration: const BoxDecoration(
         color: MobileTheme.rail,
         border: Border(right: BorderSide(color: MobileTheme.borderSubtle)),
       ),
       child: SafeArea(
         right: false,
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: expanded ? 14 : 10, vertical: 20),
-          child: Column(
+        bottom: false,
+        child: SizedBox(
+          width: expanded ? 220 : 68,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: expanded ? 14 : 10, vertical: 16),
+            child: Column(
             crossAxisAlignment: expanded ? CrossAxisAlignment.start : CrossAxisAlignment.center,
             children: [
               InkWell(
@@ -289,6 +291,7 @@ class _MobileRootScreenState extends State<MobileRootScreen> {
                 ),
             ],
           ),
+        ),
         ),
       ),
     );
