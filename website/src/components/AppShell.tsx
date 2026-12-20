@@ -56,7 +56,7 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
   const currentDashboard = activeDashboard || loadSettings().activeDashboard;
 
   return (
-    <div className="h-dvh overflow-hidden bg-[#07080B] text-white flex flex-col md:h-auto md:min-h-dvh md:overflow-visible md:flex-row">
+    <div className="fixed inset-0 overflow-hidden bg-[#07080B] text-white flex flex-col md:static md:h-auto md:min-h-dvh md:overflow-visible md:flex-row">
       <aside className="hidden md:flex md:w-[72px] lg:w-[220px] md:shrink-0 md:flex-col md:justify-between bg-[#0E1015] border-r border-[#1C1D24] fixed inset-y-0 left-0 z-30 md:px-2.5 lg:px-4 py-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(0.625rem,env(safe-area-inset-left))] lg:pl-[max(1rem,env(safe-area-inset-left))]">
         <div>
           <button
@@ -166,7 +166,7 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
 
       <nav
         aria-label="Mobile Navigation"
-        className="md:hidden shrink-0 z-30 min-h-[60px] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] bg-[#0E1015] border-t border-[#1C1D24] grid grid-cols-3"
+        className="md:hidden shrink-0 z-30 ios-safe-pb pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] bg-[#0E1015] border-t border-[#1C1D24] grid grid-cols-3"
       >
         {MOBILE_NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
           <NavLink
@@ -175,7 +175,7 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
             end={end}
             aria-label={label}
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center gap-1 min-h-[58px] py-2 text-[11px] font-medium active:scale-[0.95] transition-transform ${
+              `flex flex-col items-center justify-center gap-0.5 min-h-[50px] py-1.5 text-[11px] font-medium active:scale-[0.95] transition-transform ${
                 isActive ? 'text-white' : 'text-[#9E9EA7]'
               }`
             }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, ChevronLeft, ChevronRight, Info, Play, Plus, Star, User } from 'lucide-react';
 import type { ActorSummary, DashboardId, DashboardResponse, MediaLibraryItem, MovieSummary } from '../types';
@@ -19,6 +19,8 @@ export function HomePage({ dashboardId }: HomePageProps) {
   const [watchedSet, setWatchedSet] = useState<Set<string>>(new Set());
   const [heroWatchlisted, setHeroWatchlisted] = useState(false);
   const [heroIndex, setHeroIndex] = useState(0);
+  const [heroInteractTick, setHeroInteractTick] = useState(0);
+  const heroTouchRef = useRef<{ x: number; y: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,7 +75,31 @@ export function HomePage({ dashboardId }: HomePageProps) {
       setHeroIndex((i) => (i + 1) % heroPool.length);
     }, 9000);
     return () => clearInterval(timer);
-  }, [heroPool.length]);
+  }, [heroPool.length, heroInteractTick]);
+
+  function stepHero(delta: number) {
+    if (heroPool.length <= 1) return;
+    setHeroIndex((i) => (i + delta + heroPool.length) % heroPool.length);
+    setHeroInteractTick((t) => t + 1);
+  }
+
+  function handleHeroTouchStart(e: TouchEvent<HTMLDivElement>) {
+    const t = e.touches[0];
+    if (!t) return;
+    heroTouchRef.current = { x: t.clientX, y: t.clientY };
+  }
+
+  function handleHeroTouchEnd(e: TouchEvent<HTMLDivElement>) {
+    const start = heroTouchRef.current;
+    heroTouchRef.current = null;
+    const t = e.changedTouches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      stepHero(dx < 0 ? 1 : -1);
+    }
+  }
 
   const fallbackPicks = useMemo(() => {
     if (!dashboard) return [];
@@ -119,7 +145,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
     return (
       <div className="px-3.5 sm:px-7 py-4 sm:py-6 space-y-6 sm:space-y-8 animate-pulse">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_380px] gap-5">
-          <div className="h-[300px] sm:h-[400px] lg:h-[470px] xl:h-[500px] rounded-2xl bg-[#131418]" />
+          <div className="h-[244px] sm:h-[400px] lg:h-[470px] xl:h-[500px] rounded-2xl bg-[#131418]" />
           <div className="hidden md:block h-[380px] lg:h-[470px] xl:h-[500px] rounded-2xl bg-[#131418]" />
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3 sm:gap-5">
@@ -162,7 +188,11 @@ export function HomePage({ dashboardId }: HomePageProps) {
     <div className="px-3.5 sm:px-7 py-4 sm:py-6 space-y-6 sm:space-y-9">
       <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_380px] gap-5 items-stretch">
         {activeHero && (
-          <div className="relative min-h-[300px] sm:min-h-[420px] lg:min-h-[470px] xl:min-h-[500px] rounded-2xl overflow-hidden bg-[#131418] border border-[#252730] flex flex-col justify-end p-4 sm:p-9">
+          <div
+            onTouchStart={handleHeroTouchStart}
+            onTouchEnd={handleHeroTouchEnd}
+            className="relative min-h-[244px] sm:min-h-[420px] lg:min-h-[470px] xl:min-h-[500px] rounded-2xl overflow-hidden bg-[#131418] border border-[#252730] flex flex-col justify-end p-4 sm:p-9 touch-pan-y select-none"
+          >
             {activeHero.backdrop_path && (
               <img
                 src={activeHero.backdrop_path}
@@ -175,8 +205,8 @@ export function HomePage({ dashboardId }: HomePageProps) {
             <div className="absolute inset-0 bg-gradient-to-t from-[#07080B] via-[#07080B]/70 to-[#07080B]/20" />
             <div className="absolute inset-0 bg-gradient-to-r from-[#07080B]/90 via-[#07080B]/40 to-transparent" />
 
-            <div className="relative z-10 max-w-2xl space-y-2.5 sm:space-y-3.5">
-              <h1 className="text-2xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight text-white leading-[1.08] line-clamp-2 sm:line-clamp-none">
+            <div className="relative z-10 max-w-2xl space-y-2 sm:space-y-3.5">
+              <h1 className="text-xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight text-white leading-[1.08] line-clamp-2 sm:line-clamp-none">
                 {activeHero.title}
               </h1>
 
@@ -201,7 +231,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
                 <p className="hidden md:block text-sm sm:text-base text-[#E0E0E6] line-clamp-3 max-w-[65ch]">{activeHero.overview}</p>
               )}
 
-              <div className="flex items-center gap-2 sm:gap-3 pt-1">
+              <div className="flex items-center gap-2 sm:gap-3 pt-0.5 sm:pt-1">
                 <button
                   type="button"
                   onClick={() =>
@@ -209,7 +239,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
                       ? openPlayer(activeHero, { season: 1, episode: 1 })
                       : openPlayer(activeHero)
                   }
-                  className="inline-flex flex-1 sm:flex-none justify-center min-h-[44px] items-center gap-2 rounded-xl bg-[#E50914] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#FF3B30] active:scale-[0.98] cursor-pointer"
+                  className="inline-flex flex-1 sm:flex-none justify-center min-h-[42px] sm:min-h-[44px] items-center gap-2 rounded-xl bg-[#E50914] px-5 py-2 text-sm font-bold text-white transition-colors hover:bg-[#FF3B30] active:scale-[0.98] cursor-pointer"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   <span>{activeHero.media_type === 'tv' ? 'Play S1 E1' : 'Play Now'}</span>
@@ -219,7 +249,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
                   type="button"
                   aria-label={heroWatchlisted ? 'Remove from Watchlist' : 'Add to Watchlist'}
                   onClick={toggleHeroWatchlist}
-                  className="inline-flex h-[44px] w-[44px] sm:w-auto sm:px-4 shrink-0 justify-center items-center gap-2 rounded-xl bg-[#1C1D24]/90 border border-[#30323E] text-sm font-semibold text-white transition-colors hover:bg-[#252730] active:scale-[0.98] cursor-pointer"
+                  className="inline-flex h-[42px] w-[42px] sm:h-[44px] sm:w-auto sm:px-4 shrink-0 justify-center items-center gap-2 rounded-xl bg-[#1C1D24]/90 border border-[#30323E] text-sm font-semibold text-white transition-colors hover:bg-[#252730] active:scale-[0.98] cursor-pointer"
                 >
                   {heroWatchlisted ? <Check className="h-4 w-4 text-[#E50914]" /> : <Plus className="h-4 w-4" />}
                   <span className="hidden sm:inline">{heroWatchlisted ? 'In Watchlist' : 'Watchlist'}</span>
@@ -229,7 +259,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
                   type="button"
                   aria-label="Details"
                   onClick={() => openDetails(activeHero)}
-                  className="inline-flex h-[44px] w-[44px] sm:w-auto sm:px-4 shrink-0 justify-center items-center gap-1.5 rounded-xl bg-[#131418]/90 border border-[#252730] text-sm font-semibold text-[#E0E0E6] transition-colors hover:bg-[#1C1D24] hover:text-white active:scale-[0.98] cursor-pointer"
+                  className="inline-flex h-[42px] w-[42px] sm:h-[44px] sm:w-auto sm:px-4 shrink-0 justify-center items-center gap-1.5 rounded-xl bg-[#131418]/90 border border-[#252730] text-sm font-semibold text-[#E0E0E6] transition-colors hover:bg-[#1C1D24] hover:text-white active:scale-[0.98] cursor-pointer"
                 >
                   <Info className="h-4 w-4" />
                   <span className="hidden sm:inline">Details</span>
@@ -238,15 +268,18 @@ export function HomePage({ dashboardId }: HomePageProps) {
             </div>
 
             {heroPool.length > 1 && (
-              <div className="relative z-10 mt-3 sm:mt-5 flex items-center justify-between gap-2">
+              <div className="hidden md:flex relative z-10 mt-5 items-center justify-between gap-2">
                 <div className="flex items-center">
                   {heroPool.map((item, idx) => (
                     <button
                       key={item.imdb_id || idx}
                       type="button"
                       aria-label={`Show featured ${item.title}`}
-                      onClick={() => setHeroIndex(idx)}
-                      className="flex items-center justify-center py-2.5 px-1 cursor-pointer"
+                      onClick={() => {
+                        setHeroIndex(idx);
+                        setHeroInteractTick((t) => t + 1);
+                      }}
+                      className="flex items-center justify-center py-1.5 px-1 cursor-pointer"
                     >
                       <span
                         className={`block h-1.5 rounded-full transition-all ${
@@ -260,7 +293,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
                   <button
                     type="button"
                     aria-label="Previous featured title"
-                    onClick={() => setHeroIndex((i) => (i - 1 + heroPool.length) % heroPool.length)}
+                    onClick={() => stepHero(-1)}
                     className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#131418]/85 border border-[#252730] text-[#E0E0E6] hover:text-white active:scale-[0.95] cursor-pointer"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -268,7 +301,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
                   <button
                     type="button"
                     aria-label="Next featured title"
-                    onClick={() => setHeroIndex((i) => (i + 1) % heroPool.length)}
+                    onClick={() => stepHero(1)}
                     className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#131418]/85 border border-[#252730] text-[#E0E0E6] hover:text-white active:scale-[0.95] cursor-pointer"
                   >
                     <ChevronRight className="h-4 w-4" />

@@ -375,7 +375,7 @@ export function DetailsPage() {
 
         <div className={`relative z-10 px-3.5 sm:px-9 pb-6 sm:pb-8 pt-4 sm:pt-10 flex flex-col ${isTv ? 'gap-5 sm:gap-6' : 'gap-6 sm:gap-7'}`}>
           <div
-            className={`grid gap-x-4 gap-y-3.5 sm:gap-x-7 sm:gap-y-3.5 items-end ${
+            className={`grid gap-x-4 gap-y-3.5 sm:gap-x-7 sm:gap-y-2.5 items-end ${
               movie.poster_path ? 'grid-cols-1 sm:grid-cols-[192px_minmax(0,1fr)]' : 'grid-cols-1'
             }`}
           >
@@ -429,7 +429,7 @@ export function DetailsPage() {
               </div>
             </div>
 
-            <div className={`${movie.poster_path ? 'sm:col-start-2' : ''} space-y-3 max-w-3xl`}>
+            <div className={`${movie.poster_path ? 'sm:col-start-2' : ''} space-y-3 sm:space-y-2.5 max-w-3xl`}>
               {movie.genres.length > 0 && (
                 <div className="flex flex-nowrap overflow-x-auto hide-scrollbar sm:flex-wrap gap-1.5 sm:gap-2">
                   {movie.genres.map((g) => (
@@ -446,8 +446,8 @@ export function DetailsPage() {
               {movie.overview && (
                 <div>
                   <p
-                    className={`text-[13px] sm:text-base leading-relaxed text-[#E0E0E6] max-w-[68ch] ${
-                      synopsisExpanded ? '' : 'line-clamp-3 md:line-clamp-none'
+                    className={`text-[13px] sm:text-[15px] leading-relaxed sm:leading-normal text-[#E0E0E6] max-w-[68ch] ${
+                      synopsisExpanded ? '' : 'line-clamp-3'
                     }`}
                   >
                     {movie.overview}
@@ -456,7 +456,7 @@ export function DetailsPage() {
                     <button
                       type="button"
                       onClick={() => setSynopsisExpanded((v) => !v)}
-                      className="md:hidden mt-1 text-xs font-semibold text-white/80 hover:text-white cursor-pointer"
+                      className="mt-1 text-xs font-semibold text-[#9E9EA7] hover:text-white cursor-pointer"
                     >
                       {synopsisExpanded ? 'Show less' : 'Read more'}
                     </button>

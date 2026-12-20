@@ -19,19 +19,13 @@
 
 :root {
   color-scheme: dark;
-  font-family: system-ui, -apple-system, "Roboto", "Segoe UI", sans-serif;
+  font-family: "Iosevka", "Iosevka Extended", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   background-color: #07080B;
   color: #FFFFFF;
   caret-color: #E50914;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-x: none;
-}
-
-@media (min-width: 768px) {
-  :root {
-    font-family: "Iosevka", "Iosevka Extended", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  }
 }
 
 ::selection {
@@ -120,5 +114,15 @@ video::cue {
     opacity: 0;
     transform: translateY(-8px);
     pointer-events: none;
+  }
+}
+
+.ios-safe-pb {
+  padding-bottom: 0;
+}
+
+@supports (-webkit-touch-callout: none) {
+  .ios-safe-pb {
+    padding-bottom: env(safe-area-inset-bottom);
   }
 }
