@@ -37,7 +37,7 @@ export function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }
     <button
       type="button"
       onClick={handleClick}
-      className="group text-left flex flex-col gap-2 w-full cursor-pointer focus:outline-none"
+      className="group text-left flex flex-col gap-1.5 sm:gap-2 w-full cursor-pointer focus:outline-none active:scale-[0.98] transition-transform duration-150"
     >
       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#131418] border border-[#1C1D24] transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-hover:border-[#30323E] group-focus-visible:border-white">
         {movie.poster_path && !imgFailed ? (
@@ -45,6 +45,7 @@ export function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }
             src={movie.poster_path}
             alt={movie.title}
             loading="lazy"
+            decoding="async"
             onError={() => setImgFailed(true)}
             className="h-full w-full object-cover text-transparent transition-transform duration-300 group-hover:scale-[1.03]"
           />
@@ -57,7 +58,7 @@ export function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#07080B]/90 via-[#07080B]/30 to-transparent" />
 
         {movie.rating_score > 0 && (
-          <div className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-[#07080B]/85 px-1.5 py-0.5 text-[11px] font-bold text-[#E0E0E6] tabular-nums">
+          <div className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-[#07080B]/85 px-1.5 py-0.5 text-xs font-bold text-[#E0E0E6] tabular-nums">
             <Star className="h-3 w-3 text-[#E50914] fill-[#E50914]" />
             <span>{movie.rating_score.toFixed(1)}</span>
           </div>
@@ -83,10 +84,10 @@ export function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }
       </div>
 
       <div className="min-w-0 px-0.5">
-        <div className="truncate text-sm font-semibold text-white group-hover:text-[#E0E0E6]">
+        <div className="line-clamp-2 md:truncate text-[13px] md:text-sm font-semibold leading-snug text-white group-hover:text-[#E0E0E6]">
           {movie.title}
         </div>
-        <div className="truncate text-xs text-[#9E9EA7] tabular-nums">
+        <div className="mt-0.5 truncate text-xs text-[#9E9EA7] tabular-nums">
           {subtitle || [year, movie.media_type === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · ')}
         </div>
       </div>

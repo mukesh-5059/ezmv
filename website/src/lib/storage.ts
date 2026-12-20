@@ -687,3 +687,9 @@ export const storage = {
 export function toMovieSummary(item: MediaLibraryItem | WatchlistEntry): MovieSummary {
   return legacyRowToMovieSummary(item);
 }
+
+export function formatRemaining(posMs: number, durMs: number): string {
+  if (!durMs || durMs <= 0) return 'In progress';
+  const leftMin = Math.max(1, Math.round((durMs - posMs) / 60000));
+  return `${leftMin}m left`;
+}

@@ -104,10 +104,12 @@ export function PlayerPage() {
   const [allowEmbedPopups, setAllowEmbedPopups] = useState(false);
 
   const [showUpNext, setShowUpNext] = useState(false);
+  const [chromeVisible, setChromeVisible] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsAdapterRef = useRef<HlsJsAdapter | null>(null);
   const extTrackRef = useRef<HTMLTrackElement | null>(null);
+  const chromeTimerRef = useRef<number | null>(null);
   const shouldEnableExternalRef = useRef(false);
   const resumeSecRef = useRef<number>(navState.initialPositionSec || 0);
   const didInitialSeekRef = useRef(false);
@@ -669,18 +671,57 @@ export function PlayerPage() {
     [effectiveImdb, movie?.tmdb_id, mediaType, season, episode, embedProviders],
   );
 
+  const canAutoHideHeader = Boolean(activeStream && activeStream.kind !== 'embed' && !loadingStreams && panel === 'none');
+
+  const revealChrome = useCallback(() => {
+    setChromeVisible(true);
+    if (chromeTimerRef.current !== null) {
+      window.clearTimeout(chromeTimerRef.current);
+      chromeTimerRef.current = null;
+    }
+    if (!canAutoHideHeader) return;
+    chromeTimerRef.current = window.setTimeout(() => {
+      setChromeVisible(false);
+      chromeTimerRef.current = null;
+    }, 3500);
+  }, [canAutoHideHeader]);
+
+  useEffect(() => {
+    if (!canAutoHideHeader) {
+      if (chromeTimerRef.current !== null) {
+        window.clearTimeout(chromeTimerRef.current);
+        chromeTimerRef.current = null;
+      }
+      setChromeVisible(true);
+      return;
+    }
+    revealChrome();
+    return () => {
+      if (chromeTimerRef.current !== null) {
+        window.clearTimeout(chromeTimerRef.current);
+        chromeTimerRef.current = null;
+      }
+    };
+  }, [canAutoHideHeader, activeStream?.url, revealChrome]);
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#07080B] text-white flex flex-col"
+      onPointerDown={revealChrome}
+      onKeyDown={revealChrome}
+      className="fixed inset-0 h-dvh z-50 bg-[#07080B] text-white flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
       style={{ '--ezmv-sub-size': `${subSize}px` } as CSSProperties}
     >
-      <header className="h-14 px-4 sm:px-6 bg-[#0E1015]/95 border-b border-[#1C1D24] flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+      <header
+        data-hidden={!chromeVisible}
+        className={`${canAutoHideHeader ? 'player-header-auto' : ''} min-h-[52px] sm:h-14 [@media(max-height:500px)]:h-11 px-3 sm:px-6 bg-[#0E1015]/95 border-b border-[#1C1D24] flex items-center justify-between gap-2 sm:gap-4 shrink-0 transition-[opacity,transform] duration-200`}
+      >
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={() => navigate(-1)}
             aria-label="Exit player"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#131418] border border-[#252730] text-[#E0E0E6] hover:bg-[#1C1D24] hover:text-white cursor-pointer"
+            className="flex h-10 w-10 [@media(max-height:480px)]:h-9 [@media(max-height:480px)]:w-9 shrink-0 items-center justify-center rounded-xl bg-[#131418] border border-[#252730] text-[#E0E0E6] hover:bg-[#1C1D24] hover:text-white active:scale-[0.95] cursor-pointer"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
@@ -695,12 +736,13 @@ export function PlayerPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {mediaType === 'tv' && (
             <button
               type="button"
+              aria-label="Episodes"
               onClick={() => togglePanel('episodes')}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+              className={`inline-flex h-10 w-10 sm:h-auto sm:w-auto items-center justify-center gap-1.5 rounded-lg border sm:px-3 sm:py-1.5 text-xs font-semibold active:scale-[0.95] cursor-pointer ${
                 panel === 'episodes'
                   ? 'bg-[#E50914] border-[#E50914] text-white'
                   : 'bg-[#131418] border-[#252730] text-[#E0E0E6] hover:text-white'
@@ -714,9 +756,10 @@ export function PlayerPage() {
           {activeStream?.kind === 'embed' ? (
             <button
               type="button"
+              aria-label={allowEmbedPopups ? 'Block embed popups' : 'Allow embed popups'}
               onClick={() => setAllowEmbedPopups((prev) => !prev)}
               title="Blocks embed popups by default. Toggle on if a VidSrc mirror shows a blank screen."
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+              className={`inline-flex h-10 w-10 sm:h-auto sm:w-auto items-center justify-center gap-1.5 rounded-lg border sm:px-3 sm:py-1.5 text-xs font-semibold active:scale-[0.95] cursor-pointer ${
                 allowEmbedPopups
                   ? 'bg-[#131418] border-[#252730] text-amber-300 hover:text-white'
                   : 'bg-[#131418] border-[#252730] text-emerald-400 hover:text-white'
@@ -728,8 +771,9 @@ export function PlayerPage() {
           ) : (
             <button
               type="button"
+              aria-label="Subtitles"
               onClick={() => togglePanel('subtitles')}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+              className={`inline-flex h-10 w-10 sm:h-auto sm:w-auto items-center justify-center gap-1.5 rounded-lg border sm:px-3 sm:py-1.5 text-xs font-semibold active:scale-[0.95] cursor-pointer ${
                 panel === 'subtitles'
                   ? 'bg-[#E50914] border-[#E50914] text-white'
                   : 'bg-[#131418] border-[#252730] text-[#E0E0E6] hover:text-white'
@@ -742,8 +786,9 @@ export function PlayerPage() {
 
           <button
             type="button"
+            aria-label="Switch Stream"
             onClick={() => togglePanel('sources')}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+            className={`inline-flex h-10 w-10 sm:h-auto sm:w-auto items-center justify-center gap-1.5 rounded-lg border sm:px-3 sm:py-1.5 text-xs font-semibold active:scale-[0.95] cursor-pointer ${
               panel === 'sources'
                 ? 'bg-[#E50914] border-[#E50914] text-white'
                 : 'bg-[#131418] border-[#252730] text-[#E0E0E6] hover:text-white'
@@ -755,7 +800,15 @@ export function PlayerPage() {
         </div>
       </header>
 
-      <div className="relative flex-1 min-h-0 flex items-center justify-center bg-black">
+      <div className="relative flex-1 min-h-0 overflow-hidden flex items-center justify-center bg-black">
+        {canAutoHideHeader && !chromeVisible && (
+          <button
+            type="button"
+            aria-label="Show player controls"
+            onClick={revealChrome}
+            className="absolute top-0 inset-x-0 h-12 z-20 bg-transparent cursor-pointer"
+          />
+        )}
         {loadingStreams ? (
           <div className="flex flex-col items-center gap-3 text-center px-6">
             <Loader2 className="h-8 w-8 animate-spin text-[#E50914]" />
@@ -836,23 +889,23 @@ export function PlayerPage() {
             )}
 
             {notice && (
-              <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded-full bg-[#131418]/90 border border-[#30323E] px-4 py-1.5 text-xs font-medium text-[#E0E0E6]">
+              <div className="pointer-events-none absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 max-w-[calc(100%-2rem)] truncate rounded-full bg-[#131418]/90 border border-[#30323E] px-4 py-1.5 text-xs font-medium text-[#E0E0E6]">
                 {notice}
               </div>
             )}
 
             {showUpNext && mediaType === 'tv' && season && episode && (
-              <div className="absolute bottom-20 right-6 z-20 rounded-xl bg-[#131418]/95 border border-[#30323E] p-3.5 flex items-center gap-3">
-                <div className="text-xs">
+              <div className="absolute bottom-20 left-3 right-3 sm:left-auto sm:right-6 z-20 max-w-sm ml-auto rounded-xl bg-[#131418]/95 border border-[#30323E] p-3.5 flex items-center justify-between gap-3">
+                <div className="text-xs min-w-0">
                   <div className="font-bold text-white">Up Next</div>
-                  <div className="text-[#9E9EA7]">
+                  <div className="truncate text-[#9E9EA7]">
                     Season {season} · Episode {episode + 1}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={goToNextEpisode}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E50914] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#FF3B30] cursor-pointer"
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg bg-[#E50914] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#FF3B30] active:scale-[0.97] cursor-pointer"
                 >
                   <SkipForward className="h-3.5 w-3.5" />
                   <span>Play Next</span>
@@ -861,7 +914,7 @@ export function PlayerPage() {
             )}
           </div>
         ) : (
-          <div className="max-w-lg w-full mx-4 rounded-2xl bg-[#131418] border border-[#252730] p-7 space-y-5 text-center">
+          <div className="max-w-lg w-full max-h-[calc(100%-1.5rem)] overflow-y-auto mx-3 sm:mx-4 my-3 rounded-2xl bg-[#131418] border border-[#252730] p-5 sm:p-7 space-y-5 text-center scrollbar-thin">
             <h2 className="text-xl font-bold text-white">
               {externalFallbackList.length > 0 ? 'External Player Needed' : 'No Playable Streams'}
             </h2>
@@ -877,7 +930,7 @@ export function PlayerPage() {
                       key={s.url}
                       type="button"
                       onClick={() => selectManualStream(s)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E50914] hover:bg-[#FF3B30] px-3 py-2.5 text-xs font-bold text-white cursor-pointer"
+                      className="inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-1.5 rounded-xl bg-[#E50914] hover:bg-[#FF3B30] active:scale-[0.97] px-3 py-2.5 text-xs font-bold text-white cursor-pointer"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
                       <span>{s.provider}</span>
@@ -893,14 +946,14 @@ export function PlayerPage() {
                   <ExternalPlayerSelect
                     value={externalPlayer}
                     onChange={handleExternalPlayerChange}
-                    className="w-full h-11 rounded-xl bg-[#1C1D24] border border-[#252730] px-3.5 text-sm font-semibold text-white cursor-pointer"
+                    className="w-full h-11 rounded-xl bg-[#1C1D24] border border-[#252730] px-3.5 text-base sm:text-sm font-semibold text-white cursor-pointer"
                   />
                 </label>
                 <div className="flex flex-col gap-3 text-left">
                   {externalFallbackList.slice(0, 3).map((s) => (
                     <div
                       key={s.url}
-                      className="rounded-xl bg-[#1C1D24] border border-[#252730] p-4 flex items-center justify-between gap-3"
+                      className="rounded-xl bg-[#1C1D24] border border-[#252730] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
                         <div className="truncate text-sm font-bold text-white">
@@ -915,12 +968,12 @@ export function PlayerPage() {
                           stream={s}
                           player={externalPlayer}
                           title={headingTitle}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#E50914] hover:bg-[#FF3B30] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white cursor-pointer"
+                          className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-none justify-center items-center gap-1.5 rounded-lg bg-[#E50914] hover:bg-[#FF3B30] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white cursor-pointer"
                         />
                         <button
                           type="button"
                           onClick={() => copyToClipboard(s.url)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#252730] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white cursor-pointer"
+                          className="inline-flex min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg bg-[#252730] px-3.5 py-2 text-xs sm:text-sm font-semibold text-white cursor-pointer"
                         >
                           {copiedUrl === s.url ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
                           <span>{copiedUrl === s.url ? 'Copied' : 'Copy'}</span>
@@ -934,7 +987,7 @@ export function PlayerPage() {
             <button
               type="button"
               onClick={() => resolveAndRank(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#1C1D24] border border-[#30323E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#252730] cursor-pointer"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1C1D24] border border-[#30323E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#252730] active:scale-[0.98] cursor-pointer"
             >
               <RefreshCw className="h-4 w-4" />
               <span>Retry Search</span>
@@ -986,6 +1039,7 @@ export function PlayerPage() {
           onSelectDrawerSeason={loadDrawerSeason}
           onSelectEpisode={(sNum, ep: TvEpisodeSummary) => switchToEpisode(sNum, ep.episode_number)}
         />
+      </div>
       </div>
     </div>
   );

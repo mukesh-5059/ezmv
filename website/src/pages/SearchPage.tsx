@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Clock, ListVideo, Search, Star, X } from 'lucide-react';
+import { Clock, ListVideo, Search, SlidersHorizontal, Star, X } from 'lucide-react';
 import type { Genre, MovieSummary, SearchFilters, TraktListSummary } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { traktClient } from '../lib/traktClient';
 import { storage } from '../lib/storage';
 import { MediaCard } from '../components/MediaCard';
+import { MobileFilterSheet } from '../components/MobileFilterSheet';
 
 export function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -18,6 +19,7 @@ export function SearchPage() {
 
   const [genres, setGenres] = useState<Genre[]>([]);
   const [filters, setFilters] = useState<SearchFilters>({ media_type: 'all' });
+  const [filterOpen, setFilterOpen] = useState(false);
   const [history, setHistory] = useState<string[]>(() => storage.getSearchHistory());
 
   const [movies, setMovies] = useState<MovieSummary[]>([]);
@@ -82,16 +84,84 @@ export function SearchPage() {
     setSearchParams({ q });
   }
 
-  return (
-    <div className="px-4 sm:px-7 py-6 space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold text-white">Search &amp; Curated Lists</h1>
+  const activeFilterCount =
+    (filters.media_type && filters.media_type !== 'all' ? 1 : 0) +
+    (filters.genre ? 1 : 0) +
+    (filters.year ? 1 : 0) +
+    (filters.min_rating ? 1 : 0);
 
-        <div className="inline-flex rounded-lg bg-[#131418] border border-[#1C1D24] p-1 gap-1 self-start">
+  const filterSelects = (mobile: boolean) => {
+    const cls = mobile
+      ? 'h-12 w-full rounded-xl bg-[#131418] border border-[#252730] px-3.5 text-base text-white'
+      : 'h-9 w-auto rounded-lg bg-[#131418] border border-[#252730] px-3 text-sm text-white';
+    return (
+      <>
+        <select
+          aria-label="Media type"
+          value={filters.media_type || 'all'}
+          onChange={(e) => setFilters((f) => ({ ...f, media_type: e.target.value as SearchFilters['media_type'] }))}
+          className={cls}
+        >
+          <option value="all">All Types</option>
+          <option value="movie">Movies</option>
+          <option value="tv">TV Shows</option>
+        </select>
+
+        <select
+          aria-label="Genre"
+          value={filters.genre || ''}
+          onChange={(e) => setFilters((f) => ({ ...f, genre: e.target.value || undefined }))}
+          className={cls}
+        >
+          <option value="">All Genres</option>
+          {genres.map((g) => (
+            <option key={g.slug} value={g.slug}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Decade or year"
+          value={filters.year || ''}
+          onChange={(e) => setFilters((f) => ({ ...f, year: e.target.value ? Number(e.target.value) : undefined }))}
+          className={cls}
+        >
+          <option value="">Any Year</option>
+          <option value="2020">2020s</option>
+          <option value="2010">2010s</option>
+          <option value="2000">2000s</option>
+          <option value="1990">1990s</option>
+          <option value="1980">Classic (&lt;1990)</option>
+        </select>
+
+        <select
+          aria-label="Minimum rating"
+          value={filters.min_rating || ''}
+          onChange={(e) =>
+            setFilters((f) => ({ ...f, min_rating: e.target.value ? Number(e.target.value) : undefined }))
+          }
+          className={cls}
+        >
+          <option value="">Any Rating</option>
+          <option value="6">6.0+</option>
+          <option value="7">7.0+</option>
+          <option value="8">8.0+</option>
+        </select>
+      </>
+    );
+  };
+
+  return (
+    <div className="px-3.5 sm:px-7 py-4 sm:py-6 space-y-4 sm:space-y-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4">
+        <h1 className="text-xl sm:text-2xl font-bold text-white">Search &amp; Curated Lists</h1>
+
+        <div className="grid grid-cols-2 md:inline-flex rounded-lg bg-[#131418] border border-[#1C1D24] p-1 gap-1 w-full md:w-auto">
           <button
             type="button"
             onClick={() => setMode('titles')}
-            className={`px-4 py-1.5 rounded-md text-sm font-semibold cursor-pointer ${
+            className={`min-h-[40px] sm:min-h-0 px-3 sm:px-4 py-1.5 rounded-md text-xs sm:text-sm font-semibold cursor-pointer ${
               mode === 'titles' ? 'bg-[#E50914] text-white' : 'text-[#9E9EA7] hover:text-white'
             }`}
           >
@@ -100,7 +170,7 @@ export function SearchPage() {
           <button
             type="button"
             onClick={() => setMode('lists')}
-            className={`px-4 py-1.5 rounded-md text-sm font-semibold cursor-pointer ${
+            className={`min-h-[40px] sm:min-h-0 px-3 sm:px-4 py-1.5 rounded-md text-xs sm:text-sm font-semibold cursor-pointer ${
               mode === 'lists' ? 'bg-[#E50914] text-white' : 'text-[#9E9EA7] hover:text-white'
             }`}
           >
@@ -109,46 +179,67 @@ export function SearchPage() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
+      <form onSubmit={handleSubmit} className="flex flex-row gap-2 sm:gap-3">
+        <div className="relative flex-1 min-w-0">
           <Search className="h-4 w-4 text-[#6E717E] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={queryInput}
             onChange={(e) => setQueryInput(e.target.value)}
             placeholder={mode === 'titles' ? 'Search movies, TV shows, anime…' : 'Search curated Trakt lists…'}
-            className="w-full h-11 rounded-xl bg-[#131418] border border-[#252730] pl-10 pr-4 text-sm text-white placeholder-[#6E717E] focus:border-[#30323E] focus:outline-none"
+            className="w-full h-11 rounded-xl bg-[#131418] border border-[#252730] pl-10 pr-3.5 text-base sm:text-sm text-white placeholder-[#6E717E] focus:border-[#30323E] focus:outline-none"
           />
         </div>
+        {mode === 'titles' && (
+          <button
+            type="button"
+            onClick={() => setFilterOpen(true)}
+            aria-label="Open filters"
+            className={`md:hidden relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border cursor-pointer active:scale-[0.95] ${
+              activeFilterCount > 0
+                ? 'bg-[#E50914]/15 border-[#E50914] text-white'
+                : 'bg-[#131418] border-[#252730] text-[#E0E0E6]'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            {activeFilterCount > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 px-1 items-center justify-center rounded-full bg-[#E50914] text-[10px] font-bold text-white tabular-nums">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+        )}
         <button
           type="submit"
-          className="h-11 px-6 rounded-xl bg-[#E50914] text-sm font-bold text-white hover:bg-[#FF3B30] cursor-pointer"
+          aria-label="Search"
+          className="h-11 px-4 sm:px-6 shrink-0 rounded-xl bg-[#E50914] text-sm font-bold text-white hover:bg-[#FF3B30] active:scale-[0.98] cursor-pointer"
         >
-          Search
+          <span className="hidden sm:inline">Search</span>
+          <Search className="h-4 w-4 sm:hidden" />
         </button>
       </form>
 
       {history.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 text-xs text-[#6E717E]">
+        <div className="flex flex-nowrap overflow-x-auto hide-scrollbar sm:flex-wrap items-center gap-2 -mx-3.5 px-3.5 sm:mx-0 sm:px-0">
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[#6E717E]">
             <Clock className="h-3.5 w-3.5" />
             Recent:
           </span>
           {history.map((item) => (
             <span
               key={item}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#131418] border border-[#1C1D24] px-3 py-1 text-xs text-[#E0E0E6]"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#131418] border border-[#1C1D24] pl-3 pr-1 py-0.5 text-xs text-[#E0E0E6]"
             >
-              <button type="button" onClick={() => applyHistory(item)} className="hover:text-white cursor-pointer">
+              <button type="button" onClick={() => applyHistory(item)} className="min-h-[32px] whitespace-nowrap hover:text-white cursor-pointer">
                 {item}
               </button>
               <button
                 type="button"
                 aria-label={`Remove ${item}`}
                 onClick={() => setHistory(storage.removeSearchHistoryItem(item))}
-                className="text-[#6E717E] hover:text-white cursor-pointer"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[#6E717E] hover:bg-[#1C1D24] hover:text-white cursor-pointer"
               >
-                <X className="h-3 w-3" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </span>
           ))}
@@ -156,60 +247,17 @@ export function SearchPage() {
       )}
 
       {mode === 'titles' && (
-        <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            aria-label="Media type"
-            value={filters.media_type || 'all'}
-            onChange={(e) => setFilters((f) => ({ ...f, media_type: e.target.value as SearchFilters['media_type'] }))}
-            className="h-9 rounded-lg bg-[#131418] border border-[#252730] px-3 text-sm text-white"
+        <>
+          <div className="hidden md:flex flex-wrap items-center gap-2.5">{filterSelects(false)}</div>
+          <MobileFilterSheet
+            open={filterOpen}
+            onClose={() => setFilterOpen(false)}
+            hasActiveFilters={activeFilterCount > 0}
+            onReset={() => setFilters({ media_type: 'all' })}
           >
-            <option value="all">All Types</option>
-            <option value="movie">Movies</option>
-            <option value="tv">TV Shows</option>
-          </select>
-
-          <select
-            aria-label="Genre"
-            value={filters.genre || ''}
-            onChange={(e) => setFilters((f) => ({ ...f, genre: e.target.value || undefined }))}
-            className="h-9 rounded-lg bg-[#131418] border border-[#252730] px-3 text-sm text-white"
-          >
-            <option value="">All Genres</option>
-            {genres.map((g) => (
-              <option key={g.slug} value={g.slug}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Decade or year"
-            value={filters.year || ''}
-            onChange={(e) => setFilters((f) => ({ ...f, year: e.target.value ? Number(e.target.value) : undefined }))}
-            className="h-9 rounded-lg bg-[#131418] border border-[#252730] px-3 text-sm text-white"
-          >
-            <option value="">Any Year</option>
-            <option value="2020">2020s</option>
-            <option value="2010">2010s</option>
-            <option value="2000">2000s</option>
-            <option value="1990">1990s</option>
-            <option value="1980">Classic (&lt;1990)</option>
-          </select>
-
-          <select
-            aria-label="Minimum rating"
-            value={filters.min_rating || ''}
-            onChange={(e) =>
-              setFilters((f) => ({ ...f, min_rating: e.target.value ? Number(e.target.value) : undefined }))
-            }
-            className="h-9 rounded-lg bg-[#131418] border border-[#252730] px-3 text-sm text-white"
-          >
-            <option value="">Any Rating</option>
-            <option value="6">6.0+</option>
-            <option value="7">7.0+</option>
-            <option value="8">8.0+</option>
-          </select>
-        </div>
+            {filterSelects(true)}
+          </MobileFilterSheet>
+        </>
       )}
 
       {error ? (
@@ -217,7 +265,7 @@ export function SearchPage() {
           {error}
         </div>
       ) : loading && page === 1 && ((mode === 'titles' && movies.length === 0) || (mode === 'lists' && lists.length === 0)) ? (
-        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5 animate-pulse">
+        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3 sm:gap-5 animate-pulse">
           {Array.from({ length: 12 }).map((_, i) => (
             <div key={i} className="aspect-[2/3] rounded-xl bg-[#131418]" />
           ))}
@@ -227,7 +275,7 @@ export function SearchPage() {
           <div className="py-16 text-center text-sm text-[#9E9EA7]">No titles found. Try adjusting filters.</div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5">
+            <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3 sm:gap-5">
               {movies.map((m) => (
                 <MediaCard key={`${m.media_type}:${m.tmdb_id || m.imdb_id}`} movie={m} />
               ))}
@@ -238,7 +286,7 @@ export function SearchPage() {
                   type="button"
                   disabled={loading}
                   onClick={() => runSearch(page + 1, true)}
-                  className="px-6 py-2.5 rounded-xl bg-[#1C1D24] border border-[#30323E] text-sm font-semibold text-white hover:bg-[#252730] cursor-pointer"
+                  className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#1C1D24] border border-[#30323E] text-sm font-semibold text-white hover:bg-[#252730] cursor-pointer"
                 >
                   {loading ? 'Loading…' : 'Load More'}
                 </button>

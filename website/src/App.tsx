@@ -42,7 +42,7 @@ export function App() {
 
   if (!dbReady) {
     return (
-      <div className="min-h-screen bg-[#07080B] text-white flex items-center justify-center p-6">
+      <div className="min-h-dvh bg-[#07080B] text-white flex items-center justify-center p-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         {migration && (
           <div
             role="dialog"
@@ -65,7 +65,7 @@ export function App() {
               <button
                 type="button"
                 onClick={runInit}
-                className="inline-flex items-center justify-center rounded-xl bg-[#E50914] hover:bg-[#FF3B30] px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#E50914] hover:bg-[#FF3B30] active:scale-[0.98] px-5 py-2 text-sm font-semibold text-white cursor-pointer"
               >
                 Retry
               </button>

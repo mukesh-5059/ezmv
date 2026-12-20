@@ -5,6 +5,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -25,6 +26,7 @@ import type {
 import { apiClient } from '../lib/apiClient';
 import { cacheMovieSummary, getCachedMovieSummary } from '../lib/movieCache';
 import { storage, toMovieSummary } from '../lib/storage';
+import { MobileFilterSheet } from '../components/MobileFilterSheet';
 
 function formatRuntime(mins: number): string {
   if (!mins || mins <= 0) return '';
@@ -58,6 +60,8 @@ export function DetailsPage() {
   const [loadedSeason, setLoadedSeason] = useState<TvSeasonResponse | null>(null);
   const [episodeChunkIdx, setEpisodeChunkIdx] = useState(0);
   const [loadingSeason, setLoadingSeason] = useState(false);
+  const [seasonSheetOpen, setSeasonSheetOpen] = useState(false);
+  const [synopsisExpanded, setSynopsisExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const isTv = mediaType === 'tv';
@@ -302,7 +306,7 @@ export function DetailsPage() {
     return (
       <section className={spacedTopBorder ? 'border-t border-white/10 pt-5 space-y-3' : 'space-y-3'}>
         <h2 className="text-base font-bold text-[#E0E0E6]">Cast</h2>
-        <div className="flex gap-5 overflow-x-auto pb-1 hide-scrollbar">
+        <div className="flex gap-4 sm:gap-5 overflow-x-auto pb-1 hide-scrollbar snap-x snap-mandatory">
           {castMembers.map((member) => (
             <button
               key={`${member.tmdb_id}-${member.character}`}
@@ -319,17 +323,17 @@ export function DetailsPage() {
                   },
                 })
               }
-              className="w-20 shrink-0 text-left group cursor-pointer"
+              className="w-20 shrink-0 snap-start text-left group cursor-pointer active:scale-[0.97] transition-transform"
             >
               <div className="h-24 w-20 overflow-hidden rounded-lg bg-[#131418] border border-[#1C1D24] group-hover:border-[#30323E] flex items-center justify-center">
                 {member.profile_path ? (
-                  <img src={member.profile_path} alt={member.name} loading="lazy" className="h-full w-full object-cover" />
+                  <img src={member.profile_path} alt={member.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
                 ) : (
                   <User className="h-5 w-5 text-[#6E717E]" />
                 )}
               </div>
               <div className="mt-1.5 truncate text-[11px] font-semibold text-white">{member.name}</div>
-              <div className="truncate text-[10px] text-[#9E9EA7]">{member.character}</div>
+              <div className="truncate text-[11px] text-[#9E9EA7]">{member.character}</div>
             </button>
           ))}
         </div>
@@ -338,90 +342,100 @@ export function DetailsPage() {
   }
 
   return (
-    <div className={isTv ? 'pb-14' : ''}>
+    <div className={isTv ? 'pb-10 sm:pb-14' : ''}>
       <div
         className={`relative flex flex-col justify-between overflow-hidden ${
           isTv
-            ? 'min-h-[380px] sm:min-h-[440px] border-b border-[#1C1D24]'
-            : 'min-h-[calc(100vh-4rem)] lg:min-h-screen'
+            ? 'min-h-[260px] sm:min-h-[400px] md:min-h-[440px] border-b border-[#1C1D24]'
+            : 'md:min-h-dvh'
         }`}
       >
         {movie.backdrop_path && (
           <img
             src={movie.backdrop_path}
             alt={movie.title}
-            className="absolute inset-0 h-full w-full object-cover object-center"
+            fetchPriority="high"
+            decoding="async"
+            className="absolute inset-x-0 top-0 h-72 w-full sm:inset-0 sm:h-full object-cover object-center"
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#07080B] via-[#07080B]/70 to-[#07080B]/20" />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#07080B]/95 via-[#07080B]/55 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-72 sm:inset-0 sm:h-full bg-gradient-to-t from-[#07080B] via-[#07080B]/70 to-[#07080B]/25" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-72 sm:inset-0 sm:h-full bg-gradient-to-r from-[#07080B]/85 via-[#07080B]/40 to-transparent" />
 
-        <div className="relative z-10 px-4 sm:px-9 pt-6">
+        <div className="relative z-10 px-3.5 sm:px-9 pt-4 sm:pt-6">
           <button
             type="button"
             onClick={() => navigate(-1)}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#131418]/90 border border-[#252730] px-4 py-2.5 text-sm font-semibold text-[#E0E0E6] hover:bg-[#1C1D24] hover:text-white cursor-pointer"
+            className="inline-flex min-h-[40px] sm:min-h-[44px] items-center gap-2 rounded-xl bg-[#131418]/90 border border-[#252730] px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-[#E0E0E6] hover:bg-[#1C1D24] hover:text-white active:scale-[0.97] cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
             <span>Back</span>
           </button>
         </div>
 
-        <div className={`relative z-10 px-4 sm:px-9 pb-8 pt-10 flex flex-col ${isTv ? 'gap-6' : 'gap-7'}`}>
-          <div className="flex flex-col sm:flex-row gap-7 items-start sm:items-end">
+        <div className={`relative z-10 px-3.5 sm:px-9 pb-6 sm:pb-8 pt-4 sm:pt-10 flex flex-col ${isTv ? 'gap-5 sm:gap-6' : 'gap-6 sm:gap-7'}`}>
+          <div
+            className={`grid gap-x-4 gap-y-3.5 sm:gap-x-7 sm:gap-y-3.5 items-end ${
+              movie.poster_path ? 'grid-cols-1 sm:grid-cols-[192px_minmax(0,1fr)]' : 'grid-cols-1'
+            }`}
+          >
             {movie.poster_path && (
               <img
                 src={movie.poster_path}
                 alt={movie.title}
-                className="w-36 sm:w-48 aspect-[2/3] rounded-2xl object-cover border border-[#30323E] shrink-0"
+                className="w-36 mx-auto sm:mx-0 sm:w-48 sm:row-span-2 aspect-[2/3] rounded-2xl object-cover border border-[#30323E] shadow-[0_12px_28px_rgba(0,0,0,0.85)] shrink-0 self-end"
               />
             )}
 
-            <div className="space-y-3.5 max-w-3xl">
-              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.06]">
+            <div className="min-w-0 space-y-2 sm:space-y-3 text-center sm:text-left self-end">
+              <h1 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white leading-[1.08]">
                 {movie.title}
               </h1>
 
-              <div className="flex flex-wrap items-center gap-3.5 text-sm sm:text-base text-[#E0E0E6] tabular-nums">
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-xs sm:text-base text-[#E0E0E6] tabular-nums">
                 {movie.rating_score > 0 && (
-                  <span className="inline-flex items-center gap-1.5 font-bold text-white">
-                    <Star className="h-4 w-4 text-[#E50914] fill-[#E50914]" />
+                  <span className="inline-flex items-center gap-1 font-bold text-white">
+                    <Star className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#E50914] fill-[#E50914]" />
                     <span>{movie.rating_score.toFixed(1)}</span>
                     {movie.vote_count > 0 && (
-                      <span className="font-normal text-xs sm:text-sm text-[#9E9EA7]">
+                      <span className="font-normal text-[11px] sm:text-sm text-[#9E9EA7]">
                         ({movie.vote_count.toLocaleString()} votes)
                       </span>
                     )}
                   </span>
                 )}
                 {movie.release_date && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Calendar className="h-4 w-4 text-[#9E9EA7]" />
+                  <span className="inline-flex items-center gap-1">
+                    <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#9E9EA7]" />
                     {movie.release_date.slice(0, 4)}
                   </span>
                 )}
                 {movie.runtime > 0 && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="h-4 w-4 text-[#9E9EA7]" />
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#9E9EA7]" />
                     {formatRuntime(movie.runtime)}
                   </span>
                 )}
                 {movie.original_language && (
-                  <span className="uppercase text-xs font-semibold text-[#9E9EA7]">{movie.original_language}</span>
+                  <span className="uppercase text-[11px] sm:text-xs font-semibold text-[#9E9EA7]">
+                    {movie.original_language}
+                  </span>
                 )}
                 {isTv && details?.status && (
-                  <span className="rounded-md bg-[#1C1D24] border border-[#30323E] px-2.5 py-0.5 text-xs font-semibold">
+                  <span className="rounded-md bg-[#1C1D24] border border-[#30323E] px-2 py-0.5 text-[11px] sm:text-xs font-semibold">
                     {details.is_ongoing ? 'Ongoing' : details.status}
                   </span>
                 )}
               </div>
+            </div>
 
+            <div className={`${movie.poster_path ? 'sm:col-start-2' : ''} space-y-3 max-w-3xl`}>
               {movie.genres.length > 0 && (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-nowrap overflow-x-auto hide-scrollbar sm:flex-wrap gap-1.5 sm:gap-2">
                   {movie.genres.map((g) => (
                     <span
                       key={g.slug}
-                      className="rounded-md bg-[#131418]/90 border border-[#252730] px-2.5 py-1 text-xs font-medium text-[#E0E0E6]"
+                      className="shrink-0 whitespace-nowrap rounded-md bg-[#131418]/90 border border-[#252730] px-2.5 py-1 text-xs font-medium text-[#E0E0E6]"
                     >
                       {g.name}
                     </span>
@@ -430,14 +444,31 @@ export function DetailsPage() {
               )}
 
               {movie.overview && (
-                <p className="text-sm sm:text-base leading-relaxed text-[#E0E0E6] max-w-[68ch]">{movie.overview}</p>
+                <div>
+                  <p
+                    className={`text-[13px] sm:text-base leading-relaxed text-[#E0E0E6] max-w-[68ch] ${
+                      synopsisExpanded ? '' : 'line-clamp-3 md:line-clamp-none'
+                    }`}
+                  >
+                    {movie.overview}
+                  </p>
+                  {movie.overview.length > 130 && (
+                    <button
+                      type="button"
+                      onClick={() => setSynopsisExpanded((v) => !v)}
+                      className="md:hidden mt-1 text-xs font-semibold text-white/80 hover:text-white cursor-pointer"
+                    >
+                      {synopsisExpanded ? 'Show less' : 'Read more'}
+                    </button>
+                  )}
+                </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
                 <button
                   type="button"
                   onClick={() => launchPlayer(isTv ? activeTarget : undefined)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#E50914] px-6 py-3 text-sm sm:text-base font-bold text-white hover:bg-[#FF3B30] cursor-pointer"
+                  className="col-span-2 sm:col-span-1 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#E50914] px-6 py-3 text-sm sm:text-base font-bold text-white hover:bg-[#FF3B30] active:scale-[0.98] cursor-pointer"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   <span>{primaryPlayLabel()}</span>
@@ -446,7 +477,7 @@ export function DetailsPage() {
                 <button
                   type="button"
                   onClick={handleToggleWatchlist}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#131418]/90 border border-[#252730] px-5 py-3 text-sm font-semibold text-white hover:bg-[#1C1D24] cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#131418]/90 border border-[#252730] px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#1C1D24] active:scale-[0.98] cursor-pointer"
                 >
                   {isInWatchlist ? <Check className="h-4 w-4 text-[#E50914]" /> : <Plus className="h-4 w-4" />}
                   <span>{isInWatchlist ? 'In Watchlist' : 'Watchlist'}</span>
@@ -455,7 +486,7 @@ export function DetailsPage() {
                 <button
                   type="button"
                   onClick={handleToggleMediaWatched}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#131418]/90 border border-[#252730] px-5 py-3 text-sm font-semibold text-white hover:bg-[#1C1D24] cursor-pointer"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#131418]/90 border border-[#252730] px-4 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#1C1D24] active:scale-[0.98] cursor-pointer"
                 >
                   <CheckCircle2 className={`h-4 w-4 ${isMarkedWatched ? 'text-[#E50914]' : 'text-[#9E9EA7]'}`} />
                   <span>{isMarkedWatched ? 'Watched' : 'Mark Watched'}</span>
@@ -469,25 +500,25 @@ export function DetailsPage() {
       </div>
 
       {isTv && (
-        <div className="px-4 sm:px-9 pt-8 space-y-10">
+        <div className="px-3.5 sm:px-9 pt-6 sm:pt-8 space-y-8 sm:space-y-10">
         {isTv && seasons.length > 0 && (
-          <section className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <h2 className="text-xl font-bold text-white">Episodes</h2>
+          <section className="space-y-3.5 sm:space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
+                <h2 className="text-lg sm:text-xl font-bold text-white">Episodes</h2>
                 {seasons.length === 1 && (
                   <span className="text-xs font-semibold text-[#9E9EA7] tabular-nums">
                     {seasons[0].name || 'Season 1'} · {seasons[0].episode_count} eps
                   </span>
                 )}
                 {seasons.length > 4 && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="hidden md:flex items-center gap-1.5">
                     <button
                       type="button"
                       disabled={currentSeasonIdx <= 0}
                       aria-label="Previous season"
                       onClick={() => loadSeason(seasons[currentSeasonIdx - 1].season_number, movie)}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#131418] border border-[#252730] text-[#E0E0E6] hover:text-white disabled:opacity-35 cursor-pointer"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#131418] border border-[#252730] text-[#E0E0E6] hover:text-white disabled:opacity-35 cursor-pointer"
                     >
                       <ChevronLeft className="h-4 w-4" />
                     </button>
@@ -495,7 +526,7 @@ export function DetailsPage() {
                       aria-label="Select season"
                       value={selectedSeasonNum}
                       onChange={(e) => loadSeason(Number(e.target.value), movie)}
-                      className="h-9 max-w-[260px] sm:max-w-xs rounded-lg bg-[#131418] border border-[#252730] px-3 text-sm font-semibold text-white"
+                      className="h-9 max-w-xs rounded-lg bg-[#131418] border border-[#252730] px-3 text-sm font-semibold text-white"
                     >
                       {seasons.map((s) => (
                         <option key={s.season_number} value={s.season_number}>
@@ -508,7 +539,7 @@ export function DetailsPage() {
                       disabled={currentSeasonIdx < 0 || currentSeasonIdx >= seasons.length - 1}
                       aria-label="Next season"
                       onClick={() => loadSeason(seasons[currentSeasonIdx + 1].season_number, movie)}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#131418] border border-[#252730] text-[#E0E0E6] hover:text-white disabled:opacity-35 cursor-pointer"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#131418] border border-[#252730] text-[#E0E0E6] hover:text-white disabled:opacity-35 cursor-pointer"
                     >
                       <ChevronRight className="h-4 w-4" />
                     </button>
@@ -520,16 +551,91 @@ export function DetailsPage() {
                 <button
                   type="button"
                   onClick={handleToggleSeasonWatched}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#131418] border border-[#252730] px-3 py-1.5 text-xs font-semibold text-[#E0E0E6] hover:text-white cursor-pointer"
+                  className="inline-flex min-h-[38px] sm:min-h-0 shrink-0 items-center gap-1.5 rounded-lg bg-[#131418] border border-[#252730] px-3 py-1.5 text-xs font-semibold text-[#E0E0E6] hover:text-white active:scale-[0.97] cursor-pointer"
                 >
                   <Check className={`h-3.5 w-3.5 ${allSeasonWatched ? 'text-[#E50914]' : ''}`} />
-                  <span>{allSeasonWatched ? 'Unmark Season' : 'Mark Season Watched'}</span>
+                  <span className="sm:hidden">{allSeasonWatched ? 'Unmark' : 'Mark Season'}</span>
+                  <span className="hidden sm:inline">{allSeasonWatched ? 'Unmark Season' : 'Mark Season Watched'}</span>
                 </button>
               )}
             </div>
 
+            {seasons.length > 4 && (
+              <>
+                <div className="flex md:hidden items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={currentSeasonIdx <= 0}
+                    aria-label="Previous season"
+                    onClick={() => loadSeason(seasons[currentSeasonIdx - 1].season_number, movie)}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#131418] border border-[#252730] text-[#E0E0E6] disabled:opacity-35 active:scale-[0.95] cursor-pointer"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSeasonSheetOpen(true)}
+                    className="flex h-11 flex-1 min-w-0 items-center justify-between gap-2 rounded-xl bg-[#131418] border border-[#252730] px-3.5 text-sm font-semibold text-white active:scale-[0.99] cursor-pointer"
+                  >
+                    <span className="truncate">
+                      {seasons[currentSeasonIdx]?.name || `Season ${selectedSeasonNum}`}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs text-[#9E9EA7] tabular-nums shrink-0">
+                      {seasons[currentSeasonIdx]?.episode_count ? `${seasons[currentSeasonIdx].episode_count} eps` : ''}
+                      <ChevronDown className="h-4 w-4 text-[#E0E0E6]" />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={currentSeasonIdx < 0 || currentSeasonIdx >= seasons.length - 1}
+                    aria-label="Next season"
+                    onClick={() => loadSeason(seasons[currentSeasonIdx + 1].season_number, movie)}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#131418] border border-[#252730] text-[#E0E0E6] disabled:opacity-35 active:scale-[0.95] cursor-pointer"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <MobileFilterSheet
+                  open={seasonSheetOpen}
+                  onClose={() => setSeasonSheetOpen(false)}
+                  title="Select Season"
+                  hideFooter
+                >
+                  <div className="space-y-2">
+                    {seasons.map((s) => {
+                      const active = s.season_number === selectedSeasonNum;
+                      return (
+                        <button
+                          key={s.season_number}
+                          type="button"
+                          onClick={() => {
+                            setSeasonSheetOpen(false);
+                            loadSeason(s.season_number, movie);
+                          }}
+                          className={`w-full min-h-[48px] rounded-xl border px-4 py-3 flex items-center justify-between gap-3 text-left active:scale-[0.99] cursor-pointer ${
+                            active
+                              ? 'bg-[#E50914]/15 border-[#E50914] text-white'
+                              : 'bg-[#131418] border-[#1C1D24] text-[#E0E0E6]'
+                          }`}
+                        >
+                          <span className="truncate text-sm font-semibold">
+                            {s.season_number}. {s.name || `Season ${s.season_number}`}
+                          </span>
+                          <span className="inline-flex items-center gap-2 text-xs text-[#9E9EA7] tabular-nums shrink-0">
+                            {s.episode_count} eps
+                            {active && <Check className="h-4 w-4 text-[#E50914]" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </MobileFilterSheet>
+              </>
+            )}
+
             {seasons.length >= 2 && seasons.length <= 4 && (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-nowrap overflow-x-auto hide-scrollbar sm:flex-wrap gap-2 -mx-3.5 px-3.5 sm:mx-0 sm:px-0">
                 {seasons.map((s) => {
                   const active = s.season_number === selectedSeasonNum;
                   return (
@@ -537,7 +643,7 @@ export function DetailsPage() {
                       key={s.season_number}
                       type="button"
                       onClick={() => loadSeason(s.season_number, movie)}
-                      className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
+                      className={`min-h-[40px] sm:min-h-0 shrink-0 whitespace-nowrap px-3.5 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
                         active
                           ? 'bg-[#E50914] text-white'
                           : 'bg-[#131418] border border-[#1C1D24] text-[#9E9EA7] hover:text-white'
@@ -551,7 +657,7 @@ export function DetailsPage() {
             )}
 
             {episodeChunks.length > 1 && !loadingSeason && (
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-nowrap overflow-x-auto hide-scrollbar sm:flex-wrap items-center gap-1.5 -mx-3.5 px-3.5 sm:mx-0 sm:px-0">
                 {episodeChunks.map((chunk, idx) => {
                   const first = chunk[0]?.episode_number ?? idx * CHUNK_SIZE + 1;
                   const last = chunk[chunk.length - 1]?.episode_number ?? first;
@@ -561,7 +667,7 @@ export function DetailsPage() {
                       key={first}
                       type="button"
                       onClick={() => setEpisodeChunkIdx(idx)}
-                      className={`px-3 py-1 rounded-md text-xs font-semibold tabular-nums cursor-pointer ${
+                      className={`min-h-[36px] sm:min-h-0 shrink-0 whitespace-nowrap px-3 py-1 rounded-md text-xs font-semibold tabular-nums cursor-pointer ${
                         active
                           ? 'bg-[#1C1D24] border border-[#E50914] text-white'
                           : 'bg-[#131418] border border-[#1C1D24] text-[#9E9EA7] hover:text-white'
@@ -577,11 +683,11 @@ export function DetailsPage() {
             {loadingSeason ? (
               <div className="space-y-3 animate-pulse">
                 {Array.from({ length: 4 }).map((_, i) => (
-                  <div key={i} className="h-24 rounded-xl bg-[#131418]" />
+                  <div key={i} className="h-20 sm:h-24 rounded-xl bg-[#131418]" />
                 ))}
               </div>
             ) : loadedSeason ? (
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
                 {visibleEpisodes.map((ep) => {
                   const prog = episodeProgress[`${selectedSeasonNum}:${ep.episode_number}`];
                   const watched = Boolean(prog?.isCompleted);
@@ -590,70 +696,80 @@ export function DetailsPage() {
                   return (
                     <div
                       key={ep.episode_number}
-                      className="flex items-center gap-3.5 rounded-xl bg-[#131418] border border-[#1C1D24] p-3 hover:border-[#30323E] transition-colors"
+                      className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-xl bg-[#131418] border border-[#1C1D24] p-2.5 sm:p-3 hover:border-[#30323E] transition-colors"
                     >
-                      <button
-                        type="button"
-                        disabled={!ep.is_released}
-                        onClick={() => launchPlayer({ season: selectedSeasonNum, episode: ep.episode_number })}
-                        className="relative h-20 w-36 shrink-0 overflow-hidden rounded-lg bg-[#0E1015] disabled:opacity-45 cursor-pointer group"
-                      >
-                        {ep.still_path ? (
-                          <img src={ep.still_path} alt={ep.name} loading="lazy" className="h-full w-full object-cover" />
-                        ) : (
-                          <div className="h-full w-full flex items-center justify-center text-xs text-[#6E717E]">
-                            E{ep.episode_number}
-                          </div>
-                        )}
-                        {ep.is_released && (
-                          <div className="absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                            <Play className="h-6 w-6 text-white fill-white" />
-                          </div>
-                        )}
-                        {ratio > 0 && (
-                          <div className="absolute inset-x-0 bottom-0 h-1 bg-[#252730]">
-                            <div className="h-full bg-[#E50914]" style={{ width: `${Math.round(ratio * 100)}%` }} />
-                          </div>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={!ep.is_released}
-                        onClick={() => launchPlayer({ season: selectedSeasonNum, episode: ep.episode_number })}
-                        className="min-w-0 flex-1 text-left cursor-pointer disabled:cursor-default"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-[#9E9EA7] tabular-nums">E{ep.episode_number}</span>
-                          <span className="truncate text-sm font-semibold text-white">
-                            {ep.name || `Episode ${ep.episode_number}`}
-                          </span>
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 text-xs text-[#9E9EA7] tabular-nums">
-                          {ep.runtime ? <span>{ep.runtime}m</span> : null}
-                          {!ep.is_released && (
-                            <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[11px] text-amber-400">
-                              Unreleased {ep.air_date || ''}
-                            </span>
-                          )}
-                        </div>
-                        {ep.overview && <p className="mt-1 text-xs text-[#9E9EA7] line-clamp-2">{ep.overview}</p>}
-                      </button>
-
-                      {ep.is_released && (
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                         <button
                           type="button"
-                          onClick={() => handleToggleEpisodeWatched(ep)}
-                          title={watched ? 'Mark unwatched' : 'Mark watched'}
-                          aria-label={watched ? `Unmark episode ${ep.episode_number}` : `Mark episode ${ep.episode_number} watched`}
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
-                            watched
-                              ? 'bg-[#E50914]/15 border-[#E50914] text-[#E50914]'
-                              : 'bg-[#1C1D24] border-[#252730] text-[#9E9EA7] hover:text-white'
-                          }`}
+                          disabled={!ep.is_released}
+                          onClick={() => launchPlayer({ season: selectedSeasonNum, episode: ep.episode_number })}
+                          className="relative h-16 w-28 sm:h-20 sm:w-36 shrink-0 overflow-hidden rounded-lg bg-[#0E1015] disabled:opacity-45 cursor-pointer group"
                         >
-                          <Check className="h-4 w-4" />
+                          {ep.still_path ? (
+                            <img src={ep.still_path} alt={ep.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                          ) : (
+                            <div className="h-full w-full flex items-center justify-center text-xs text-[#6E717E]">
+                              E{ep.episode_number}
+                            </div>
+                          )}
+                          {ep.is_released && (
+                            <div className="absolute inset-0 bg-black/35 flex items-center justify-center touch-overlay">
+                              <Play className="h-5 w-5 sm:h-6 sm:w-6 text-white fill-white" />
+                            </div>
+                          )}
+                          {ratio > 0 && (
+                            <div className="absolute inset-x-0 bottom-0 h-1 bg-[#252730]">
+                              <div className="h-full bg-[#E50914]" style={{ width: `${Math.round(ratio * 100)}%` }} />
+                            </div>
+                          )}
                         </button>
+
+                        <button
+                          type="button"
+                          disabled={!ep.is_released}
+                          onClick={() => launchPlayer({ season: selectedSeasonNum, episode: ep.episode_number })}
+                          className="min-w-0 flex-1 text-left cursor-pointer disabled:cursor-default"
+                        >
+                          <div className="flex items-start sm:items-center gap-1.5 sm:gap-2">
+                            <span className="text-xs font-bold text-[#9E9EA7] tabular-nums shrink-0 mt-0.5 sm:mt-0">
+                              E{ep.episode_number}
+                            </span>
+                            <span className="line-clamp-2 sm:truncate text-[13px] sm:text-sm font-semibold text-white leading-snug">
+                              {ep.name || `Episode ${ep.episode_number}`}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex items-center gap-2 text-xs text-[#9E9EA7] tabular-nums">
+                            {ep.runtime ? <span>{ep.runtime}m</span> : null}
+                            {!ep.is_released && (
+                              <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[11px] text-amber-400">
+                                Unreleased {ep.air_date || ''}
+                              </span>
+                            )}
+                          </div>
+                          {ep.overview && (
+                            <p className="hidden sm:line-clamp-2 mt-1 text-xs text-[#9E9EA7]">{ep.overview}</p>
+                          )}
+                        </button>
+
+                        {ep.is_released && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleEpisodeWatched(ep)}
+                            title={watched ? 'Mark unwatched' : 'Mark watched'}
+                            aria-label={watched ? `Unmark episode ${ep.episode_number}` : `Mark episode ${ep.episode_number} watched`}
+                            className={`flex h-10 w-10 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg border transition-colors active:scale-[0.95] cursor-pointer ${
+                              watched
+                                ? 'bg-[#E50914]/15 border-[#E50914] text-[#E50914]'
+                                : 'bg-[#1C1D24] border-[#252730] text-[#9E9EA7] hover:text-white'
+                            }`}
+                          >
+                            <Check className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+
+                      {ep.overview && (
+                        <p className="sm:hidden text-xs text-[#9E9EA7] line-clamp-2 leading-relaxed">{ep.overview}</p>
                       )}
                     </div>
                   );

@@ -19,10 +19,19 @@
 
 :root {
   color-scheme: dark;
-  font-family: "Iosevka", "Iosevka Extended", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: system-ui, -apple-system, "Roboto", "Segoe UI", sans-serif;
   background-color: #07080B;
   color: #FFFFFF;
   caret-color: #E50914;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-x: none;
+}
+
+@media (min-width: 768px) {
+  :root {
+    font-family: "Iosevka", "Iosevka Extended", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
 }
 
 ::selection {
@@ -69,6 +78,47 @@
 video::cue {
   background-color: rgba(7, 8, 11, 0.82);
   color: #FFFFFF;
-  font-size: var(--ezmv-sub-size, 22px);
+  font-size: clamp(14px, 3.2vw, var(--ezmv-sub-size, 22px));
   line-height: 1.35;
+}
+
+.touch-overlay {
+  opacity: 0.92;
+  transition: opacity 200ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .touch-overlay {
+    opacity: 0;
+  }
+  .group:hover .touch-overlay,
+  .group:focus-visible .touch-overlay {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (max-width: 767px), (max-height: 500px) {
+  .player-header-auto {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 30;
+    border-bottom-color: transparent;
+    background: linear-gradient(to bottom, rgba(7, 8, 11, 0.88), rgba(7, 8, 11, 0.45) 65%, transparent);
+  }
+  .player-header-auto[data-hidden="true"] {
+    opacity: 0;
+    transform: translateY(-8px);
+    pointer-events: none;
+  }
 }

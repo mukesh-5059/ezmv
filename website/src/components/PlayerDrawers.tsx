@@ -12,6 +12,7 @@ import type {
 } from '../types';
 import { MAX_SUBTITLE_FONT_SIZE, MIN_SUBTITLE_FONT_SIZE, saveSettings } from '../lib/settings';
 import { EXTERNAL_PLAYER_OPTIONS, formatBytes, getExternalPlayerAction } from '../lib/streamRanker';
+import { useSheetDrag } from '../lib/useSheetDrag';
 
 export type PlayerPanel = 'none' | 'sources' | 'subtitles' | 'episodes';
 
@@ -43,7 +44,7 @@ export function ExternalPlayerSelect({
       onChange={(e) => onChange(e.target.value as ExternalPlayerId)}
       className={
         className ||
-        'w-full h-11 rounded-xl bg-[#131418] border border-[#252730] px-3.5 text-sm font-semibold text-white cursor-pointer'
+        'w-full h-11 rounded-xl bg-[#131418] border border-[#252730] px-3.5 text-base sm:text-sm font-semibold text-white cursor-pointer'
       }
     >
       {EXTERNAL_PLAYER_OPTIONS.map((opt) => (
@@ -184,37 +185,57 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
   } = props;
 
   const isOpen = panel !== 'none';
+  const { expanded, dragY, dragging, handleProps } = useSheetDrag({
+    isOpen,
+    onClose,
+    expandable: true,
+    mobileOnlyBelowSm: true,
+  });
+
+  const sheetHeightClass = expanded
+    ? 'h-[92dvh] max-h-none'
+    : 'h-[68dvh] [@media(max-height:500px)]:h-[88dvh] max-h-[640px]';
 
   return (
     <>
       <div
         onClick={onClose}
         aria-hidden={!isOpen}
-        className={`fixed inset-0 top-14 z-20 bg-black/50 transition-opacity duration-200 ${
+        className={`absolute inset-0 z-30 bg-black/55 transition-opacity duration-200 ${
           isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       />
 
       <aside
         aria-hidden={!isOpen}
-        className={`absolute top-0 right-0 bottom-0 z-30 w-full sm:w-[440px] lg:w-[480px] bg-[#0E1015] border-l border-[#1C1D24] flex flex-col transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          isOpen ? 'translate-x-0 pointer-events-auto' : 'translate-x-full pointer-events-none'
+        style={dragging && dragY !== null ? { transform: `translateY(${dragY}px)` } : undefined}
+        className={`absolute inset-x-0 bottom-0 ${sheetHeightClass} rounded-t-2xl border-t sm:inset-x-auto sm:top-0 sm:right-0 sm:bottom-0 sm:h-auto sm:[@media(max-height:500px)]:h-auto sm:max-h-none sm:w-[440px] sm:[@media(max-height:500px)]:w-[380px] lg:w-[480px] sm:rounded-none sm:border-t-0 sm:border-l z-40 bg-[#0E1015] border-[#1C1D24] flex flex-col transform ${
+          dragging ? 'transition-none' : 'transition-[transform,height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+        } ${
+          isOpen
+            ? 'translate-y-0 sm:translate-x-0 pointer-events-auto'
+            : 'translate-y-full sm:translate-y-0 sm:translate-x-full pointer-events-none'
         }`}
       >
-        <div className="h-14 px-5 border-b border-[#1C1D24] flex items-center justify-between shrink-0">
-          <h2 className="text-base font-bold text-white">{PANEL_TITLES[renderedPanel]}</h2>
-          <button
-            type="button"
-            aria-label="Close panel"
-            onClick={onClose}
-            className="h-9 w-9 flex items-center justify-center rounded-lg text-[#9E9EA7] hover:bg-[#1C1D24] hover:text-white cursor-pointer"
-          >
-            <X className="h-5 w-5" />
-          </button>
+        <div {...handleProps} className="touch-none sm:touch-auto select-none shrink-0">
+          <div className="sm:hidden flex justify-center pt-2.5 pb-1">
+            <div className="h-1 w-10 rounded-full bg-[#30323E]" />
+          </div>
+          <div className="h-12 sm:h-14 px-4 sm:px-5 border-b border-[#1C1D24] flex items-center justify-between">
+            <h2 className="text-base font-bold text-white">{PANEL_TITLES[renderedPanel]}</h2>
+            <button
+              type="button"
+              aria-label="Close panel"
+              onClick={onClose}
+              className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-lg text-[#9E9EA7] hover:bg-[#1C1D24] hover:text-white active:scale-[0.95] cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {renderedPanel === 'sources' && (
-          <div className="flex-1 overflow-y-auto p-5 space-y-5 scrollbar-thin">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-5 scrollbar-thin">
             <label className="block space-y-2">
               <span className="block text-sm font-semibold text-[#9E9EA7]">External Player</span>
               <ExternalPlayerSelect value={externalPlayer} onChange={onExternalPlayerChange} />
@@ -227,7 +248,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
               <button
                 type="button"
                 onClick={onRefreshStreams}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E50914] cursor-pointer"
+                className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1.5 px-2 -mr-2 text-xs font-semibold text-[#E50914] cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>Refresh</span>
@@ -262,18 +283,18 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                         {s.languages?.length ? <span>{s.languages.join(', ')}</span> : null}
                       </div>
                     </button>
-                    <div className="mt-2.5 pt-2.5 border-t border-[#1C1D24] flex items-center gap-4 text-xs">
+                    <div className="mt-2.5 pt-2.5 border-t border-[#1C1D24] flex flex-wrap items-center gap-4 text-xs">
                       <ExternalPlayerTrigger
                         stream={s}
                         player={externalPlayer}
                         title={mediaTitle}
                         compact
-                        className="inline-flex items-center gap-1.5 text-[#9E9EA7] hover:text-white cursor-pointer"
+                        className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1.5 text-[#9E9EA7] hover:text-white cursor-pointer"
                       />
                       <button
                         type="button"
                         onClick={() => onCopyUrl(s.url)}
-                        className="inline-flex items-center gap-1.5 text-[#9E9EA7] hover:text-white cursor-pointer"
+                        className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1.5 text-[#9E9EA7] hover:text-white cursor-pointer"
                       >
                         <Copy className="h-3.5 w-3.5" />
                         <span>{copiedUrl === s.url ? 'Copied' : 'Copy Link'}</span>
@@ -292,7 +313,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                 {ranked?.externalOnlyStreams.map((s) => (
                   <div
                     key={s.url}
-                    className="rounded-xl bg-[#131418] border border-[#1C1D24] p-3.5 flex items-center justify-between gap-3"
+                    className="rounded-xl bg-[#131418] border border-[#1C1D24] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
                       <div className="truncate text-sm font-bold text-white">
@@ -300,18 +321,18 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                       </div>
                       <div className="truncate text-xs text-[#6E717E] mt-0.5">{s.incompatibilityReason}</div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       <ExternalPlayerTrigger
                         stream={s}
                         player={externalPlayer}
                         title={mediaTitle}
                         compact
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#1C1D24] border border-[#30323E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                        className="inline-flex min-h-[40px] sm:min-h-0 flex-1 sm:flex-none justify-center items-center gap-1 rounded-lg bg-[#1C1D24] border border-[#30323E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
                       />
                       <button
                         type="button"
                         onClick={() => onCopyUrl(s.url)}
-                        className="rounded-lg bg-[#1C1D24] border border-[#30323E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                        className="min-h-[40px] sm:min-h-0 rounded-lg bg-[#1C1D24] border border-[#30323E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
                       >
                         {copiedUrl === s.url ? 'Copied' : 'Copy'}
                       </button>
@@ -348,12 +369,12 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-bold text-white">{s.provider}</span>
                             {biasLabel && (
-                              <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[10px] font-medium text-[#E0E0E6]">
+                              <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[11px] font-medium text-[#E0E0E6]">
                                 {biasLabel}
                               </span>
                             )}
                             {s.sandboxCompatible === false && (
-                              <span className="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                              <span className="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[11px] font-medium text-amber-300">
                                 Needs Popups Allowed
                               </span>
                             )}
@@ -373,13 +394,13 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
         )}
 
         {renderedPanel === 'episodes' && isTv && (
-          <div className="flex-1 overflow-y-auto p-5 space-y-4 scrollbar-thin">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 scrollbar-thin">
             {seasons.length > 1 ? (
               <select
                 aria-label="Season"
                 value={drawerSeasonNum}
                 onChange={(e) => onSelectDrawerSeason(Number(e.target.value))}
-                className="w-full h-11 rounded-xl bg-[#131418] border border-[#252730] px-3.5 text-sm font-semibold text-white"
+                className="w-full h-11 rounded-xl bg-[#131418] border border-[#252730] px-3.5 text-base sm:text-sm font-semibold text-white"
               >
                 {seasons.map((s) => (
                   <option key={s.season_number} value={s.season_number}>
@@ -411,15 +432,15 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                       type="button"
                       disabled={!ep.is_released}
                       onClick={() => onSelectEpisode(drawerSeasonNum, ep)}
-                      className={`w-full text-left rounded-xl border p-3 flex items-center gap-3.5 transition-colors disabled:opacity-45 cursor-pointer ${
+                      className={`w-full min-h-[64px] text-left rounded-xl border p-2.5 sm:p-3 flex items-center gap-3 sm:gap-3.5 transition-colors active:scale-[0.99] disabled:opacity-45 cursor-pointer ${
                         isPlayingThis
                           ? 'bg-[#E50914]/15 border-[#E50914]'
                           : 'bg-[#131418] border-[#1C1D24] hover:border-[#30323E]'
                       }`}
                     >
-                      <div className="relative h-16 w-28 shrink-0 overflow-hidden rounded-lg bg-[#07080B]">
+                      <div className="relative h-14 w-24 sm:h-16 sm:w-28 shrink-0 overflow-hidden rounded-lg bg-[#07080B]">
                         {ep.still_path ? (
-                          <img src={ep.still_path} alt={ep.name} loading="lazy" className="h-full w-full object-cover" />
+                          <img src={ep.still_path} alt={ep.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
                         ) : (
                           <div className="h-full w-full flex items-center justify-center text-xs text-[#6E717E]">
                             E{ep.episode_number}
@@ -438,11 +459,11 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-[#9E9EA7] tabular-nums">
+                        <div className="flex items-start sm:items-center gap-1.5">
+                          <span className="text-xs font-bold text-[#9E9EA7] tabular-nums shrink-0 mt-0.5 sm:mt-0">
                             E{ep.episode_number}
                           </span>
-                          <span className="truncate text-sm font-semibold text-white">
+                          <span className="line-clamp-2 sm:truncate text-[13px] sm:text-sm font-semibold text-white leading-snug">
                             {ep.name || `Episode ${ep.episode_number}`}
                           </span>
                         </div>
@@ -465,9 +486,9 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
         )}
 
         {renderedPanel === 'subtitles' && (
-          <div className="flex-1 overflow-y-auto p-5 space-y-5 scrollbar-thin">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-5 scrollbar-thin">
             <div className="rounded-xl bg-[#131418] border border-[#1C1D24] p-4 space-y-4">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <span className="text-sm font-medium text-[#E0E0E6]">Timing Offset</span>
                 <div className="flex items-center gap-2 tabular-nums">
                   {subDelay !== 0 && (
@@ -477,7 +498,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                         onSubDelayChange(0);
                         saveSettings({ subtitleDelaySeconds: 0 });
                       }}
-                      className="h-9 px-2.5 rounded-lg bg-[#1C1D24] text-xs font-medium text-[#9E9EA7] hover:text-white cursor-pointer"
+                      className="h-10 sm:h-9 px-2.5 rounded-lg bg-[#1C1D24] text-xs font-medium text-[#9E9EA7] hover:text-white cursor-pointer"
                     >
                       Reset
                     </button>
@@ -489,11 +510,11 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                       onSubDelayChange(next);
                       saveSettings({ subtitleDelaySeconds: next });
                     }}
-                    className="h-9 px-3 rounded-lg bg-[#1C1D24] hover:bg-[#252730] text-sm font-semibold text-white cursor-pointer"
+                    className="h-10 sm:h-9 px-3 rounded-lg bg-[#1C1D24] hover:bg-[#252730] text-sm font-semibold text-white cursor-pointer"
                   >
                     -0.5s
                   </button>
-                  <span className="w-14 text-center text-sm font-bold text-white">
+                  <span className="w-12 sm:w-14 text-center text-sm font-bold text-white">
                     {subDelay > 0 ? `+${subDelay}s` : `${subDelay}s`}
                   </span>
                   <button
@@ -503,14 +524,14 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                       onSubDelayChange(next);
                       saveSettings({ subtitleDelaySeconds: next });
                     }}
-                    className="h-9 px-3 rounded-lg bg-[#1C1D24] hover:bg-[#252730] text-sm font-semibold text-white cursor-pointer"
+                    className="h-10 sm:h-9 px-3 rounded-lg bg-[#1C1D24] hover:bg-[#252730] text-sm font-semibold text-white cursor-pointer"
                   >
                     +0.5s
                   </button>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <span className="text-sm font-medium text-[#E0E0E6]">Subtitle Size</span>
                 <div className="flex items-center gap-2 tabular-nums">
                   <button
@@ -522,7 +543,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                       onSubSizeChange(next);
                       saveSettings({ subtitleFontSize: next });
                     }}
-                    className="h-9 w-9 flex items-center justify-center rounded-lg bg-[#1C1D24] hover:bg-[#252730] text-white disabled:opacity-40 cursor-pointer"
+                    className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-lg bg-[#1C1D24] hover:bg-[#252730] text-white disabled:opacity-40 cursor-pointer"
                   >
                     <Minus className="h-4 w-4" />
                   </button>
@@ -536,7 +557,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                       onSubSizeChange(next);
                       saveSettings({ subtitleFontSize: next });
                     }}
-                    className="h-9 w-9 flex items-center justify-center rounded-lg bg-[#1C1D24] hover:bg-[#252730] text-white disabled:opacity-40 cursor-pointer"
+                    className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-lg bg-[#1C1D24] hover:bg-[#252730] text-white disabled:opacity-40 cursor-pointer"
                   >
                     <Plus className="h-4 w-4" />
                   </button>
@@ -549,7 +570,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                 aria-label="Subtitle language"
                 value={subLangFilter}
                 onChange={(e) => onSubLangFilter(e.target.value)}
-                className="w-full h-11 rounded-xl bg-[#131418] border border-[#252730] px-3.5 text-sm font-semibold text-white cursor-pointer"
+                className="w-full h-11 rounded-xl bg-[#131418] border border-[#252730] px-3.5 text-base sm:text-sm font-semibold text-white cursor-pointer"
               >
                 <option value="All">All Languages ({totalOpenSubtitlesCount})</option>
                 {availableLanguages.map(({ language, count }) => (
@@ -566,14 +587,14 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                   value={subSearchQuery}
                   onChange={(e) => onSubSearchQuery(e.target.value)}
                   placeholder="Filter tracks by release or language…"
-                  className="w-full h-10 rounded-xl bg-[#131418] border border-[#252730] pl-10 pr-9 text-sm text-white placeholder:text-[#6E717E] focus:outline-none focus:border-[#E50914]"
+                  className="w-full h-11 sm:h-10 rounded-xl bg-[#131418] border border-[#252730] pl-10 pr-11 text-base sm:text-sm text-white placeholder:text-[#6E717E] focus:outline-none focus:border-[#E50914]"
                 />
                 {subSearchQuery && (
                   <button
                     type="button"
                     aria-label="Clear subtitle search"
                     onClick={() => onSubSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#9E9EA7] hover:text-white cursor-pointer"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center text-[#9E9EA7] hover:text-white cursor-pointer"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -584,7 +605,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
             <button
               type="button"
               onClick={onDisableSubtitles}
-              className={`w-full rounded-xl border px-4 py-3 text-left text-sm font-semibold flex items-center justify-between cursor-pointer ${
+              className={`w-full min-h-[46px] rounded-xl border px-4 py-3 text-left text-sm font-semibold flex items-center justify-between cursor-pointer ${
                 subtitlesOff
                   ? 'bg-[#E50914]/15 border-[#E50914] text-white'
                   : 'bg-[#131418] border-[#1C1D24] text-[#9E9EA7] hover:border-[#30323E] hover:text-white'
@@ -604,7 +625,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                     key={track.id}
                     type="button"
                     onClick={() => onSelectEmbeddedSub(track.id)}
-                    className={`w-full text-left rounded-xl border p-3.5 flex items-center justify-between gap-3 cursor-pointer ${
+                    className={`w-full min-h-[46px] text-left rounded-xl border p-3.5 flex items-center justify-between gap-3 cursor-pointer ${
                       track.active
                         ? 'bg-[#E50914]/15 border-[#E50914] text-white'
                         : 'bg-[#131418] border-[#1C1D24] text-[#E0E0E6] hover:border-[#30323E]'
@@ -641,7 +662,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                       key={track.url}
                       type="button"
                       onClick={() => onSelectSub(track)}
-                      className={`w-full text-left rounded-xl border p-3.5 flex items-start justify-between gap-3 cursor-pointer ${
+                      className={`w-full min-h-[48px] text-left rounded-xl border p-3.5 flex items-start justify-between gap-3 cursor-pointer ${
                         active
                           ? 'bg-[#E50914]/15 border-[#E50914] text-white'
                           : 'bg-[#131418] border-[#1C1D24] text-[#E0E0E6] hover:border-[#30323E]'
