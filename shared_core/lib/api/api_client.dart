@@ -579,22 +579,14 @@ class ApiClient {
       } catch (_) {}
     }
 
-    try {
-      final data = await _get('/api/v1/lists/popular', {'page': '$page'});
-      return PaginatedResponse<TraktListSummary>.fromJson(
-        data as Map<String, dynamic>,
-        (item) => TraktListSummary.fromJson(item as Map<String, dynamic>),
-      );
-    } catch (_) {
-      return PaginatedResponse<TraktListSummary>(
-        items: [],
-        page: page,
-        totalPages: 0,
-        totalItems: 0,
-        hasMore: false,
-        nextPage: null,
-      );
-    }
+    return PaginatedResponse<TraktListSummary>(
+      items: [],
+      page: page,
+      totalPages: 0,
+      totalItems: 0,
+      hasMore: false,
+      nextPage: null,
+    );
   }
 
   Future<PaginatedResponse<TraktListSummary>> searchLists(String query, {int page = 1}) async {
@@ -643,25 +635,14 @@ class ApiClient {
       } catch (_) {}
     }
 
-    try {
-      final data = await _get('/api/v1/lists/search', {
-        'q': cleanQuery,
-        'page': '$page',
-      });
-      return PaginatedResponse<TraktListSummary>.fromJson(
-        data as Map<String, dynamic>,
-        (item) => TraktListSummary.fromJson(item as Map<String, dynamic>),
-      );
-    } catch (_) {
-      return PaginatedResponse<TraktListSummary>(
-        items: [],
-        page: page,
-        totalPages: 0,
-        totalItems: 0,
-        hasMore: false,
-        nextPage: null,
-      );
-    }
+    return PaginatedResponse<TraktListSummary>(
+      items: [],
+      page: page,
+      totalPages: 0,
+      totalItems: 0,
+      hasMore: false,
+      nextPage: null,
+    );
   }
 
   Future<PaginatedResponse<MovieSummary>> getListItems(
@@ -767,37 +748,17 @@ class ApiClient {
       } catch (_) {}
     }
 
-    final queryParams = <String, String>{'page': '$page'};
-    if (type != null && type.isNotEmpty && type != 'all') queryParams['type'] = type;
-    if (genre != null && genre.isNotEmpty) queryParams['genre'] = genre;
-    if (year != null) queryParams['year'] = '$year';
-    if (minRating != null) queryParams['min_rating'] = '$minRating';
-    if (sortBy != null && sortBy.isNotEmpty) queryParams['sort_by'] = sortBy;
-    if (sortOrder != null && sortOrder.isNotEmpty) queryParams['sort_order'] = sortOrder;
-
-    try {
-      final data = await _get('/api/v1/lists/$listId/items', queryParams);
-      return PaginatedResponse<MovieSummary>.fromJson(
-        data as Map<String, dynamic>,
-        (item) => MovieSummary.fromJson(item as Map<String, dynamic>),
-      );
-    } catch (_) {
-      return PaginatedResponse<MovieSummary>(
-        items: [],
-        page: page,
-        totalPages: 0,
-        totalItems: 0,
-        hasMore: false,
-        nextPage: null,
-      );
-    }
+    return PaginatedResponse<MovieSummary>(
+      items: [],
+      page: page,
+      totalPages: 0,
+      totalItems: 0,
+      hasMore: false,
+      nextPage: null,
+    );
   }
 
-  Future<List<MovieSummary>> _fetchTraktMovieList(
-    Uri uri, {
-    String? fallbackPath,
-    Map<String, String>? fallbackParams,
-  }) async {
+  Future<List<MovieSummary>> _fetchTraktMovieList(Uri uri) async {
     if (enableClientTrakt && traktClientId.isNotEmpty) {
       try {
         final resp = await _client.get(
@@ -826,53 +787,27 @@ class ApiClient {
       } catch (_) {}
     }
 
-    if (fallbackPath != null) {
-      try {
-        final data = await _get(fallbackPath, fallbackParams);
-        if (data is List) {
-          return data.map((item) => MovieSummary.fromJson(item as Map<String, dynamic>)).toList();
-        } else if (data is Map<String, dynamic> && data['items'] is List) {
-          return (data['items'] as List).map((item) => MovieSummary.fromJson(item as Map<String, dynamic>)).toList();
-        }
-      } catch (_) {}
-    }
-
     return [];
   }
 
   Future<List<MovieSummary>> getTrendingMovies({int page = 1, int limit = 20}) async {
     final uri = Uri.parse('$traktBaseUrl/movies/trending?page=$page&limit=$limit');
-    return _fetchTraktMovieList(
-      uri,
-      fallbackPath: '/api/v1/movies/trending',
-      fallbackParams: {'page': '$page', 'limit': '$limit'},
-    );
+    return _fetchTraktMovieList(uri);
   }
 
   Future<List<MovieSummary>> getBoxOfficeMovies() async {
     final uri = Uri.parse('$traktBaseUrl/movies/boxoffice');
-    return _fetchTraktMovieList(
-      uri,
-      fallbackPath: '/api/v1/movies/boxoffice',
-    );
+    return _fetchTraktMovieList(uri);
   }
 
   Future<List<MovieSummary>> getAnticipatedMovies({int page = 1, int limit = 20}) async {
     final uri = Uri.parse('$traktBaseUrl/movies/anticipated?page=$page&limit=$limit');
-    return _fetchTraktMovieList(
-      uri,
-      fallbackPath: '/api/v1/movies/anticipated',
-      fallbackParams: {'page': '$page', 'limit': '$limit'},
-    );
+    return _fetchTraktMovieList(uri);
   }
 
   Future<List<MovieSummary>> getMostWatchedMovies({String period = 'weekly', int page = 1, int limit = 20}) async {
     final uri = Uri.parse('$traktBaseUrl/movies/watched/$period?page=$page&limit=$limit');
-    return _fetchTraktMovieList(
-      uri,
-      fallbackPath: '/api/v1/movies/watched/$period',
-      fallbackParams: {'page': '$page', 'limit': '$limit'},
-    );
+    return _fetchTraktMovieList(uri);
   }
 
   void close() => _client.close();

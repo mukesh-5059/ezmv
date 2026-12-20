@@ -27,3 +27,16 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Iosevka
+      fonts:
+        - asset: assets/fonts/Iosevka-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Iosevka-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Iosevka-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Iosevka-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Iosevka-ExtraBold.ttf
+          weight: 800

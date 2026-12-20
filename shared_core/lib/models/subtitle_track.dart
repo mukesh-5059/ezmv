@@ -22,7 +22,9 @@ class SubtitleTrack {
   bool get isExternal => url.isNotEmpty;
   bool get isEmbedded => !isExternal && id != null;
   bool get isFromStream => source != null && source!.isNotEmpty && source != 'OpenSubtitles';
-  bool get isEnglish => _matchesLanguage(language, 'english') || _matchesLanguage(name, 'english');
+  bool get isEnglish => matchesLanguage('english');
+  bool matchesLanguage(String preferred) =>
+      _matchesLanguage(language, preferred) || _matchesLanguage(name, preferred);
 
   String get label {
     final lang = language.trim();

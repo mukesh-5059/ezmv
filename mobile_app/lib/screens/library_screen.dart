@@ -1,21 +1,35 @@
 import 'package:flutter/material.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
-import '../widgets/movie_grid.dart';
-import 'watchlist_screen.dart';
-import 'starred_lists_screen.dart';
+import '../widgets/movie_card.dart';
+import 'details_screen.dart';
+import 'list_movies_screen.dart';
+import 'player_screen.dart';
+
+enum _LibraryTab { continueWatching, watchlist, history, lists }
 
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key});
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onBrowseHome;
+  final VoidCallback? onLibraryChanged;
+
+  const LibraryScreen({
+    super.key,
+    this.onOpenSettings,
+    this.onBrowseHome,
+    this.onLibraryChanged,
+  });
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
 class _LibraryScreenState extends State<LibraryScreen> {
-  List<MovieSummary> _history = [];
-  int _watchlistCount = 0;
-  int _starredListsCount = 0;
+  _LibraryTab _tab = _LibraryTab.continueWatching;
+  List<ContinueWatchingEntry> _continueItems = [];
+  List<MovieSummary> _watchlist = [];
+  List<LibraryHistoryItem> _historyItems = [];
+  List<TraktList> _starredLists = [];
   bool _isLoading = true;
 
   @override
@@ -26,236 +40,569 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
-    final continueWatching = await StorageService.instance.getContinueWatching();
-    final completed = await StorageService.instance.getCompletedWatching();
-    final combined = <MovieSummary>[
-      ...continueWatching.map((e) => e.toMovieSummary()),
-      ...completed.map((e) => e.toMovieSummary()),
-    ];
-    final seen = <String>{};
-    final unique = <MovieSummary>[];
-    for (final m in combined) {
-      final key = m.imdbId.isNotEmpty ? m.imdbId : '${m.tmdbId}';
-      if (key.isNotEmpty && seen.add(key)) {
-        unique.add(m);
-      }
-    }
-
-    final watchlist = await StorageService.instance.getWatchlist();
-    final starredLists = await StorageService.instance.getStarredLists();
+    final results = await Future.wait([
+      StorageService.instance.getContinueWatching(),
+      StorageService.instance.getWatchlist(),
+      StorageService.instance.getLibraryHistory(),
+      StorageService.instance.getStarredLists(),
+    ]);
 
     if (mounted) {
       setState(() {
-        _history = unique;
-        _watchlistCount = watchlist.length;
-        _starredListsCount = starredLists.length;
+        _continueItems = results[0] as List<ContinueWatchingEntry>;
+        _watchlist = results[1] as List<MovieSummary>;
+        _historyItems = results[2] as List<LibraryHistoryItem>;
+        _starredLists = results[3] as List<TraktList>;
         _isLoading = false;
       });
     }
+    widget.onLibraryChanged?.call();
   }
 
-  Widget _buildPrimaryRedCard({
-    required String title,
-    required String subtitle,
-    required int count,
-    required String countSuffix,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    return Expanded(
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(14),
-          child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  MobileTheme.accent.withValues(alpha: 0.28),
-                  MobileTheme.surfaceElevated,
-                ],
-              ),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: MobileTheme.accent.withValues(alpha: 0.5),
-                width: 1,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: MobileTheme.accent,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(icon, color: Colors.white, size: 20),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: Colors.black45,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.white24, width: 0.6),
-                      ),
-                      child: Text(
-                        '$count',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
+  Future<void> _clearHistory() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: MobileTheme.surfaceElevated,
+        title: const Text('Clear Watch History?', style: TextStyle(color: Colors.white)),
+        content: const Text(
+          'This will remove all continue watching and watch history from this device.',
+          style: TextStyle(color: MobileTheme.textBody),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: MobileTheme.textSecondary)),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: MobileTheme.accent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true) {
+      await StorageService.instance.clearAllHistory();
+      await _loadData();
+    }
+  }
+
+  Future<void> _resumeEntry(ContinueWatchingEntry entry) async {
+    final summary = entry.toMovieSummary();
+    final epLabel = (entry.isTv && entry.season != null && entry.episode != null)
+        ? ' S${entry.season}E${entry.episode}'
+        : '';
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlayerScreen(
+          movieTitle: '${summary.title}$epLabel',
+          imdbId: summary.imdbId,
+          tmdbId: summary.tmdbId,
+          mediaType: summary.mediaType,
+          season: entry.season,
+          episode: entry.episode,
+          initialPositionSeconds: entry.positionMs ~/ 1000,
+          posterPath: summary.posterPath,
+          backdropPath: summary.backdropPath,
+          overview: summary.overview,
+          releaseDate: summary.releaseDate,
+          ratingScore: summary.ratingScore,
+          voteCount: summary.voteCount,
+          genres: summary.genres.map((g) => g.name).toList(),
+          originalLanguage: summary.originalLanguage,
+          runtimeMinutes: summary.runtime,
+        ),
+      ),
+    );
+    _loadData();
+  }
+
+  String _formatRemaining(int posMs, int durMs) {
+    if (durMs <= 0) return 'In progress';
+    final leftMin = ((durMs - posMs) / 60000).round().clamp(1, 9999);
+    return '${leftMin}m left';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isTablet = MobileBreakpoints.isTablet(context);
+    final hPad = isTablet ? 24.0 : 14.0;
+
+    return Scaffold(
+      backgroundColor: MobileTheme.background,
+      body: SafeArea(
+        bottom: false,
+        child: RefreshIndicator(
+          color: MobileTheme.accent,
+          backgroundColor: MobileTheme.surfaceElevated,
+          onRefresh: _loadData,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(hPad, 16, hPad, 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'My Library',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: isTablet ? 24 : 20,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.bold,
+                      if (_historyItems.isNotEmpty)
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: MobileTheme.textSecondary,
+                            backgroundColor: MobileTheme.surface,
+                            side: const BorderSide(color: MobileTheme.borderStrong),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            minimumSize: const Size(0, 40),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          onPressed: _clearHistory,
+                          icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                          label: Text(
+                            isTablet ? 'Clear Watch History' : 'Clear',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      if (!isTablet && widget.onOpenSettings != null) ...[
+                        const SizedBox(width: 8),
+                        InkWell(
+                          onTap: widget.onOpenSettings,
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: MobileTheme.surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: MobileTheme.borderStrong),
+                            ),
+                            child: const Icon(Icons.settings_outlined, color: MobileTheme.textBody, size: 18),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    color: Colors.white60,
-                    fontSize: 11,
+              ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 42,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: EdgeInsets.symmetric(horizontal: hPad),
+                    children: [
+                      _tabChip(
+                        _LibraryTab.continueWatching,
+                        isTablet
+                            ? 'Continue Watching (${_continueItems.length})'
+                            : 'Continue (${_continueItems.length})',
+                      ),
+                      const SizedBox(width: 8),
+                      _tabChip(_LibraryTab.watchlist, 'Watchlist (${_watchlist.length})'),
+                      const SizedBox(width: 8),
+                      _tabChip(_LibraryTab.history, 'History (${_historyItems.length})'),
+                      const SizedBox(width: 8),
+                      _tabChip(
+                        _LibraryTab.lists,
+                        isTablet ? 'Starred Lists (${_starredLists.length})' : 'Lists (${_starredLists.length})',
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 16)),
+              if (_isLoading)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(child: CircularProgressIndicator(color: MobileTheme.accent)),
+                )
+              else
+                ..._buildTabSlivers(isTablet, hPad),
+              const SliverToBoxAdapter(child: SizedBox(height: 28)),
+            ],
           ),
         ),
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Library',
-          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18),
+  Widget _tabChip(_LibraryTab tab, String label) {
+    final active = _tab == tab;
+    return InkWell(
+      onTap: () => setState(() => _tab = tab),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: active ? MobileTheme.accent : MobileTheme.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
         ),
-        actions: [
-          if (_history.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.delete_sweep_outlined, color: Colors.white70),
-              tooltip: 'Clear History',
-              onPressed: () async {
-                final confirm = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    backgroundColor: MobileTheme.surfaceElevated,
-                    title: const Text('Clear Watch History?', style: TextStyle(color: Colors.white)),
-                    content: const Text('This will remove all titles from your local history list.', style: TextStyle(color: Colors.white70)),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
-                      ),
-                      FilledButton(
-                        style: FilledButton.styleFrom(backgroundColor: MobileTheme.accent),
-                        onPressed: () => Navigator.pop(ctx, true),
-                        child: const Text('Clear'),
-                      ),
-                    ],
-                  ),
-                );
-
-                if (confirm == true) {
-                  await StorageService.instance.clearContinueWatching();
-                  await StorageService.instance.clearCompletedWatching();
-                  _loadData();
-                }
-              },
-            ),
-        ],
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? Colors.white : MobileTheme.textSecondary,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: MobileTheme.accent))
-          : RefreshIndicator(
-              color: MobileTheme.accent,
-              backgroundColor: MobileTheme.surfaceElevated,
-              onRefresh: _loadData,
-              child: MovieGrid(
-                header: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Top Red Cards
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-                      child: Row(
-                        children: [
-                          _buildPrimaryRedCard(
-                            title: 'Watchlist',
-                            subtitle: 'Saved Titles',
-                            count: _watchlistCount,
-                            countSuffix: 'items',
-                            icon: Icons.bookmark_rounded,
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => const WatchlistScreen(),
-                                ),
-                              ).then((_) => _loadData());
-                            },
-                          ),
-                          const SizedBox(width: 12),
-                          _buildPrimaryRedCard(
-                            title: 'Starred Lists',
-                            subtitle: 'Curated Collections',
-                            count: _starredListsCount,
-                            countSuffix: 'lists',
-                            icon: Icons.star_rounded,
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => const StarredListsScreen(),
-                                ),
-                              ).then((_) => _loadData());
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
+    );
+  }
 
-                    // Section Header: Watch History
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Text(
-                        'CONTINUE WATCHING & HISTORY${_history.isNotEmpty ? ' (${_history.length})' : ''}',
-                        style: const TextStyle(
-                          color: Colors.white38,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                ),
-                initialMovies: _history,
-                showFilters: _history.isNotEmpty,
-                emptyMessage: 'No history yet',
+  List<Widget> _buildTabSlivers(bool isTablet, double hPad) {
+    switch (_tab) {
+      case _LibraryTab.continueWatching:
+        if (_continueItems.isEmpty) {
+          return [
+            _emptySliver(
+              hPad,
+              'Nothing in progress yet. Start playing any movie or episode from Home.',
+              actionLabel: widget.onBrowseHome != null ? 'Browse Home' : null,
+              onAction: widget.onBrowseHome,
+            ),
+          ];
+        }
+        if (!isTablet) {
+          return [
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: hPad),
+              sliver: SliverList.separated(
+                itemCount: _continueItems.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, index) => _mobileResumeRow(_continueItems[index]),
               ),
             ),
+          ];
+        }
+        return [
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: hPad),
+            sliver: SliverLayoutBuilder(
+              builder: (context, constraints) {
+                final cols = MobileBreakpoints.gridColumns(constraints.crossAxisExtent);
+                return SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    childAspectRatio: 0.52,
+                    crossAxisSpacing: 16,
+                    mainAxisSpacing: 16,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      final entry = _continueItems[index];
+                      final epTag = (entry.isTv && entry.season != null && entry.episode != null)
+                          ? 'S${entry.season} E${entry.episode}'
+                          : null;
+                      return MovieCard(
+                        movie: entry.toMovieSummary(),
+                        width: double.infinity,
+                        progress: entry.progress,
+                        subtitle: epTag,
+                        onTap: () => _resumeEntry(entry),
+                      );
+                    },
+                    childCount: _continueItems.length,
+                  ),
+                );
+              },
+            ),
+          ),
+        ];
+
+      case _LibraryTab.watchlist:
+        if (_watchlist.isEmpty) {
+          return [_emptySliver(hPad, 'Your watchlist is empty. Tap + Watchlist on any title to save it here.')];
+        }
+        return [
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: hPad),
+            sliver: _adaptiveMovieGrid(
+              items: _watchlist,
+              isWatchedFn: (_) => false,
+            ),
+          ),
+        ];
+
+      case _LibraryTab.history:
+        if (_historyItems.isEmpty) {
+          return [_emptySliver(hPad, 'No watch history recorded on this device yet.')];
+        }
+        return [
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: hPad),
+            sliver: _adaptiveMovieGrid(
+              items: _historyItems.map((e) => e.toMovieSummary()).toList(),
+              isWatchedFn: (idx) =>
+                  _historyItems[idx].state == LibraryMediaState.completed ||
+                  _historyItems[idx].state == LibraryMediaState.caughtUp,
+            ),
+          ),
+        ];
+
+      case _LibraryTab.lists:
+        if (_starredLists.isEmpty) {
+          return [_emptySliver(hPad, 'No starred lists yet. Browse Curated Lists under Search to save lists.')];
+        }
+        return [
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: hPad),
+            sliver: SliverLayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.crossAxisExtent >= 900 ? 3 : (constraints.crossAxisExtent >= 560 ? 2 : 1);
+                if (cols == 1) {
+                  return SliverList.separated(
+                    itemCount: _starredLists.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (_, i) => _starredListCard(_starredLists[i]),
+                  );
+                }
+                return SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    mainAxisExtent: 112,
+                    crossAxisSpacing: 14,
+                    mainAxisSpacing: 14,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (_, i) => _starredListCard(_starredLists[i]),
+                    childCount: _starredLists.length,
+                  ),
+                );
+              },
+            ),
+          ),
+        ];
+    }
+  }
+
+  Widget _mobileResumeRow(ContinueWatchingEntry entry) {
+    final movie = entry.toMovieSummary();
+    final thumb = movie.backdropUrl.isNotEmpty ? movie.backdropUrl : movie.posterUrl;
+    final sub = (entry.isTv && entry.season != null && entry.episode != null)
+        ? 'S${entry.season} E${entry.episode} · ${_formatRemaining(entry.positionMs, entry.durationMs)}'
+        : _formatRemaining(entry.positionMs, entry.durationMs);
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: MobileTheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: MobileTheme.borderSubtle),
+      ),
+      child: Row(
+        children: [
+          InkWell(
+            onTap: () => _resumeEntry(entry),
+            borderRadius: BorderRadius.circular(8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: 104,
+                height: 60,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    thumb.isNotEmpty
+                        ? Image.network(thumb, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: MobileTheme.rail))
+                        : Container(color: MobileTheme.rail),
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      child: LinearProgressIndicator(
+                        value: entry.progress.clamp(0.05, 1.0),
+                        backgroundColor: MobileTheme.surfaceElevatedHover,
+                        valueColor: const AlwaysStoppedAnimation<Color>(MobileTheme.accent),
+                        minHeight: 3.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: InkWell(
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DetailsScreen(movie: movie)),
+                ).then((_) => _loadData());
+              },
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    movie.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    sub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          InkWell(
+            onTap: () => _resumeEntry(entry),
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: MobileTheme.accent,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _adaptiveMovieGrid({
+    required List<MovieSummary> items,
+    required bool Function(int index) isWatchedFn,
+  }) {
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final cols = MobileBreakpoints.gridColumns(constraints.crossAxisExtent);
+        return SliverGrid(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            childAspectRatio: 0.52,
+            crossAxisSpacing: cols <= 2 ? 12 : 16,
+            mainAxisSpacing: 16,
+          ),
+          delegate: SliverChildBuilderDelegate(
+            (context, index) => MovieCard(
+              movie: items[index],
+              width: double.infinity,
+              isWatched: isWatchedFn(index),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DetailsScreen(movie: items[index])),
+                ).then((_) => _loadData());
+              },
+            ),
+            childCount: items.length,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _starredListCard(TraktList list) {
+    return InkWell(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => ListMoviesScreen(list: list)),
+        ).then((_) => _loadData());
+      },
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: MobileTheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: MobileTheme.borderSubtle),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.video_collection_outlined, color: MobileTheme.accent, size: 17),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    list.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                const Icon(Icons.star_rounded, color: MobileTheme.accent, size: 15),
+              ],
+            ),
+            if (list.description.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                list.description,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 12),
+              ),
+            ],
+            const SizedBox(height: 6),
+            Text(
+              '${list.itemCount} titles',
+              style: const TextStyle(color: MobileTheme.textMuted, fontSize: 11.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _emptySliver(double hPad, String msg, {String? actionLabel, VoidCallback? onAction}) {
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 44),
+          decoration: BoxDecoration(
+            color: MobileTheme.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: MobileTheme.borderSubtle),
+          ),
+          child: Column(
+            children: [
+              Text(
+                msg,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 13.5),
+              ),
+              if (actionLabel != null && onAction != null) ...[
+                const SizedBox(height: 16),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: MobileTheme.accent,
+                    minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: onAction,
+                  child: Text(actionLabel, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

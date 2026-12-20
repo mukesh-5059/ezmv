@@ -102,7 +102,7 @@ class SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _resetServerUrl() async {
     await StorageService.instance.resetApiBaseUrl();
-    ApiClient.instance = ApiClient(baseUrl: 'http://127.0.0.1:8000');
+    ApiClient.instance = ApiClient(baseUrl: ApiClient.defaultBaseUrl);
     _serverController.text = ApiClient.instance.baseUrl;
     _showToast('Reset server URL to default');
     await _testServerConnection();
@@ -210,16 +210,19 @@ class SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildCard({required List<Widget> children}) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: MobileTheme.surfaceElevated,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white10),
+    return Material(
+      color: MobileTheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: MobileTheme.borderSubtle),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: children,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
       ),
     );
   }
@@ -232,14 +235,26 @@ class SettingsScreenState extends State<SettingsScreen> {
       );
     }
 
+    final isTablet = MobileBreakpoints.isTablet(context);
+
     return Scaffold(
+      backgroundColor: MobileTheme.background,
       appBar: AppBar(
-        title: const Text('Settings', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18)),
+        automaticallyImplyLeading: Navigator.canPop(context),
+        title: const Text('Settings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: MobileTheme.borderSubtle),
+        ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        physics: const BouncingScrollPhysics(),
-        children: [
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: ListView(
+            padding: EdgeInsets.symmetric(horizontal: isTablet ? 28 : 16, vertical: 12),
+            physics: const BouncingScrollPhysics(),
+            children: [
           // AUDIO & SUBTITLES
           _buildSectionHeader('AUDIO & SUBTITLES'),
           _buildCard(
@@ -347,7 +362,7 @@ class SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Prioritize Preferred Audio', style: TextStyle(color: Colors.white, fontSize: 14)),
                 subtitle: const Text('Score language matches above stream resolution', style: TextStyle(color: Colors.white54, fontSize: 12)),
                 value: _prioritizeAudio,
-                activeColor: MobileTheme.accent,
+                activeThumbColor: MobileTheme.accent,
                 onChanged: (val) async {
                   await AppSettingsService.instance.setPrioritizePreferredAudio(val);
                   setState(() => _prioritizeAudio = val);
@@ -431,7 +446,7 @@ class SettingsScreenState extends State<SettingsScreen> {
                     title: Text(name, style: const TextStyle(color: Colors.white70, fontSize: 13)),
                     subtitle: Text(s['source_type']?.toString() ?? '', style: const TextStyle(color: Colors.white38, fontSize: 11)),
                     value: enabled,
-                    activeColor: MobileTheme.accent,
+                    activeThumbColor: MobileTheme.accent,
                     onChanged: (_) => _toggleSource(id, enabled),
                   );
                 }),
@@ -551,7 +566,9 @@ class SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           const SizedBox(height: 32),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }

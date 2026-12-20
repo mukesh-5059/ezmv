@@ -1,306 +1,305 @@
 import 'package:flutter/material.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
+import '../widgets/filter_bottom_sheet.dart';
 import '../widgets/movie_grid.dart';
 
 class ListMoviesScreen extends StatefulWidget {
   final TraktList list;
 
-  const ListMoviesScreen({
-    super.key,
-    required this.list,
-  });
+  const ListMoviesScreen({super.key, required this.list});
 
   @override
   State<ListMoviesScreen> createState() => _ListMoviesScreenState();
 }
 
 class _ListMoviesScreenState extends State<ListMoviesScreen> {
-  final ScrollController _scrollController = ScrollController();
-  List<Movie> _movies = [];
-  bool _isLoading = true;
-  bool _isLoadingMore = false;
-  bool _hasMore = true;
-  int _page = 1;
-  bool _isDescExpanded = false;
   bool _isStarred = false;
-  bool _showBackToTop = false;
+  bool _isDescExpanded = false;
+  List<Genre> _genres = [];
+
+  String _mediaType = 'all';
+  String _genre = '';
+  String _sortBy = 'rank';
+  int _reloadTick = 0;
 
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
-    _checkStarred();
-    _loadMovies();
+    StorageService.instance.isListStarred(widget.list.id).then((v) {
+      if (mounted) setState(() => _isStarred = v);
+    });
+    ApiClient.instance.getGenres().then((list) {
+      if (mounted) setState(() => _genres = list);
+    }).catchError((_) {});
   }
 
-  @override
-  void dispose() {
-    _scrollController.removeListener(_onScroll);
-    _scrollController.dispose();
-    super.dispose();
-  }
+  int get _activeFilterCount =>
+      (_mediaType != 'all' ? 1 : 0) + (_genre.isNotEmpty ? 1 : 0) + (_sortBy != 'rank' ? 1 : 0);
 
-  void _onScroll() {
-    if (_scrollController.hasClients) {
-      final showBtn = _scrollController.offset > 400;
-      if (showBtn != _showBackToTop) {
-        setState(() => _showBackToTop = showBtn);
-      }
-
-      if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 400) {
-        if (!_isLoading && !_isLoadingMore && _hasMore) {
-          _loadMore();
-        }
-      }
-    }
-  }
-
-  Future<void> _checkStarred() async {
-    final starred = await StorageService.instance.isListStarred(widget.list.id);
-    if (mounted) {
-      setState(() => _isStarred = starred);
-    }
+  void _resetFilters() {
+    setState(() {
+      _mediaType = 'all';
+      _genre = '';
+      _sortBy = 'rank';
+      _reloadTick++;
+    });
   }
 
   Future<void> _toggleStar() async {
     final starred = await StorageService.instance.toggleStarredList(widget.list);
     if (mounted) {
       setState(() => _isStarred = starred);
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Row(
-            children: [
-              Icon(
-                starred ? Icons.star_rounded : Icons.star_border_rounded,
-                color: starred ? Colors.amberAccent : Colors.white70,
-                size: 20,
-              ),
-              const SizedBox(width: 10),
-              Text(
-                starred ? 'Added to Starred Lists' : 'Removed from Starred Lists',
-                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-            ],
-          ),
-          backgroundColor: MobileTheme.surfaceElevated,
-          behavior: SnackBarBehavior.floating,
+          content: Text(starred ? 'Added to Starred Lists' : 'Removed from Starred Lists'),
           duration: const Duration(seconds: 2),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
       );
     }
   }
 
-  Future<void> _loadMovies() async {
-    setState(() {
-      _isLoading = true;
-      _page = 1;
-    });
-
-    final res = await ApiClient.instance.getListItems(widget.list.id, page: 1);
-
-    if (mounted) {
-      setState(() {
-        _movies = res.items;
-        _isLoading = false;
-        _hasMore = res.hasMore;
-      });
-    }
+  void _openFilterSheet() {
+    FilterBottomSheet.show(
+      context: context,
+      hasActiveFilters: _activeFilterCount > 0,
+      onReset: _resetFilters,
+      builder: (ctx, close) => [
+        StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                StyledDropdownField<String>(
+                  label: 'Media Type',
+                  value: _mediaType,
+                  items: const [
+                    DropdownMenuItem(value: 'all', child: Text('All Types')),
+                    DropdownMenuItem(value: 'movie', child: Text('Movies')),
+                    DropdownMenuItem(value: 'tv', child: Text('TV Shows')),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setSheetState(() {});
+                    setState(() {
+                      _mediaType = v;
+                      _reloadTick++;
+                    });
+                  },
+                ),
+                const SizedBox(height: 12),
+                StyledDropdownField<String>(
+                  label: 'Genre',
+                  value: _genre,
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('All Genres')),
+                    ..._genres.map((g) => DropdownMenuItem(value: g.slug, child: Text(g.name))),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setSheetState(() {});
+                    setState(() {
+                      _genre = v;
+                      _reloadTick++;
+                    });
+                  },
+                ),
+                const SizedBox(height: 12),
+                StyledDropdownField<String>(
+                  label: 'Sort By',
+                  value: _sortBy,
+                  items: const [
+                    DropdownMenuItem(value: 'rank', child: Text('List Order')),
+                    DropdownMenuItem(value: 'popularity', child: Text('Popular')),
+                    DropdownMenuItem(value: 'released', child: Text('Newest')),
+                    DropdownMenuItem(value: 'title', child: Text('Title')),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setSheetState(() {});
+                    setState(() {
+                      _sortBy = v;
+                      _reloadTick++;
+                    });
+                  },
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
   }
 
-  Future<void> _loadMore() async {
-    if (_isLoadingMore || !_hasMore) return;
-    setState(() => _isLoadingMore = true);
-    final nextPage = _page + 1;
-    final res = await ApiClient.instance.getListItems(widget.list.id, page: nextPage);
-
-    if (mounted) {
-      setState(() {
-        _page = nextPage;
-        _movies.addAll(res.items);
-        _isLoadingMore = false;
-        _hasMore = res.hasMore;
-      });
-    }
-  }
-
-  void _scrollToTop() {
-    if (_scrollController.hasClients) {
-      _scrollController.animateTo(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOutCubic,
-      );
-    }
+  Widget _inlineSelect<T>({
+    required T value,
+    required List<DropdownMenuItem<T>> items,
+    required ValueChanged<T?> onChanged,
+  }) {
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: MobileTheme.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: MobileTheme.borderStrong),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          dropdownColor: MobileTheme.surfaceElevated,
+          style: const TextStyle(fontFamily: MobileTheme.fontFamily, fontSize: 13, color: Colors.white),
+          items: items,
+          onChanged: onChanged,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isTablet = MobileBreakpoints.isTablet(context);
+
     return Scaffold(
-      floatingActionButton: AnimatedScale(
-        scale: _showBackToTop ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-        child: AnimatedOpacity(
-          opacity: _showBackToTop ? 1.0 : 0.0,
-          duration: const Duration(milliseconds: 200),
-          child: FloatingActionButton.small(
-            backgroundColor: MobileTheme.accent,
-            foregroundColor: Colors.white,
-            elevation: 4,
-            tooltip: 'Back to Top',
-            onPressed: _scrollToTop,
-            child: const Icon(Icons.arrow_upward_rounded, size: 20),
-          ),
-        ),
-      ),
+      backgroundColor: MobileTheme.background,
       appBar: AppBar(
         title: Text(widget.list.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
+          onPressed: () => Navigator.pop(context),
+        ),
         actions: [
-          IconButton(
-            icon: Icon(
-              _isStarred ? Icons.star_rounded : Icons.star_outline_rounded,
-              color: _isStarred ? Colors.amberAccent : Colors.white70,
+          if (!isTablet)
+            IconButton(
+              icon: Icon(
+                Icons.tune_rounded,
+                color: _activeFilterCount > 0 ? MobileTheme.accent : MobileTheme.textBody,
+              ),
+              tooltip: 'Filters',
+              onPressed: _openFilterSheet,
             ),
-            tooltip: _isStarred ? 'Starred' : 'Star List',
-            onPressed: _toggleStar,
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _isStarred ? MobileTheme.accent : MobileTheme.textBody,
+                backgroundColor: _isStarred ? MobileTheme.accent.withValues(alpha: 0.14) : MobileTheme.surface,
+                side: BorderSide(color: _isStarred ? MobileTheme.accent : MobileTheme.borderStrong),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              onPressed: _toggleStar,
+              icon: Icon(_isStarred ? Icons.star_rounded : Icons.star_outline_rounded, size: 16),
+              label: Text(_isStarred ? 'Starred' : 'Star', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            ),
           ),
         ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: MobileTheme.accent))
-          : RefreshIndicator(
-              color: MobileTheme.accent,
-              backgroundColor: MobileTheme.surfaceElevated,
-              onRefresh: _loadMovies,
-              child: MovieGrid(
-                header: _buildListHeader(),
-                initialMovies: _movies,
-                showFilters: _movies.isNotEmpty,
-                emptyMessage: 'No titles found in this list.',
-                onFetchPage: (page, {genreId, year}) async {
-                  final res = await ApiClient.instance.getListItems(
-                    widget.list.id,
-                    page: page,
-                  );
-                  return res.items;
-                },
+      body: Column(
+        children: [
+          if (isTablet)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 6, 24, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    _inlineSelect<String>(
+                      value: _mediaType,
+                      items: const [
+                        DropdownMenuItem(value: 'all', child: Text('All Types')),
+                        DropdownMenuItem(value: 'movie', child: Text('Movies')),
+                        DropdownMenuItem(value: 'tv', child: Text('TV Shows')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() { _mediaType = v; _reloadTick++; });
+                      },
+                    ),
+                    _inlineSelect<String>(
+                      value: _genre,
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('All Genres')),
+                        ..._genres.map((g) => DropdownMenuItem(value: g.slug, child: Text(g.name))),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() { _genre = v; _reloadTick++; });
+                      },
+                    ),
+                    _inlineSelect<String>(
+                      value: _sortBy,
+                      items: const [
+                        DropdownMenuItem(value: 'rank', child: Text('List Order')),
+                        DropdownMenuItem(value: 'popularity', child: Text('Popular')),
+                        DropdownMenuItem(value: 'released', child: Text('Newest')),
+                        DropdownMenuItem(value: 'title', child: Text('Title')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() { _sortBy = v; _reloadTick++; });
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
+          Expanded(
+            child: MovieGrid(
+              key: ValueKey('list-${widget.list.id}-$_reloadTick'),
+              showFilters: false,
+              header: _buildListHeader(isTablet),
+              emptyMessage: 'No matching titles in this list.',
+              onFetchPage: (page, {genreId, year}) async {
+                final res = await ApiClient.instance.getListItems(
+                  widget.list.id,
+                  page: page,
+                  type: _mediaType,
+                  genre: _genre.isEmpty ? null : _genre,
+                  sortBy: _sortBy,
+                );
+                return res.items;
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildListHeader() {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: MobileTheme.surfaceElevated,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: MobileTheme.accent.withValues(alpha: 0.3), width: 0.8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              const Spacer(),
-              InkWell(
-                onTap: _toggleStar,
-                borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
-                  decoration: BoxDecoration(
-                    color: _isStarred ? Colors.amber.withValues(alpha: 0.15) : Colors.white10,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: _isStarred ? Colors.amberAccent.withValues(alpha: 0.5) : Colors.white12,
-                      width: 0.8,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _isStarred ? Icons.star_rounded : Icons.star_border_rounded,
-                        size: 15,
-                        color: _isStarred ? Colors.amberAccent : Colors.white70,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        _isStarred ? 'Starred' : 'Star',
-                        style: TextStyle(
-                          color: _isStarred ? Colors.amberAccent : Colors.white70,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+  Widget? _buildListHeader(bool isTablet) {
+    if (widget.list.userName.isEmpty && widget.list.description.trim().isEmpty) return null;
+    final hPad = isTablet ? 24.0 : 14.0;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(hPad, 6, hPad, 8),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: MobileTheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: MobileTheme.borderSubtle),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.list.userName.isNotEmpty)
+              Text(
+                'Curated by ${widget.list.userName} · ${widget.list.itemCount} titles',
+                style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 12),
               ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
-                decoration: BoxDecoration(
-                  color: MobileTheme.accent.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: MobileTheme.accent.withValues(alpha: 0.6),
-                    width: 0.8,
-                  ),
-                ),
+            if (widget.list.description.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              GestureDetector(
+                onTap: () => setState(() => _isDescExpanded = !_isDescExpanded),
                 child: Text(
-                  '${widget.list.itemCount} items',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.3,
-                  ),
+                  widget.list.description.trim(),
+                  maxLines: _isDescExpanded ? null : 2,
+                  overflow: _isDescExpanded ? TextOverflow.visible : TextOverflow.ellipsis,
+                  style: const TextStyle(color: MobileTheme.textBody, fontSize: 12.5, height: 1.4),
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            widget.list.name,
-            style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          if (widget.list.userName.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Text('Curated by @${widget.list.userName}', style: const TextStyle(color: Colors.white54, fontSize: 11)),
           ],
-          if (widget.list.description.trim().isNotEmpty) ...[
-            const SizedBox(height: 6),
-            InkWell(
-              onTap: () => setState(() => _isDescExpanded = !_isDescExpanded),
-              borderRadius: BorderRadius.circular(4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.list.description.trim(),
-                    maxLines: _isDescExpanded ? null : 2,
-                    overflow: _isDescExpanded ? TextOverflow.visible : TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white60, fontSize: 12, height: 1.3),
-                  ),
-                  if (widget.list.description.trim().length > 80 || widget.list.description.contains('\n'))
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        _isDescExpanded ? 'Show less ▲' : 'Show more ▼',
-                        style: const TextStyle(color: MobileTheme.accent, fontSize: 11, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }

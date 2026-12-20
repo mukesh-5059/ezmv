@@ -17,38 +17,42 @@ class ActorLane extends StatelessWidget {
   Widget build(BuildContext context) {
     if (actors.isEmpty) return const SizedBox.shrink();
 
+    final isTablet = MobileBreakpoints.isTablet(context);
+    final size = isTablet ? 104.0 : 80.0;
+    final hPad = isTablet ? 24.0 : 14.0;
+    final gap = isTablet ? 16.0 : 12.0;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 10),
           child: Text(
             title,
-            style: const TextStyle(
-              fontSize: 17,
+            style: TextStyle(
+              fontSize: isTablet ? 18 : 16,
               fontWeight: FontWeight.bold,
               color: MobileTheme.textPrimary,
-              letterSpacing: -0.3,
             ),
           ),
         ),
         SizedBox(
-          height: 120,
+          height: size + 36,
           child: ListView.separated(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.symmetric(horizontal: hPad),
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
             itemCount: actors.length,
-            separatorBuilder: (context, index) => const SizedBox(width: 14),
+            separatorBuilder: (_, __) => SizedBox(width: gap),
             itemBuilder: (context, index) {
               final actor = actors[index];
               return InkWell(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(12),
                 onTap: () {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => ActorScreen(
+                      builder: (_) => ActorScreen(
                         tmdbId: actor.tmdbId,
                         actorName: actor.name,
                         profilePath: actor.profilePath,
@@ -57,30 +61,41 @@ class ActorLane extends StatelessWidget {
                   );
                 },
                 child: SizedBox(
-                  width: 76,
+                  width: size,
                   child: Column(
                     children: [
-                      CircleAvatar(
-                        radius: 34,
-                        backgroundColor: MobileTheme.surfaceElevated,
-                        backgroundImage: actor.profileUrl.isNotEmpty
-                            ? NetworkImage(actor.profileUrl)
-                            : null,
-                        child: actor.profileUrl.isEmpty
-                            ? const Icon(Icons.person_rounded, color: Colors.white38, size: 30)
-                            : null,
+                      Container(
+                        width: size,
+                        height: size,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: MobileTheme.surface,
+                          border: Border.all(color: MobileTheme.borderSubtle),
+                        ),
+                        child: ClipOval(
+                          child: actor.profileUrl.isNotEmpty
+                              ? Image.network(
+                                  actor.profileUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const Icon(
+                                    Icons.person_rounded,
+                                    color: MobileTheme.textMuted,
+                                    size: 30,
+                                  ),
+                                )
+                              : const Icon(Icons.person_rounded, color: MobileTheme.textMuted, size: 30),
+                        ),
                       ),
                       const SizedBox(height: 6),
                       Text(
                         actor.name,
-                        maxLines: 2,
+                        maxLines: 1,
                         textAlign: TextAlign.center,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          color: MobileTheme.textPrimary,
-                          height: 1.1,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: MobileTheme.textBody,
                         ),
                       ),
                     ],

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
 import '../widgets/cast_carousel.dart';
-import '../widgets/stream_selector_bottom_sheet.dart';
+import '../widgets/filter_bottom_sheet.dart';
 import 'player_screen.dart';
 
 class DetailsScreen extends StatefulWidget {
@@ -27,63 +27,77 @@ class DetailsScreen extends StatefulWidget {
 }
 
 class _DetailsScreenState extends State<DetailsScreen> {
+  static const int _chunkSize = 24;
+
   MovieDetails? _details;
+  MovieSummary? _fallbackMovie;
   bool _isLoading = true;
   String? _errorMessage;
-  bool _isOverviewExpanded = false;
+  bool _synopsisExpanded = false;
 
-  // TV Series State
   int _selectedSeasonNumber = 1;
-  TvSeason? _currentSeasonData;
+  TvSeason? _loadedSeason;
   bool _isLoadingSeason = false;
-  int _savedProgressSeconds = 0;
+  int _episodeChunkIndex = 0;
+
   bool _isWatchlisted = false;
-  bool _isMovieCompleted = false;
+  LibraryHistoryItem? _libraryItem;
+  ContinueWatchingEntry? _continueEntry;
+  Map<String, EpisodeProgressRecord> _episodeProgress = {};
 
   bool get _isTv => widget.mediaType == 'tv' || (_details?.isTv ?? false);
-
-  String get _effectiveImdbId =>
-      (_details?.imdbId.isNotEmpty == true) ? _details!.imdbId : widget.imdbId;
+  MovieSummary? get _movie => _details ?? widget.movie ?? _fallbackMovie;
+  String get _effectiveImdbId {
+    if (_details?.imdbId.isNotEmpty == true) return _details!.imdbId;
+    if (widget.imdbId.isNotEmpty) return widget.imdbId;
+    return _fallbackMovie?.imdbId ?? '';
+  }
 
   int? get _effectiveTmdbId =>
-      _details?.tmdbId ?? widget.tmdbId ?? widget.movie?.tmdbId;
+      _details?.tmdbId ?? widget.tmdbId ?? widget.movie?.tmdbId ?? _fallbackMovie?.tmdbId;
 
   @override
   void initState() {
     super.initState();
-    _fetchDetails();
-    _loadProgress();
+    _initScreen();
   }
 
-  Future<void> _loadProgress() async {
-    final effectiveImdb = _effectiveImdbId;
-    final effectiveTmdb = _effectiveTmdbId;
+  Future<void> _initScreen() async {
+    await _loadLocalState();
+    await _fetchDetails();
+  }
 
-    if (effectiveImdb.isNotEmpty) {
-      final isWl = await StorageService.instance.isWatchlisted(effectiveImdb);
-      if (mounted) setState(() => _isWatchlisted = isWl);
-    }
+  Future<void> _loadLocalState() async {
+    final imdb = _effectiveImdbId;
+    final tmdb = _effectiveTmdbId;
+    if (imdb.isEmpty && (tmdb == null || tmdb <= 0)) return;
 
-    final entry = await StorageService.instance.getContinueWatchingEntry(
-      effectiveImdb,
-      tmdbId: effectiveTmdb,
+    final item = await StorageService.instance.getLibraryItem(
+      imdb,
+      tmdbId: tmdb,
+      mediaType: widget.mediaType,
     );
+    final cw = await StorageService.instance.getContinueWatchingEntry(imdb, tmdbId: tmdb);
+    final wl = await StorageService.instance.isWatchlisted(imdb, tmdbId: tmdb);
+    final epMap = _isTv
+        ? await StorageService.instance.getShowEpisodeProgressMap(imdb, tmdbId: tmdb)
+        : <String, EpisodeProgressRecord>{};
 
-    final isComp = StorageService.instance.isCompletedSync(effectiveImdb);
-
-    if (mounted) {
-      setState(() {
-        _savedProgressSeconds = (entry != null && entry.progress < 0.92)
-            ? (entry.positionMs ~/ 1000)
-            : 0;
-        _isMovieCompleted = isComp;
-      });
-    }
+    if (!mounted) return;
+    setState(() {
+      _libraryItem = item;
+      _continueEntry = cw;
+      _isWatchlisted = wl;
+      _episodeProgress = epMap;
+      if (_fallbackMovie == null && item != null) {
+        _fallbackMovie = item.toMovieSummary();
+      }
+    });
   }
 
   Future<void> _fetchDetails() async {
     setState(() {
-      _isLoading = true;
+      _isLoading = _movie == null;
       _errorMessage = null;
     });
 
@@ -91,31 +105,34 @@ class _DetailsScreenState extends State<DetailsScreen> {
       final id = (_effectiveTmdbId != null && _effectiveTmdbId! > 0)
           ? _effectiveTmdbId
           : _effectiveImdbId;
-
       final details = await ApiClient.instance.getMovieDetails(
         widget.mediaType,
         id,
-        initialMovie: widget.movie,
+        initialMovie: widget.movie ?? _fallbackMovie,
       );
+      if (!mounted) return;
 
-      if (mounted) {
-        setState(() {
-          _details = details;
-          _isLoading = false;
-        });
+      setState(() {
+        _details = details;
+        _isLoading = false;
+      });
 
-        if (_isTv && details.seasons.isNotEmpty) {
-          final firstSeasonNum = details.seasons.first.seasonNumber;
-          _loadSeason(firstSeasonNum);
+      if (_isTv) {
+        await StorageService.instance.syncSeriesMetadata(details);
+        await _loadLocalState();
+        if (details.seasons.isNotEmpty) {
+          final target = _resolveActiveTvTarget(details.seasons);
+          await _loadSeason(target.season);
         }
+      } else {
+        await _loadLocalState();
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'Could not load details: $e';
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        if (_movie == null) _errorMessage = 'Could not load details: $e';
+      });
     }
   }
 
@@ -125,141 +142,586 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
     setState(() {
       _selectedSeasonNumber = seasonNum;
+      _episodeChunkIndex = 0;
       _isLoadingSeason = true;
     });
 
     try {
       final season = await ApiClient.instance.getTvSeason(tmdb, seasonNum);
-      if (mounted) {
-        setState(() {
-          _currentSeasonData = season;
-          _isLoadingSeason = false;
-        });
+      if (!mounted) return;
+      setState(() {
+        _loadedSeason = season;
+        _isLoadingSeason = false;
+      });
+      if (_details != null) {
+        await StorageService.instance.syncSeriesMetadata(_details!, loadedSeason: season);
+        await _loadLocalState();
       }
     } catch (_) {
       if (mounted) setState(() => _isLoadingSeason = false);
     }
   }
 
-  Future<void> _playMovieStream({int initialSeconds = 0}) async {
-    final movieSummary = _details ?? widget.movie;
-    if (movieSummary == null) return;
-
-    final selected = await StreamSelectorBottomSheet.show(
-      context: context,
-      movie: movieSummary,
-      title: movieSummary.title,
-      mediaType: 'movie',
-    );
-
-    if (selected != null && mounted) {
-      _launchPlayer(selected, initialSeconds: initialSeconds);
-    }
-  }
-
-  Future<void> _playEpisode(TvEpisode episode) async {
-    final movieSummary = _details ?? widget.movie;
-    if (movieSummary == null) return;
-
-    final epTitle = '${movieSummary.title} S${_selectedSeasonNumber}E${episode.episodeNumber}: ${episode.name}';
-    final selected = await StreamSelectorBottomSheet.show(
-      context: context,
-      movie: movieSummary,
-      title: epTitle,
-      mediaType: 'tv',
-      season: _selectedSeasonNumber,
-      episode: episode.episodeNumber,
-    );
-
-    if (selected != null && mounted) {
-      _launchPlayer(
-        selected,
-        season: _selectedSeasonNumber,
-        episode: episode.episodeNumber,
-        overrideTitle: epTitle,
+  ({int season, int episode}) _resolveActiveTvTarget([List<SeasonSummary>? seasonsOverride]) {
+    final seasons = seasonsOverride ?? _details?.seasons ?? const [];
+    final fallbackSeason = seasons.isNotEmpty ? seasons.first.seasonNumber : 1;
+    if (_libraryItem?.state == LibraryMediaState.watching && _libraryItem?.activeSeason != null) {
+      return (
+        season: _libraryItem!.activeSeason!,
+        episode: _libraryItem!.activeEpisode ?? 1,
       );
     }
+    if (_continueEntry?.season != null && _continueEntry?.episode != null) {
+      return (season: _continueEntry!.season!, episode: _continueEntry!.episode!);
+    }
+    return (season: fallbackSeason, episode: 1);
   }
 
-  void _launchPlayer(
-    StreamSource stream, {
-    int? season,
-    int? episode,
-    String? overrideTitle,
-    int initialSeconds = 0,
-  }) {
-    final movieSummary = _details ?? widget.movie;
-    final title = overrideTitle ?? movieSummary?.title ?? 'Playback';
+  String _primaryPlayLabel() {
+    if (!_isTv) {
+      if ((_continueEntry != null && _continueEntry!.positionMs >= 15000 && _continueEntry!.progress < 0.92) ||
+          (_libraryItem?.state == LibraryMediaState.watching && _libraryItem!.activePositionMs >= 15000)) {
+        return 'Resume';
+      }
+      return 'Play Now';
+    }
+    final t = _resolveActiveTvTarget();
+    if (_libraryItem?.state == LibraryMediaState.watching && _libraryItem?.activeSeason != null) {
+      return _libraryItem!.activePositionMs >= 15000
+          ? 'Resume S${t.season} E${t.episode}'
+          : 'Up Next S${t.season} E${t.episode}';
+    }
+    return 'Play S${t.season} E${t.episode}';
+  }
 
-    Navigator.push(
+  bool get _isMarkedWatched {
+    final s = _libraryItem?.state;
+    if (_isTv) return s == LibraryMediaState.completed || s == LibraryMediaState.caughtUp;
+    return s == LibraryMediaState.completed || StorageService.instance.isCompletedSync(_effectiveImdbId);
+  }
+
+  Future<void> _launchPlayback({int? season, int? episode}) async {
+    final summary = _movie;
+    if (summary == null) return;
+
+    int initialSeconds = 0;
+    String title = summary.title;
+    if (_isTv && season != null && episode != null) {
+      title = '${summary.title} S${season}E$episode';
+      final rec = await StorageService.instance.getEpisodeProgress(
+        summary.imdbId,
+        season: season,
+        episode: episode,
+        tmdbId: summary.tmdbId,
+      );
+      if (rec != null && !rec.isCompleted && rec.positionMs >= 15000) {
+        initialSeconds = rec.positionMs ~/ 1000;
+      }
+    } else if (!_isTv) {
+      if (_continueEntry != null && _continueEntry!.progress < 0.92 && _continueEntry!.positionMs >= 15000) {
+        initialSeconds = _continueEntry!.positionMs ~/ 1000;
+      } else if (_libraryItem?.state == LibraryMediaState.watching && _libraryItem!.activePositionMs >= 15000) {
+        initialSeconds = _libraryItem!.activePositionMs ~/ 1000;
+      }
+    }
+
+    if (!mounted) return;
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => PlayerScreen(
-          streamUrl: stream.url,
-          headers: stream.headers,
           movieTitle: title,
           imdbId: _effectiveImdbId,
           tmdbId: _effectiveTmdbId,
-          mediaType: widget.mediaType,
+          mediaType: _isTv ? 'tv' : 'movie',
           season: season,
           episode: episode,
-          provider: stream.provider,
-          quality: stream.quality,
           initialPositionSeconds: initialSeconds,
-          posterPath: movieSummary?.posterPath,
-          backdropPath: movieSummary?.backdropPath,
+          posterPath: summary.posterPath,
+          backdropPath: summary.backdropPath,
           seasons: _details?.seasons,
-          overview: movieSummary?.overview,
-          releaseDate: movieSummary?.releaseDate,
-          ratingScore: movieSummary?.ratingScore,
-          voteCount: movieSummary?.voteCount,
-          genres: movieSummary?.genres.map((g) => g.name).toList(),
-          originalLanguage: movieSummary?.originalLanguage,
+          overview: summary.overview,
+          releaseDate: summary.releaseDate,
+          ratingScore: summary.ratingScore,
+          voteCount: summary.voteCount,
+          genres: summary.genres.map((g) => g.name).toList(),
+          originalLanguage: summary.originalLanguage,
+          runtimeMinutes: summary.runtime,
         ),
       ),
-    ).then((_) => _loadProgress());
-  }
-
-  String _formatTime(int totalSeconds) {
-    final minutes = totalSeconds ~/ 60;
-    final seconds = totalSeconds % 60;
-    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+    );
+    _loadLocalState();
   }
 
   Future<void> _toggleWatchlist() async {
-    final movieSummary = _details ?? widget.movie;
-    if (movieSummary == null) return;
-    final inList = await StorageService.instance.toggleWatchlist(movieSummary);
-    if (mounted) {
-      setState(() => _isWatchlisted = inList);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(inList ? 'Added to Watchlist' : 'Removed from Watchlist'),
-          duration: const Duration(seconds: 2),
+    final summary = _movie;
+    if (summary == null) return;
+    final next = await StorageService.instance.toggleWatchlist(summary);
+    if (!mounted) return;
+    setState(() => _isWatchlisted = next);
+  }
+
+  Future<void> _toggleMediaWatched() async {
+    final summary = _movie;
+    if (summary == null) return;
+    await StorageService.instance.setMediaWatched(
+      summary,
+      watched: !_isMarkedWatched,
+      seasons: _details?.seasons,
+      seriesStatus: _details?.status,
+      isOngoing: _details?.isOngoing,
+    );
+    await _loadLocalState();
+  }
+
+  Future<void> _toggleEpisodeWatched(TvEpisode ep) async {
+    final summary = _movie;
+    if (summary == null) return;
+    final currentlyWatched = _episodeProgress['$_selectedSeasonNumber:${ep.episodeNumber}']?.isCompleted == true;
+    await StorageService.instance.setEpisodeWatched(
+      summary,
+      season: _selectedSeasonNumber,
+      episode: ep.episodeNumber,
+      watched: !currentlyWatched,
+      seasons: _details?.seasons,
+      seriesStatus: _details?.status,
+      isOngoing: _details?.isOngoing,
+      durationMs: ep.runtime != null && ep.runtime! > 0 ? ep.runtime! * 60000 : null,
+    );
+    await _loadLocalState();
+  }
+
+  Future<void> _toggleSeasonWatched(bool allWatched) async {
+    final summary = _movie;
+    final season = _loadedSeason;
+    if (summary == null || season == null) return;
+    await StorageService.instance.setSeasonWatched(
+      summary,
+      season: season,
+      watched: !allWatched,
+      seasons: _details?.seasons,
+      seriesStatus: _details?.status,
+      isOngoing: _details?.isOngoing,
+    );
+    await _loadLocalState();
+  }
+
+  void _openSeasonPicker(List<SeasonSummary> seasons) {
+    FilterBottomSheet.show<void>(
+      context: context,
+      title: 'Select Season',
+      hideFooter: true,
+      builder: (ctx, close) => seasons.map((s) {
+        final active = s.seasonNumber == _selectedSeasonNumber;
+        final label = '${s.seasonNumber}. ${s.name.isNotEmpty ? s.name : 'Season ${s.seasonNumber}'}';
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () {
+              close();
+              _loadSeason(s.seasonNumber);
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              decoration: BoxDecoration(
+                color: active ? MobileTheme.accent.withValues(alpha: 0.15) : MobileTheme.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: MobileTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${s.episodeCount} eps',
+                    style: const TextStyle(fontSize: 12, color: MobileTheme.textSecondary),
+                  ),
+                  if (active) ...[
+                    const SizedBox(width: 8),
+                    const Icon(Icons.check_rounded, size: 16, color: MobileTheme.accent),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  String _formatRuntime(int? minutes) {
+    if (minutes == null || minutes <= 0) return '';
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    if (h == 0) return '${m}m';
+    return m == 0 ? '${h}h' : '${h}h ${m}m';
+  }
+
+  String _formatVotes(int count) {
+    final s = count.toString();
+    final buf = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      final revIdx = s.length - i;
+      buf.write(s[i]);
+      if (revIdx > 1 && revIdx % 3 == 1) buf.write(',');
+    }
+    return buf.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final movie = _movie;
+    final isTablet = MobileBreakpoints.isTablet(context);
+    final sidePad = isTablet ? 36.0 : 14.0;
+    final width = MediaQuery.sizeOf(context).width;
+
+    if (movie == null && _isLoading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator(color: MobileTheme.accent)),
+      );
+    }
+
+    if (movie == null) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Title details unavailable',
+                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _errorMessage ?? 'Open this title from Home or Search to load metadata.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 13),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: FilledButton.styleFrom(backgroundColor: MobileTheme.accent),
+                  child: const Text('Back'),
+                ),
+              ],
+            ),
+          ),
         ),
       );
     }
+
+    final seasons = _details?.seasons ?? const <SeasonSummary>[];
+    final currentSeasonIdx = seasons.indexWhere((s) => s.seasonNumber == _selectedSeasonNumber);
+    final releasedEps = _loadedSeason?.episodes.where((e) => !e.isUpcoming).toList() ?? const [];
+    final allSeasonWatched = releasedEps.isNotEmpty &&
+        releasedEps.every((e) => _episodeProgress['${_loadedSeason!.seasonNumber}:${e.episodeNumber}']?.isCompleted == true);
+
+    final allEps = _loadedSeason?.episodes ?? const <TvEpisode>[];
+    final chunks = <List<TvEpisode>>[];
+    for (int i = 0; i < allEps.length; i += _chunkSize) {
+      final end = (i + _chunkSize < allEps.length) ? i + _chunkSize : allEps.length;
+      chunks.add(allEps.sublist(i, end));
+    }
+    final safeChunkIdx = _episodeChunkIndex < chunks.length ? _episodeChunkIndex : 0;
+    final visibleEps = chunks.isNotEmpty ? chunks[safeChunkIdx] : const <TvEpisode>[];
+
+    return Scaffold(
+      backgroundColor: MobileTheme.background,
+      body: CustomScrollView(
+        physics: const BouncingScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: _buildHeroSection(
+              context: context,
+              movie: movie,
+              isTablet: isTablet,
+              sidePad: sidePad,
+            ),
+          ),
+          if (_isTv && seasons.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(sidePad, isTablet ? 28 : 22, sidePad, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildEpisodesHeader(seasons, currentSeasonIdx, allSeasonWatched, isTablet),
+                    if (seasons.length > 4) ...[
+                      const SizedBox(height: 12),
+                      _buildSeasonSelectorBar(seasons, currentSeasonIdx, isTablet),
+                    ] else if (seasons.length >= 2) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 40,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: seasons.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                          itemBuilder: (_, idx) {
+                            final s = seasons[idx];
+                            final active = s.seasonNumber == _selectedSeasonNumber;
+                            return GestureDetector(
+                              onTap: () => _loadSeason(s.seasonNumber),
+                              child: Container(
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(horizontal: 14),
+                                decoration: BoxDecoration(
+                                  color: active ? MobileTheme.accent : MobileTheme.surface,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
+                                ),
+                                child: Text(
+                                  s.name.isNotEmpty ? s.name : 'Season ${s.seasonNumber}',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: active ? Colors.white : MobileTheme.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                    if (chunks.length > 1 && !_isLoadingSeason) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 36,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: chunks.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 6),
+                          itemBuilder: (_, idx) {
+                            final chunk = chunks[idx];
+                            final active = idx == safeChunkIdx;
+                            final label = '${chunk.first.episodeNumber}-${chunk.last.episodeNumber}';
+                            return GestureDetector(
+                              onTap: () => setState(() => _episodeChunkIndex = idx),
+                              child: Container(
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(horizontal: 11),
+                                decoration: BoxDecoration(
+                                  color: active ? MobileTheme.accent.withValues(alpha: 0.16) : MobileTheme.surface,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: active ? MobileTheme.accent : MobileTheme.borderSubtle),
+                                ),
+                                child: Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: active ? Colors.white : MobileTheme.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    if (_isLoadingSeason)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 32),
+                        child: Center(child: CircularProgressIndicator(color: MobileTheme.accent)),
+                      )
+                    else
+                      _buildEpisodeList(visibleEps, width >= 760, isTablet),
+                  ],
+                ),
+              ),
+            ),
+          if (_isTv && (_details?.cast.isNotEmpty ?? false))
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(sidePad, 24, sidePad, 0),
+                child: CastCarousel(cast: _details!.cast),
+              ),
+            ),
+          const SliverToBoxAdapter(child: SizedBox(height: 44)),
+        ],
+      ),
+    );
   }
 
-  Widget _buildBadge(IconData icon, String label, {Color? iconColor}) {
+  Widget _buildHeroSection({
+    required BuildContext context,
+    required MovieSummary movie,
+    required bool isTablet,
+    required double sidePad,
+  }) {
+    final topInset = MediaQuery.paddingOf(context).top;
+    final runtimeStr = _formatRuntime(movie.runtime);
+    final hasPoster = movie.posterUrl.isNotEmpty;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: MobileTheme.surfaceElevated,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Colors.white10),
+        border: _isTv ? const Border(bottom: BorderSide(color: MobileTheme.borderSubtle)) : null,
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Stack(
         children: [
-          Icon(icon, size: 12, color: iconColor ?? Colors.white70),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
+          if (movie.backdropUrl.isNotEmpty)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: isTablet ? null : 288,
+              bottom: isTablet ? 0 : null,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.network(
+                    movie.backdropUrl,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(color: MobileTheme.background),
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [
+                          MobileTheme.background,
+                          MobileTheme.background.withValues(alpha: 0.72),
+                          MobileTheme.background.withValues(alpha: 0.25),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          MobileTheme.background.withValues(alpha: 0.85),
+                          MobileTheme.background.withValues(alpha: 0.4),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(sidePad, topInset + 12, sidePad, isTablet ? 28 : 22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      height: 40,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: MobileTheme.surface.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: MobileTheme.borderSubtle),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.arrow_back_rounded, size: 16, color: MobileTheme.textBody),
+                          SizedBox(width: 8),
+                          Text('Back', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: MobileTheme.textBody)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(height: isTablet ? 32 : 24),
+                if (isTablet)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      if (hasPoster) ...[
+                        _buildPosterImage(movie.posterUrl, width: 192),
+                        const SizedBox(width: 28),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              movie.title,
+                              style: const TextStyle(
+                                fontSize: 34,
+                                fontWeight: FontWeight.w800,
+                                color: MobileTheme.textPrimary,
+                                height: 1.08,
+                                letterSpacing: -0.5,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _buildMetaRow(movie, runtimeStr, center: false, isTablet: true),
+                            if (movie.genres.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              _buildGenres(movie.genres, wrap: true),
+                            ],
+                            if (movie.overview.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              _buildSynopsis(movie.overview, isTablet: true),
+                            ],
+                            const SizedBox(height: 16),
+                            _buildActionRow(isTablet: true),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                else ...[
+                  if (hasPoster)
+                    Center(child: _buildPosterImage(movie.posterUrl, width: 144)),
+                  const SizedBox(height: 14),
+                  Text(
+                    movie.title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: MobileTheme.textPrimary,
+                      height: 1.1,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildMetaRow(movie, runtimeStr, center: true, isTablet: false),
+                  if (movie.genres.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _buildGenres(movie.genres, wrap: false),
+                  ],
+                  if (movie.overview.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _buildSynopsis(movie.overview, isTablet: false),
+                  ],
+                  const SizedBox(height: 14),
+                  _buildActionRow(isTablet: false),
+                ],
+                if (!_isTv && (_details?.cast.isNotEmpty ?? false)) ...[
+                  const SizedBox(height: 24),
+                  const Divider(height: 1, color: Colors.white12),
+                  const SizedBox(height: 18),
+                  CastCarousel(cast: _details!.cast),
+                ],
+              ],
             ),
           ),
         ],
@@ -267,348 +729,622 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final movie = _details ?? widget.movie;
-    final title = movie?.title ?? 'Details';
-    final backdropUrl = movie?.backdropUrl ?? '';
-    final posterUrl = movie?.posterUrl ?? '';
-    final rating = movie?.ratingScore ?? 0.0;
-    final releaseYear = movie?.year ?? '';
-    final genres = movie?.genres ?? [];
+  Widget _buildPosterImage(String url, {required double width}) {
+    return Container(
+      width: width,
+      height: width * 1.5,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: MobileTheme.borderStrong),
+        boxShadow: const [
+          BoxShadow(color: Colors.black87, blurRadius: 24, offset: Offset(0, 12)),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Image.network(
+        url,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Container(color: MobileTheme.surfaceElevated),
+      ),
+    );
+  }
 
-    return Scaffold(
-      body: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
-        slivers: [
-          // Collapsible Backdrop App Bar
-          SliverAppBar(
-            expandedHeight: 220,
-            pinned: true,
-            backgroundColor: MobileTheme.background,
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
-              onPressed: () => Navigator.pop(context),
+  Widget _buildMetaRow(MovieSummary movie, String runtimeStr, {required bool center, required bool isTablet}) {
+    final fontSize = isTablet ? 14.0 : 12.0;
+    final items = <Widget>[];
+
+    if (movie.ratingScore > 0) {
+      items.add(Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.star_rounded, size: 15, color: MobileTheme.accent),
+          const SizedBox(width: 4),
+          Text(
+            movie.ratingScore.toStringAsFixed(1),
+            style: TextStyle(fontSize: fontSize, fontWeight: FontWeight.bold, color: MobileTheme.textPrimary),
+          ),
+          if (movie.voteCount > 0) ...[
+            const SizedBox(width: 4),
+            Text(
+              '(${_formatVotes(movie.voteCount)} votes)',
+              style: TextStyle(fontSize: fontSize - 1, color: MobileTheme.textSecondary),
             ),
-            flexibleSpace: FlexibleSpaceBar(
-              background: Stack(
-                fit: StackFit.expand,
+          ],
+        ],
+      ));
+    }
+
+    if (movie.year.isNotEmpty) {
+      items.add(Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.calendar_today_rounded, size: 13, color: MobileTheme.textSecondary),
+          const SizedBox(width: 4),
+          Text(movie.year, style: TextStyle(fontSize: fontSize, color: MobileTheme.textBody)),
+        ],
+      ));
+    }
+
+    if (runtimeStr.isNotEmpty) {
+      items.add(Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.schedule_rounded, size: 14, color: MobileTheme.textSecondary),
+          const SizedBox(width: 4),
+          Text(runtimeStr, style: TextStyle(fontSize: fontSize, color: MobileTheme.textBody)),
+        ],
+      ));
+    }
+
+    if (movie.originalLanguage != null && movie.originalLanguage!.isNotEmpty) {
+      items.add(Text(
+        movie.originalLanguage!.toUpperCase(),
+        style: TextStyle(fontSize: fontSize - 1, fontWeight: FontWeight.w600, color: MobileTheme.textSecondary),
+      ));
+    }
+
+    if (_isTv && (_details?.status?.isNotEmpty == true || _details?.isOngoing == true)) {
+      items.add(Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: MobileTheme.surfaceElevated,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: MobileTheme.borderStrong),
+        ),
+        child: Text(
+          _details!.isOngoing ? 'Ongoing' : (_details!.status ?? ''),
+          style: TextStyle(fontSize: fontSize - 1, fontWeight: FontWeight.w600, color: MobileTheme.textBody),
+        ),
+      ));
+    }
+
+    return Wrap(
+      alignment: center ? WrapAlignment.center : WrapAlignment.start,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      runSpacing: 6,
+      children: items,
+    );
+  }
+
+  Widget _buildGenres(List<Genre> genres, {required bool wrap}) {
+    final chips = genres.map((g) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: MobileTheme.surface.withValues(alpha: 0.9),
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: MobileTheme.borderSubtle),
+        ),
+        child: Text(
+          g.name,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: MobileTheme.textBody),
+        ),
+      );
+    }).toList();
+
+    if (wrap) return Wrap(spacing: 8, runSpacing: 8, children: chips);
+
+    return SizedBox(
+      height: 30,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: chips.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (_, idx) => chips[idx],
+      ),
+    );
+  }
+
+  Widget _buildSynopsis(String overview, {required bool isTablet}) {
+    return GestureDetector(
+      onTap: overview.length > 130 ? () => setState(() => _synopsisExpanded = !_synopsisExpanded) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            overview,
+            maxLines: _synopsisExpanded ? null : 3,
+            overflow: _synopsisExpanded ? null : TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: isTablet ? 15 : 13,
+              color: MobileTheme.textBody,
+              height: 1.45,
+            ),
+          ),
+          if (overview.length > 130)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                _synopsisExpanded ? 'Show less' : 'Read more',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: MobileTheme.textSecondary),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionRow({required bool isTablet}) {
+    final activeTarget = _isTv ? _resolveActiveTvTarget() : null;
+    final playButton = SizedBox(
+      height: 46,
+      child: FilledButton.icon(
+        style: FilledButton.styleFrom(
+          backgroundColor: MobileTheme.accent,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        icon: const Icon(Icons.play_arrow_rounded, size: 22),
+        label: Text(
+          _primaryPlayLabel(),
+          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
+        ),
+        onPressed: () => _launchPlayback(
+          season: activeTarget?.season,
+          episode: activeTarget?.episode,
+        ),
+      ),
+    );
+
+    final watchlistButton = SizedBox(
+      height: 46,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          backgroundColor: MobileTheme.surface.withValues(alpha: 0.9),
+          foregroundColor: Colors.white,
+          side: const BorderSide(color: MobileTheme.borderSubtle),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        icon: Icon(
+          _isWatchlisted ? Icons.check_rounded : Icons.add_rounded,
+          size: 18,
+          color: _isWatchlisted ? MobileTheme.accent : Colors.white,
+        ),
+        label: Text(
+          _isWatchlisted ? 'In Watchlist' : 'Watchlist',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        onPressed: _toggleWatchlist,
+      ),
+    );
+
+    final watchedButton = SizedBox(
+      height: 46,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          backgroundColor: MobileTheme.surface.withValues(alpha: 0.9),
+          foregroundColor: Colors.white,
+          side: const BorderSide(color: MobileTheme.borderSubtle),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        icon: Icon(
+          Icons.check_circle_outline_rounded,
+          size: 18,
+          color: _isMarkedWatched ? MobileTheme.accent : MobileTheme.textSecondary,
+        ),
+        label: Text(
+          _isMarkedWatched ? 'Watched' : 'Mark Watched',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        onPressed: _toggleMediaWatched,
+      ),
+    );
+
+    if (isTablet) {
+      return Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [playButton, watchlistButton, watchedButton],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        playButton,
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(child: watchlistButton),
+            const SizedBox(width: 10),
+            Expanded(child: watchedButton),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEpisodesHeader(
+    List<SeasonSummary> seasons,
+    int currentSeasonIdx,
+    bool allSeasonWatched,
+    bool isTablet,
+  ) {
+    final released = _loadedSeason?.episodes.where((e) => !e.isUpcoming).toList() ?? const [];
+    return Row(
+      children: [
+        const Text(
+          'Episodes',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: MobileTheme.textPrimary),
+        ),
+        if (seasons.length == 1) ...[
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '${seasons[0].name.isNotEmpty ? seasons[0].name : 'Season 1'} · ${seasons[0].episodeCount} eps',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: MobileTheme.textSecondary),
+            ),
+          ),
+        ] else
+          const Spacer(),
+        if (_loadedSeason != null && released.isNotEmpty)
+          GestureDetector(
+            onTap: () => _toggleSeasonWatched(allSeasonWatched),
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 11),
+              decoration: BoxDecoration(
+                color: MobileTheme.surface,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: MobileTheme.borderSubtle),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  backdropUrl.isNotEmpty
-                      ? Image.network(
-                          backdropUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(color: MobileTheme.surfaceElevated),
-                        )
-                      : Container(color: MobileTheme.surfaceElevated),
-                  Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.transparent,
-                          MobileTheme.background.withValues(alpha: 0.6),
-                          MobileTheme.background,
-                        ],
-                        stops: const [0.3, 0.7, 1.0],
-                      ),
-                    ),
+                  Icon(
+                    Icons.check_rounded,
+                    size: 15,
+                    color: allSeasonWatched ? MobileTheme.accent : MobileTheme.textBody,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    isTablet
+                        ? (allSeasonWatched ? 'Unmark Season' : 'Mark Season Watched')
+                        : (allSeasonWatched ? 'Unmark' : 'Mark Season'),
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: MobileTheme.textBody),
                   ),
                 ],
               ),
             ),
           ),
+      ],
+    );
+  }
 
-          if (_isLoading)
-            const SliverFillRemaining(
-              child: Center(
-                child: CircularProgressIndicator(color: MobileTheme.accent),
-              ),
-            )
-          else if (_errorMessage != null)
-            SliverFillRemaining(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.error_outline_rounded, color: Colors.white38, size: 48),
-                    const SizedBox(height: 12),
-                    Text(_errorMessage!, style: const TextStyle(color: Colors.white70)),
-                    const SizedBox(height: 16),
-                    FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: MobileTheme.accent),
-                      onPressed: _fetchDetails,
-                      child: const Text('Retry'),
+  Widget _buildSeasonSelectorBar(List<SeasonSummary> seasons, int currentSeasonIdx, bool isTablet) {
+    final current = currentSeasonIdx >= 0 ? seasons[currentSeasonIdx] : null;
+    final hasPrev = currentSeasonIdx > 0;
+    final hasNext = currentSeasonIdx >= 0 && currentSeasonIdx < seasons.length - 1;
+
+    return Row(
+      children: [
+        _navIconButton(
+          Icons.chevron_left_rounded,
+          enabled: hasPrev,
+          onTap: () => _loadSeason(seasons[currentSeasonIdx - 1].seasonNumber),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: isTablet
+              ? Container(
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: MobileTheme.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: MobileTheme.borderSubtle),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<int>(
+                      value: seasons.any((s) => s.seasonNumber == _selectedSeasonNumber)
+                          ? _selectedSeasonNumber
+                          : seasons.first.seasonNumber,
+                      isExpanded: true,
+                      dropdownColor: MobileTheme.surfaceElevated,
+                      style: const TextStyle(
+                        fontFamily: MobileTheme.fontFamily,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: MobileTheme.textPrimary,
+                      ),
+                      onChanged: (v) {
+                        if (v != null) _loadSeason(v);
+                      },
+                      items: seasons
+                          .map((s) => DropdownMenuItem(
+                                value: s.seasonNumber,
+                                child: Text(
+                                  '${s.seasonNumber}. ${s.name.isNotEmpty ? s.name : 'Season ${s.seasonNumber}'} (${s.episodeCount} eps)',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ))
+                          .toList(),
                     ),
-                  ],
-                ),
-              ),
-            )
-          else
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Title, Poster, Metadata
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  ),
+                )
+              : GestureDetector(
+                  onTap: () => _openSeasonPicker(seasons),
+                  child: Container(
+                    height: 44,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: MobileTheme.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: MobileTheme.borderSubtle),
+                    ),
+                    child: Row(
                       children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: SizedBox(
-                            width: 85,
-                            height: 125,
-                            child: posterUrl.isNotEmpty
-                                ? Image.network(
-                                    posterUrl,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) => Container(color: MobileTheme.surfaceElevated),
-                                  )
-                                : Container(color: MobileTheme.surfaceElevated),
-                          ),
-                        ),
-                        const SizedBox(width: 14),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                title,
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.white,
-                                  height: 1.2,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 4,
-                                children: [
-                                  if (releaseYear.isNotEmpty)
-                                    _buildBadge(Icons.calendar_today_rounded, releaseYear),
-                                  if (!_isTv && movie?.runtime != null && movie!.runtime! > 0)
-                                    _buildBadge(Icons.timer_outlined, '${movie.runtime}m'),
-                                  if (_isTv && _details != null && _details!.seasons.isNotEmpty)
-                                    _buildBadge(Icons.layers_outlined, '${_details!.seasons.length} Seasons'),
-                                  if (rating > 0)
-                                    _buildBadge(Icons.star_rounded, rating.toStringAsFixed(1), iconColor: Colors.amber),
-                                  if (!_isTv && _isMovieCompleted)
-                                    _buildBadge(Icons.check_circle_rounded, 'Watched', iconColor: MobileTheme.accent),
-                                ],
-                              ),
-                              if (genres.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  genres.map((g) => g.name).join(' • '),
-                                  style: const TextStyle(color: Colors.white54, fontSize: 12),
-                                ),
-                              ],
-                            ],
+                          child: Text(
+                            current?.name.isNotEmpty == true ? current!.name : 'Season $_selectedSeasonNumber',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: MobileTheme.textPrimary),
                           ),
                         ),
+                        if (current != null && current.episodeCount > 0)
+                          Text(
+                            '${current.episodeCount} eps ',
+                            style: const TextStyle(fontSize: 12, color: MobileTheme.textSecondary),
+                          ),
+                        const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: MobileTheme.textBody),
                       ],
                     ),
-                    const SizedBox(height: 16),
+                  ),
+                ),
+        ),
+        const SizedBox(width: 8),
+        _navIconButton(
+          Icons.chevron_right_rounded,
+          enabled: hasNext,
+          onTap: () => _loadSeason(seasons[currentSeasonIdx + 1].seasonNumber),
+        ),
+      ],
+    );
+  }
 
-                    // Action Buttons (Play / Resume / Watchlist)
-                    if (!_isTv) ...[
-                      Row(
+  Widget _navIconButton(IconData icon, {required bool enabled, required VoidCallback onTap}) {
+    return GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: Container(
+        width: 42,
+        height: 44,
+        decoration: BoxDecoration(
+          color: MobileTheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: MobileTheme.borderSubtle),
+        ),
+        child: Icon(
+          icon,
+          size: 20,
+          color: enabled ? MobileTheme.textBody : MobileTheme.textMuted.withValues(alpha: 0.4),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEpisodeList(List<TvEpisode> episodes, bool twoColumns, bool isTablet) {
+    if (!twoColumns) {
+      return Column(
+        children: episodes
+            .map((ep) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _buildEpisodeCard(ep, isTablet: isTablet),
+                ))
+            .toList(),
+      );
+    }
+
+    final rows = <Widget>[];
+    for (int i = 0; i < episodes.length; i += 2) {
+      rows.add(Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: _buildEpisodeCard(episodes[i], isTablet: isTablet)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: i + 1 < episodes.length
+                  ? _buildEpisodeCard(episodes[i + 1], isTablet: isTablet)
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      ));
+    }
+    return Column(children: rows);
+  }
+
+  Widget _buildEpisodeCard(TvEpisode ep, {required bool isTablet}) {
+    final prog = _episodeProgress['$_selectedSeasonNumber:${ep.episodeNumber}'];
+    final watched = prog?.isCompleted == true;
+    final ratio = (!watched && prog != null && prog.durationMs > 0)
+        ? (prog.positionMs / prog.durationMs).clamp(0.0, 1.0)
+        : 0.0;
+    final released = !ep.isUpcoming;
+
+    return Container(
+      padding: EdgeInsets.all(isTablet ? 12 : 10),
+      decoration: BoxDecoration(
+        color: MobileTheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: MobileTheme.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              GestureDetector(
+                onTap: released ? () => _launchPlayback(season: _selectedSeasonNumber, episode: ep.episodeNumber) : null,
+                child: Opacity(
+                  opacity: released ? 1.0 : 0.45,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      width: isTablet ? 140 : 112,
+                      height: isTablet ? 78 : 64,
+                      child: Stack(
+                        fit: StackFit.expand,
                         children: [
-                          Expanded(
-                            child: SizedBox(
-                              height: 46,
-                              child: FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: MobileTheme.accent,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                ),
-                                icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                                label: Text(
-                                  _savedProgressSeconds > 15
-                                      ? 'Resume (${_formatTime(_savedProgressSeconds)})'
-                                      : 'Watch Now',
-                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                                ),
-                                onPressed: () => _playMovieStream(initialSeconds: _savedProgressSeconds),
+                          if (ep.stillUrl.isNotEmpty)
+                            Image.network(
+                              ep.stillUrl,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                color: MobileTheme.rail,
+                                child: Center(child: Text('E${ep.episodeNumber}', style: const TextStyle(color: MobileTheme.textMuted, fontSize: 12))),
+                              ),
+                            )
+                          else
+                            Container(
+                              color: MobileTheme.rail,
+                              child: Center(child: Text('E${ep.episodeNumber}', style: const TextStyle(color: MobileTheme.textMuted, fontSize: 12))),
+                            ),
+                          if (released)
+                            Container(
+                              color: Colors.black.withValues(alpha: 0.3),
+                              child: const Center(
+                                child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 24),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          if (_savedProgressSeconds > 15) ...[
-                            SizedBox(
-                              height: 46,
-                              child: OutlinedButton(
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.white,
-                                  side: const BorderSide(color: Colors.white24),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                                ),
-                                onPressed: () async {
-                                  await StorageService.instance.removeContinueWatching(
-                                    _effectiveImdbId,
-                                    tmdbId: _effectiveTmdbId,
-                                  );
-                                  setState(() => _savedProgressSeconds = 0);
-                                  _playMovieStream(initialSeconds: 0);
-                                },
-                                child: const Icon(Icons.replay_rounded, size: 20),
+                          if (ratio > 0)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: LinearProgressIndicator(
+                                value: ratio,
+                                minHeight: 3,
+                                backgroundColor: MobileTheme.borderSubtle,
+                                color: MobileTheme.accent,
                               ),
                             ),
-                            const SizedBox(width: 8),
-                          ],
-                          SizedBox(
-                            height: 46,
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: _isWatchlisted ? MobileTheme.accent : Colors.white70,
-                                backgroundColor: _isWatchlisted
-                                    ? MobileTheme.accent.withValues(alpha: 0.15)
-                                    : MobileTheme.surfaceElevated,
-                                side: BorderSide(
-                                  color: _isWatchlisted ? MobileTheme.accent : Colors.white24,
-                                ),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                padding: const EdgeInsets.symmetric(horizontal: 14),
-                              ),
-                              onPressed: _toggleWatchlist,
-                              child: Icon(
-                                _isWatchlisted ? Icons.bookmark_added_rounded : Icons.bookmark_border_rounded,
-                                size: 20,
-                              ),
-                            ),
-                          ),
                         ],
                       ),
-                    ],
-
-                    // Overview
-                    if (movie?.overview.isNotEmpty ?? false) ...[
-                      const SizedBox(height: 16),
-                      InkWell(
-                        onTap: () => setState(() => _isOverviewExpanded = !_isOverviewExpanded),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: GestureDetector(
+                  onTap: released ? () => _launchPlayback(season: _selectedSeasonNumber, episode: ep.episodeNumber) : null,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      RichText(
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        text: TextSpan(
+                          style: const TextStyle(fontFamily: MobileTheme.fontFamily, height: 1.25),
                           children: [
-                            Text(
-                              movie!.overview,
-                              maxLines: _isOverviewExpanded ? null : 3,
-                              overflow: _isOverviewExpanded ? null : TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 13,
-                                height: 1.4,
-                              ),
+                            TextSpan(
+                              text: 'E${ep.episodeNumber} ',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: MobileTheme.textSecondary),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              _isOverviewExpanded ? 'Show less' : 'Read more',
-                              style: const TextStyle(
-                                color: MobileTheme.accent,
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
+                            TextSpan(
+                              text: ep.name.isNotEmpty ? ep.name : 'Episode ${ep.episodeNumber}',
+                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: MobileTheme.textPrimary),
                             ),
                           ],
                         ),
                       ),
-                    ],
-
-                    // Cast Carousel
-                    if (_details?.cast.isNotEmpty ?? false) ...[
-                      const SizedBox(height: 16),
-                      CastCarousel(cast: _details!.cast),
-                    ],
-
-                    // TV Episodes & Seasons
-                    if (_isTv && _details != null && _details!.seasons.isNotEmpty) ...[
-                      const SizedBox(height: 20),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 8,
                         children: [
-                          const Text(
-                            'Episodes',
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.bold,
-                              color: MobileTheme.textPrimary,
+                          if (ep.runtime != null && ep.runtime! > 0)
+                            Text('${ep.runtime}m', style: const TextStyle(fontSize: 12, color: MobileTheme.textSecondary)),
+                          if (!released)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: MobileTheme.surfaceElevated,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                'Unreleased ${ep.formattedAirDate}',
+                                style: const TextStyle(fontSize: 11, color: Colors.amber),
+                              ),
                             ),
-                          ),
-                          DropdownButton<int>(
-                            value: _selectedSeasonNumber,
-                            dropdownColor: MobileTheme.surfaceElevated,
-                            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
-                            underline: const SizedBox.shrink(),
-                            items: _details!.seasons
-                                .map((s) => DropdownMenuItem(
-                                      value: s.seasonNumber,
-                                      child: Text(s.name.isNotEmpty ? s.name : 'Season ${s.seasonNumber}'),
-                                    ))
-                                .toList(),
-                            onChanged: (val) {
-                              if (val != null) _loadSeason(val);
-                            },
-                          ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      if (_isLoadingSeason)
-                        const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(color: MobileTheme.accent)))
-                      else if (_currentSeasonData != null)
-                        ..._currentSeasonData!.episodes.map((ep) {
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            decoration: BoxDecoration(
-                              color: MobileTheme.surfaceElevated,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: Colors.white10),
-                            ),
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.all(10),
-                              leading: ClipRRect(
-                                borderRadius: BorderRadius.circular(6),
-                                child: SizedBox(
-                                  width: 80,
-                                  height: 50,
-                                  child: ep.stillUrl.isNotEmpty
-                                      ? Image.network(
-                                          ep.stillUrl,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => Container(color: Colors.black26),
-                                        )
-                                      : Container(color: Colors.black26),
-                                ),
-                              ),
-                              title: Text(
-                                '${ep.episodeNumber}. ${ep.name}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
-                              ),
-                              subtitle: ep.overview.isNotEmpty
-                                  ? Text(
-                                      ep.overview,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(color: Colors.white54, fontSize: 11),
-                                    )
-                                  : null,
-                              trailing: const Icon(Icons.play_circle_outline_rounded, color: MobileTheme.accent, size: 24),
-                              onTap: () => _playEpisode(ep),
-                            ),
-                          );
-                        }),
+                      if (isTablet && ep.overview.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          ep.overview,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, color: MobileTheme.textSecondary),
+                        ),
+                      ],
                     ],
-                    const SizedBox(height: 40),
-                  ],
+                  ),
                 ),
               ),
+              if (released) ...[
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: () => _toggleEpisodeWatched(ep),
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: watched ? MobileTheme.accent.withValues(alpha: 0.16) : MobileTheme.surfaceElevated,
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: watched ? MobileTheme.accent : MobileTheme.borderSubtle),
+                    ),
+                    child: Icon(
+                      Icons.check_rounded,
+                      size: 16,
+                      color: watched ? MobileTheme.accent : MobileTheme.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (!isTablet && ep.overview.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              ep.overview,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: MobileTheme.textSecondary, height: 1.35),
             ),
+          ],
         ],
       ),
     );

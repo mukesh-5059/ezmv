@@ -35,6 +35,7 @@ class StreamSelectorBottomSheet extends StatefulWidget {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
+      constraints: const BoxConstraints(maxWidth: 560),
       builder: (context) => StreamSelectorBottomSheet(
         movie: movie,
         title: title,
@@ -55,7 +56,6 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
   bool _isLoading = true;
   String _statusMessage = 'Connecting to scrapers...';
   String? _selectedQuality;
-  String? _selectedLanguage;
   SourceOrchestrator? _orchestrator;
 
   @override
@@ -80,7 +80,6 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
       _isLoading = true;
       _statusMessage = 'Connecting to scrapers...';
       _selectedQuality = null;
-      _selectedLanguage = null;
     });
 
     try {
@@ -108,9 +107,7 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
         setState(() {
           _streamSources = streams;
           _isLoading = false;
-          if (streams.isEmpty) {
-            _statusMessage = 'No active streams found.';
-          }
+          if (streams.isEmpty) _statusMessage = 'No active streams found.';
         });
       }
     } catch (e) {
@@ -124,19 +121,10 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
   }
 
   List<StreamSource> get _filteredStreams {
-    return _streamSources.where((s) {
-      if (_selectedQuality != null && _selectedQuality != 'All') {
-        if (!s.quality.toLowerCase().contains(_selectedQuality!.toLowerCase())) {
-          return false;
-        }
-      }
-      if (_selectedLanguage != null && _selectedLanguage != 'All') {
-        if (!s.languages.any((l) => l.toLowerCase() == _selectedLanguage!.toLowerCase())) {
-          return false;
-        }
-      }
-      return true;
-    }).toList();
+    if (_selectedQuality == null || _selectedQuality == 'All') return _streamSources;
+    return _streamSources
+        .where((s) => s.quality.toLowerCase().contains(_selectedQuality!.toLowerCase()))
+        .toList();
   }
 
   Color _getQualityColor(String q) {
@@ -144,25 +132,26 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
     if (lower.contains('4k') || lower.contains('uhd')) return const Color(0xFFF59E0B);
     if (lower.contains('1080') || lower.contains('fhd')) return const Color(0xFF3B82F6);
     if (lower.contains('720') || lower.contains('hd')) return const Color(0xFF10B981);
-    return Colors.white70;
+    return MobileTheme.textSecondary;
   }
 
-  Widget _buildMetaPill({required IconData icon, required String label, Color? color}) {
+  Widget _buildMetaPill({required IconData icon, required String label}) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(4),
+        color: MobileTheme.surfaceElevated,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: MobileTheme.borderSubtle),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 11, color: color ?? Colors.white70),
-          const SizedBox(width: 3.5),
+          Icon(icon, size: 11, color: MobileTheme.textSecondary),
+          const SizedBox(width: 4),
           Text(
             label,
-            style: TextStyle(
-              color: color ?? Colors.white70,
+            style: const TextStyle(
+              color: MobileTheme.textBody,
               fontSize: 10.5,
               fontWeight: FontWeight.w500,
             ),
@@ -176,7 +165,7 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
     final qColor = _getQualityColor(stream.quality);
 
     return Material(
-      color: MobileTheme.surfaceElevated,
+      color: MobileTheme.surface,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -184,10 +173,7 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
         child: Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.08),
-              width: 1,
-            ),
+            border: Border.all(color: MobileTheme.borderSubtle),
           ),
           padding: const EdgeInsets.all(12),
           child: Column(
@@ -198,70 +184,57 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                     decoration: BoxDecoration(
-                      color: qColor.withValues(alpha: 0.15),
+                      color: qColor.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: qColor.withValues(alpha: 0.4), width: 1),
+                      border: Border.all(color: qColor.withValues(alpha: 0.4)),
                     ),
                     child: Text(
-                      stream.quality.toUpperCase(),
-                      style: TextStyle(
-                        color: qColor,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12,
-                      ),
+                      stream.quality.isNotEmpty ? stream.quality.toUpperCase() : 'STREAM',
+                      style: TextStyle(color: qColor, fontWeight: FontWeight.bold, fontSize: 12),
                     ),
                   ),
                   const SizedBox(width: 8),
                   if (stream.formattedSize != null && stream.formattedSize!.isNotEmpty) ...[
-                    _buildMetaPill(
-                      icon: Icons.folder_zip_outlined,
-                      label: stream.formattedSize!,
-                    ),
+                    _buildMetaPill(icon: Icons.folder_zip_outlined, label: stream.formattedSize!),
                     const SizedBox(width: 6),
                   ],
                   if (stream.provider.isNotEmpty) ...[
-                    _buildMetaPill(
-                      icon: Icons.dns_outlined,
-                      label: stream.provider,
-                    ),
+                    _buildMetaPill(icon: Icons.dns_outlined, label: stream.provider),
                     const SizedBox(width: 6),
                   ],
+                  if (stream.subtitles.isNotEmpty)
+                    _buildMetaPill(icon: Icons.subtitles_outlined, label: '${stream.subtitles.length}'),
                   const Spacer(),
-                  const Icon(
-                    Icons.play_circle_filled_rounded,
-                    color: MobileTheme.accent,
-                    size: 28,
-                  ),
+                  const Icon(Icons.play_circle_filled_rounded, color: MobileTheme.accent, size: 28),
                 ],
               ),
               if (stream.languages.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    const Icon(Icons.audiotrack_rounded, size: 13, color: Colors.white54),
+                    const Icon(Icons.audiotrack_rounded, size: 13, color: MobileTheme.textSecondary),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Wrap(
                         spacing: 5,
                         runSpacing: 4,
-                        children: stream.languages.map((lang) {
-                          return Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              lang,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          );
-                        }).toList(),
+                        children: stream.languages
+                            .map((lang) => Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: MobileTheme.surfaceElevated,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    lang,
+                                    style: const TextStyle(
+                                      color: MobileTheme.textPrimary,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ))
+                            .toList(),
                       ),
                     ),
                   ],
@@ -273,10 +246,7 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
                   stream.filename!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white38,
-                    fontSize: 11,
-                  ),
+                  style: const TextStyle(color: MobileTheme.textMuted, fontSize: 11),
                 ),
               ],
             ],
@@ -295,29 +265,27 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
 
     return Container(
       decoration: const BoxDecoration(
-        color: MobileTheme.background,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        color: MobileTheme.rail,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        border: Border(top: BorderSide(color: MobileTheme.borderSubtle)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Drag Handle
           Center(
             child: Container(
               margin: const EdgeInsets.only(top: 10, bottom: 6),
               width: 36,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.white24,
+                color: MobileTheme.borderStrong,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
           ),
-          // Title Bar
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 4, 8, 10),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Expanded(
                   child: Column(
@@ -328,18 +296,16 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 17,
+                          color: MobileTheme.textPrimary,
+                          fontSize: 16,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        _isLoading
-                            ? _statusMessage
-                            : '${_streamSources.length} streams discovered',
+                        _isLoading ? _statusMessage : '${_streamSources.length} streams available',
                         style: TextStyle(
-                          color: _isLoading ? MobileTheme.accent : Colors.white54,
+                          color: _isLoading ? MobileTheme.accent : MobileTheme.textSecondary,
                           fontSize: 12,
                         ),
                       ),
@@ -347,12 +313,12 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.refresh_rounded, color: Colors.white70),
+                  icon: const Icon(Icons.refresh_rounded, color: MobileTheme.textBody),
                   onPressed: _fetchStreams,
-                  tooltip: 'Rescrape',
+                  tooltip: 'Refresh streams',
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                  icon: const Icon(Icons.close_rounded, color: MobileTheme.textBody),
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
@@ -362,13 +328,13 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
               child: LinearProgressIndicator(
-                backgroundColor: Colors.white12,
+                backgroundColor: MobileTheme.surfaceElevated,
                 color: MobileTheme.accent,
                 minHeight: 2,
               ),
             ),
-          // Quality Filter Chips
-          if (_streamSources.isNotEmpty && availableQualities.length > 2)
+          if (_streamSources.isNotEmpty && availableQualities.length > 2) ...[
+            const SizedBox(height: 8),
             SizedBox(
               height: 36,
               child: ListView.separated(
@@ -380,38 +346,35 @@ class _StreamSelectorBottomSheetState extends State<StreamSelectorBottomSheet> {
                   final q = availableQualities[index];
                   final isSelected = (_selectedQuality == null && q == 'All') || _selectedQuality == q;
                   return ChoiceChip(
-                    label: Text(q, style: const TextStyle(fontSize: 11)),
+                    label: Text(q, style: const TextStyle(fontSize: 11.5)),
                     selected: isSelected,
                     selectedColor: MobileTheme.accent,
-                    backgroundColor: MobileTheme.surfaceElevated,
+                    backgroundColor: MobileTheme.surface,
                     labelStyle: TextStyle(
-                      color: isSelected ? Colors.white : Colors.white70,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                      color: isSelected ? Colors.white : MobileTheme.textSecondary,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
                     ),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    side: BorderSide.none,
-                    onSelected: (selected) {
-                      setState(() => _selectedQuality = q == 'All' ? null : q);
-                    },
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    side: BorderSide(color: isSelected ? MobileTheme.accent : MobileTheme.borderSubtle),
+                    onSelected: (_) => setState(() => _selectedQuality = q == 'All' ? null : q),
                   );
                 },
               ),
             ),
+          ],
           const SizedBox(height: 8),
-          // Stream Cards List
           Flexible(
             child: _filteredStreams.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 40),
-                      child: Text(
-                        _isLoading ? _statusMessage : 'No streams found matching criteria.',
-                        style: const TextStyle(color: Colors.white54, fontSize: 13),
-                      ),
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
+                    child: Text(
+                      _isLoading ? _statusMessage : 'No streams found matching criteria.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 13),
                     ),
                   )
                 : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
                     shrinkWrap: true,
                     physics: const BouncingScrollPhysics(),
                     itemCount: _filteredStreams.length,

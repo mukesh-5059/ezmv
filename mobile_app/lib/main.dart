@@ -38,7 +38,7 @@ class EzMVMobileApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'EzMV',
+      title: 'EzMv',
       theme: MobileTheme.darkTheme,
       debugShowCheckedModeBanner: false,
       home: const MobileRootScreen(),
@@ -47,9 +47,7 @@ class EzMVMobileApp extends StatelessWidget {
           case '/details':
             final args = settings.arguments;
             if (args is MovieSummary) {
-              return MaterialPageRoute(
-                builder: (_) => DetailsScreen(movie: args),
-              );
+              return MaterialPageRoute(builder: (_) => DetailsScreen(movie: args));
             } else if (args is Map<String, dynamic>) {
               return MaterialPageRoute(
                 builder: (_) => DetailsScreen(
@@ -84,9 +82,7 @@ class EzMVMobileApp extends StatelessWidget {
           case '/player':
             final args = settings.arguments;
             if (args is Map<String, dynamic>) {
-              return MaterialPageRoute(
-                builder: (_) => PlayerScreen.fromMap(args),
-              );
+              return MaterialPageRoute(builder: (_) => PlayerScreen.fromMap(args));
             }
             break;
           case '/lane_grid':
@@ -118,96 +114,292 @@ class MobileRootScreen extends StatefulWidget {
 
 class _MobileRootScreenState extends State<MobileRootScreen> {
   int _currentIndex = 0;
+  final GlobalKey<HomeScreenState> _homeKey = GlobalKey<HomeScreenState>();
   final GlobalKey<SettingsScreenState> _settingsKey = GlobalKey<SettingsScreenState>();
 
-  late final List<Widget> _screens;
+  int _watchingCount = 0;
+  int _watchlistCount = 0;
+  int _completedCount = 0;
 
   @override
   void initState() {
     super.initState();
-    _screens = [
-      const HomeScreen(),
-      const SearchScreen(),
-      const LibraryScreen(),
-      SettingsScreen(key: _settingsKey),
-    ];
+    _refreshLibraryCounts();
+  }
+
+  Future<void> _refreshLibraryCounts() async {
+    final cw = await StorageService.instance.getContinueWatching();
+    final wl = await StorageService.instance.getWatchlist();
+    final hist = await StorageService.instance.getLibraryHistory();
+    final completed = hist
+        .where((h) => h.state == LibraryMediaState.completed || h.state == LibraryMediaState.caughtUp)
+        .length;
+    if (mounted) {
+      setState(() {
+        _watchingCount = cw.length;
+        _watchlistCount = wl.length;
+        _completedCount = completed;
+      });
+    }
+  }
+
+  void _openSettings() {
+    if (MobileBreakpoints.isTablet(context)) {
+      _onTabSelected(3);
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const SettingsScreen()),
+    ).then((_) {
+      _refreshLibraryCounts();
+      _homeKey.currentState?.refreshLibraryState();
+    });
   }
 
   void _onTabSelected(int index) {
-    if (index == 3) {
-      _settingsKey.currentState?.loadCacheInfo();
-    }
+    if (index == 0) _homeKey.currentState?.refreshLibraryState();
+    if (index == 3) _settingsKey.currentState?.loadCacheInfo();
+    _refreshLibraryCounts();
     setState(() => _currentIndex = index);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
-        children: _screens,
+  static const _navItems = [
+    (icon: Icons.home_outlined, activeIcon: Icons.home_filled, label: 'Home'),
+    (icon: Icons.search_rounded, activeIcon: Icons.search_rounded, label: 'Search & Lists'),
+    (icon: Icons.bookmark_outline_rounded, activeIcon: Icons.bookmark_rounded, label: 'Library'),
+    (icon: Icons.settings_outlined, activeIcon: Icons.settings_rounded, label: 'Settings'),
+  ];
+
+  Widget _buildSidebar(bool expanded) {
+    return Container(
+      width: expanded ? 220 : 72,
+      decoration: const BoxDecoration(
+        color: MobileTheme.rail,
+        border: Border(right: BorderSide(color: MobileTheme.borderSubtle)),
       ),
-      bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          color: MobileTheme.surface,
-          border: Border(
-            top: BorderSide(color: Colors.white10, width: 0.8),
-          ),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SizedBox(
-            height: 56,
-            child: Row(
-              children: [
-                _buildNavItem(0, Icons.home_outlined, Icons.home_filled, 'Home'),
-                _buildNavItem(1, Icons.search_outlined, Icons.search, 'Search'),
-                _buildNavItem(2, Icons.video_library_outlined, Icons.video_library_rounded, 'Library'),
-                _buildNavItem(3, Icons.settings_outlined, Icons.settings, 'Settings'),
-              ],
-            ),
+      child: SafeArea(
+        right: false,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: expanded ? 14 : 10, vertical: 20),
+          child: Column(
+            crossAxisAlignment: expanded ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+            children: [
+              InkWell(
+                onTap: () => _onTabSelected(0),
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: expanded ? 10 : 0, vertical: 4),
+                  child: Row(
+                    mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: MobileTheme.accent,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(Icons.movie_rounded, color: Colors.white, size: 18),
+                      ),
+                      if (expanded) ...[
+                        const SizedBox(width: 10),
+                        const Text(
+                          'EzMv',
+                          style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
+              ...List.generate(_navItems.length, (i) {
+                final item = _navItems[i];
+                final active = _currentIndex == i;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: InkWell(
+                    onTap: () => _onTabSelected(i),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      height: 44,
+                      padding: EdgeInsets.symmetric(horizontal: expanded ? 12 : 0),
+                      decoration: BoxDecoration(
+                        color: active ? MobileTheme.surfaceElevated : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: expanded ? MainAxisAlignment.start : MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            active ? item.activeIcon : item.icon,
+                            size: expanded ? 18 : 22,
+                            color: active ? MobileTheme.accent : MobileTheme.textSecondary,
+                          ),
+                          if (expanded) ...[
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                item.label,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                                  color: active ? Colors.white : MobileTheme.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }),
+              const Spacer(),
+              if (expanded)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: MobileTheme.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: MobileTheme.borderSubtle),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Local Library',
+                        style: TextStyle(color: MobileTheme.textBody, fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '$_watchingCount active · $_watchlistCount saved',
+                        style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 11.5),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$_completedCount watched',
+                        style: const TextStyle(color: MobileTheme.textMuted, fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _buildNavItem(int index, IconData icon, IconData activeIcon, String label) {
-    final isSelected = _currentIndex == index;
-    return Expanded(
-      child: Center(
-        child: InkResponse(
-          onTap: () => _onTabSelected(index),
-          radius: 26,
-          containedInkWell: false,
-          highlightShape: BoxShape.circle,
-          splashFactory: InkRipple.splashFactory,
-          splashColor: MobileTheme.accent.withValues(alpha: 0.3),
-          highlightColor: Colors.transparent,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  isSelected ? activeIcon : icon,
-                  size: 22,
-                  color: isSelected ? MobileTheme.accent : MobileTheme.textMuted,
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                    color: isSelected ? MobileTheme.accent : MobileTheme.textMuted,
+  Widget _buildMobileBottomBar() {
+    return Container(
+      decoration: const BoxDecoration(
+        color: MobileTheme.rail,
+        border: Border(top: BorderSide(color: MobileTheme.borderSubtle)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 54,
+          child: Row(
+            children: List.generate(3, (i) {
+              final item = _navItems[i];
+              final selected = _currentIndex == i;
+              final shortLabel = item.label.split(' ').first;
+              return Expanded(
+                child: InkWell(
+                  onTap: () => _onTabSelected(i),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Icon(
+                            selected ? item.activeIcon : item.icon,
+                            size: 20,
+                            color: selected ? MobileTheme.accent : MobileTheme.textSecondary,
+                          ),
+                          if (i == 2 && _watchingCount > 0)
+                            Positioned(
+                              top: -2,
+                              right: -5,
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: MobileTheme.accent,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: MobileTheme.rail, width: 1.5),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        shortLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                          color: selected ? Colors.white : MobileTheme.textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
+              );
+            }),
           ),
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isTablet = MobileBreakpoints.isTablet(context);
+    final isExpanded = MobileBreakpoints.isExpandedTablet(context);
+    final safeIndex = (!isTablet && _currentIndex > 2) ? 0 : _currentIndex;
+
+    final stack = IndexedStack(
+      index: safeIndex,
+      children: [
+        HomeScreen(
+          key: _homeKey,
+          onOpenSettings: _openSettings,
+          onOpenLibrary: () => _onTabSelected(2),
+          onLibraryChanged: _refreshLibraryCounts,
+        ),
+        const SearchScreen(),
+        LibraryScreen(
+          onOpenSettings: _openSettings,
+          onBrowseHome: () => _onTabSelected(0),
+          onLibraryChanged: _refreshLibraryCounts,
+        ),
+        SettingsScreen(key: _settingsKey),
+      ],
+    );
+
+    if (isTablet) {
+      return Scaffold(
+        body: Row(
+          children: [
+            _buildSidebar(isExpanded),
+            Expanded(child: stack),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      body: stack,
+      bottomNavigationBar: _buildMobileBottomBar(),
     );
   }
 }

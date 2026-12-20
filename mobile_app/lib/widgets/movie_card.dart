@@ -10,161 +10,192 @@ class MovieCard extends StatelessWidget {
   final VoidCallback? onTap;
   final double? progress;
   final String? episodeTag;
+  final String? subtitle;
+  final bool isWatched;
 
   const MovieCard({
     super.key,
     required this.movie,
-    this.width = 120,
-    this.height = 180,
+    this.width = 140,
+    this.height = 210,
     this.onTap,
     this.progress,
     this.episodeTag,
+    this.subtitle,
+    this.isWatched = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final fallbackSub = [
+      movie.year,
+      movie.isTv ? 'Series' : 'Movie',
+    ].where((s) => s.isNotEmpty).join(' · ');
+
+    final displaySub = subtitle ??
+        (episodeTag != null && episodeTag!.isNotEmpty
+            ? (movie.year.isNotEmpty ? '${movie.year} · $episodeTag' : episodeTag!)
+            : fallbackSub);
+
     return SizedBox(
       width: width,
       child: InkWell(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
         onTap: onTap ??
             () {
               Navigator.push(
                 context,
-                MaterialPageRoute(
-                  builder: (context) => DetailsScreen(movie: movie),
-                ),
+                MaterialPageRoute(builder: (_) => DetailsScreen(movie: movie)),
               );
             },
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Poster Image
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: AspectRatio(
-                aspectRatio: 2 / 3,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    movie.posterUrl.isNotEmpty
-                        ? Image.network(
-                            movie.posterUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) => _buildPlaceholder(),
-                          )
-                        : _buildPlaceholder(),
-                    // Gradient Bottom Shadow
-                    Positioned(
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      height: 40,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.transparent,
-                              Colors.black.withValues(alpha: 0.8),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    // Rating Badge
-                    if (movie.ratingScore > 0)
-                      Positioned(
-                        top: 6,
-                        right: 6,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.75),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.star_rounded, color: Colors.amber, size: 12),
-                              const SizedBox(width: 2),
-                              Text(
-                                movie.formattedRating,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    // Media Type / Episode Badge (TV, S1 E16, Season 2)
-                    if (movie.isTv || episodeTag != null)
-                      Positioned(
-                        top: 6,
-                        left: 6,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: episodeTag != null
-                                ? const Color(0xFF4F46E5).withValues(alpha: 0.9)
-                                : MobileTheme.accent.withValues(alpha: 0.9),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            episodeTag ?? 'TV',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                    // Progress Bar
-                    if (progress != null && progress! > 0)
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: MobileTheme.borderSubtle),
+                color: MobileTheme.surface,
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(11),
+                child: AspectRatio(
+                  aspectRatio: 2 / 3,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      movie.posterUrl.isNotEmpty
+                          ? Image.network(
+                              movie.posterUrl,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => _buildPlaceholder(),
+                            )
+                          : _buildPlaceholder(),
                       Positioned(
                         bottom: 0,
                         left: 0,
                         right: 0,
-                        child: LinearProgressIndicator(
-                          value: progress!.clamp(0.0, 1.0),
-                          backgroundColor: Colors.white24,
-                          valueColor: const AlwaysStoppedAnimation<Color>(MobileTheme.accent),
-                          minHeight: 3.5,
+                        height: 48,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.transparent,
+                                MobileTheme.background.withValues(alpha: 0.88),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                  ],
+                      if (movie.ratingScore > 0)
+                        Positioned(
+                          top: 6,
+                          left: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: MobileTheme.background.withValues(alpha: 0.85),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.star_rounded, color: MobileTheme.accent, size: 12),
+                                const SizedBox(width: 3),
+                                Text(
+                                  movie.formattedRating,
+                                  style: const TextStyle(
+                                    color: MobileTheme.textBody,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (isWatched)
+                        Positioned(
+                          top: 6,
+                          right: 6,
+                          child: Container(
+                            width: 20,
+                            height: 20,
+                            decoration: const BoxDecoration(
+                              color: MobileTheme.accent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.check_rounded, color: Colors.white, size: 13),
+                          ),
+                        )
+                      else if (episodeTag != null && episodeTag!.isNotEmpty)
+                        Positioned(
+                          top: 6,
+                          right: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: MobileTheme.accent.withValues(alpha: 0.92),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              episodeTag!,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (progress != null && progress! > 0)
+                        Positioned(
+                          bottom: 0,
+                          left: 0,
+                          right: 0,
+                          child: LinearProgressIndicator(
+                            value: progress!.clamp(0.04, 1.0),
+                            backgroundColor: MobileTheme.surfaceElevatedHover,
+                            valueColor: const AlwaysStoppedAnimation<Color>(MobileTheme.accent),
+                            minHeight: 3.5,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
             const SizedBox(height: 6),
-            // Title
-            Text(
-              movie.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: MobileTheme.textPrimary,
-              ),
-            ),
-            // Year / Episode Tag
-            Text(
-              episodeTag != null && episodeTag!.isNotEmpty
-                  ? (movie.year.isNotEmpty ? '${movie.year} • $episodeTag' : episodeTag!)
-                  : movie.year,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                color: episodeTag != null ? const Color(0xFFFDE68A) : MobileTheme.textSecondary,
-                fontWeight: episodeTag != null ? FontWeight.w600 : FontWeight.normal,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    movie.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      height: 1.25,
+                      fontWeight: FontWeight.w600,
+                      color: MobileTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    displaySub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: MobileTheme.textSecondary,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -175,12 +206,19 @@ class MovieCard extends StatelessWidget {
 
   Widget _buildPlaceholder() {
     return Container(
-      color: MobileTheme.surfaceElevated,
+      color: MobileTheme.surface,
+      padding: const EdgeInsets.all(10),
       child: Center(
-        child: Icon(
-          movie.isTv ? Icons.tv_rounded : Icons.movie_outlined,
-          color: Colors.white24,
-          size: 32,
+        child: Text(
+          movie.title,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: MobileTheme.textSecondary,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
     );

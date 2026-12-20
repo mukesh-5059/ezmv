@@ -19,6 +19,7 @@ class MovieGrid extends StatefulWidget {
   final String emptyMessage;
   final EdgeInsetsGeometry padding;
   final ScrollController? scrollController;
+  final Set<String> watchedKeys;
 
   const MovieGrid({
     super.key,
@@ -28,9 +29,10 @@ class MovieGrid extends StatefulWidget {
     this.showFilters = true,
     this.endlessYearPaging = false,
     this.header,
-    this.emptyMessage = 'No movies found',
-    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    this.emptyMessage = 'No titles found',
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
     this.scrollController,
+    this.watchedKeys = const {},
   });
 
   @override
@@ -51,26 +53,25 @@ class _MovieGridState extends State<MovieGrid> {
   int? _selectedYear;
   int _endlessCurrentYear = DateTime.now().year;
 
-  // Preset genres from TMDB mapping (fallback if backend filters endpoint is offline)
   List<Map<String, dynamic>> _genreOptions = [
     {'id': null, 'label': 'All Genres'},
-    {'id': 28, 'label': 'Action'},
-    {'id': 12, 'label': 'Adventure'},
-    {'id': 16, 'label': 'Animation'},
-    {'id': 35, 'label': 'Comedy'},
-    {'id': 80, 'label': 'Crime'},
-    {'id': 99, 'label': 'Documentary'},
-    {'id': 18, 'label': 'Drama'},
-    {'id': 10751, 'label': 'Family'},
-    {'id': 14, 'label': 'Fantasy'},
-    {'id': 36, 'label': 'History'},
-    {'id': 27, 'label': 'Horror'},
-    {'id': 10402, 'label': 'Music'},
-    {'id': 9648, 'label': 'Mystery'},
-    {'id': 10749, 'label': 'Romance'},
-    {'id': 878, 'label': 'Sci-Fi'},
-    {'id': 53, 'label': 'Thriller'},
-    {'id': 10752, 'label': 'War'},
+    {'id': 'action', 'label': 'Action'},
+    {'id': 'adventure', 'label': 'Adventure'},
+    {'id': 'animation', 'label': 'Animation'},
+    {'id': 'comedy', 'label': 'Comedy'},
+    {'id': 'crime', 'label': 'Crime'},
+    {'id': 'documentary', 'label': 'Documentary'},
+    {'id': 'drama', 'label': 'Drama'},
+    {'id': 'family', 'label': 'Family'},
+    {'id': 'fantasy', 'label': 'Fantasy'},
+    {'id': 'history', 'label': 'History'},
+    {'id': 'horror', 'label': 'Horror'},
+    {'id': 'music', 'label': 'Music'},
+    {'id': 'mystery', 'label': 'Mystery'},
+    {'id': 'romance', 'label': 'Romance'},
+    {'id': 'sci-fi', 'label': 'Sci-Fi'},
+    {'id': 'thriller', 'label': 'Thriller'},
+    {'id': 'war', 'label': 'War'},
   ];
 
   late List<int?> _yearOptions;
@@ -80,11 +81,11 @@ class _MovieGridState extends State<MovieGrid> {
     super.initState();
     final currentYear = DateTime.now().year;
     _yearOptions = [
-      null, // All
+      null,
       for (int y = currentYear; y >= currentYear - 15; y--) y,
     ];
 
-    _loadFiltersFromBackend();
+    if (widget.showFilters) _loadFiltersFromBackend();
 
     if (widget.scrollController != null) {
       _scrollController = widget.scrollController!;
@@ -118,8 +119,7 @@ class _MovieGridState extends State<MovieGrid> {
         setState(() {
           _genreOptions = [
             {'id': null, 'label': 'All Genres'},
-            for (final g in genres)
-              {'id': g.slug, 'label': g.name},
+            for (final g in genres) {'id': g.slug, 'label': g.name},
           ];
         });
       }
@@ -129,9 +129,7 @@ class _MovieGridState extends State<MovieGrid> {
   @override
   void dispose() {
     _scrollController.removeListener(_onScroll);
-    if (_ownsController) {
-      _scrollController.dispose();
-    }
+    if (_ownsController) _scrollController.dispose();
     super.dispose();
   }
 
@@ -139,10 +137,7 @@ class _MovieGridState extends State<MovieGrid> {
     if (!_scrollController.hasClients) return;
     final maxScroll = _scrollController.position.maxScrollExtent;
     final currentScroll = _scrollController.position.pixels;
-
-    if (maxScroll - currentScroll <= 350) {
-      _loadMore();
-    }
+    if (maxScroll - currentScroll <= 350) _loadMore();
   }
 
   Future<void> _loadInitialPage() async {
@@ -155,10 +150,7 @@ class _MovieGridState extends State<MovieGrid> {
     });
 
     try {
-      final year = widget.endlessYearPaging && _selectedYear == null
-          ? _endlessCurrentYear
-          : _selectedYear;
-
+      final year = widget.endlessYearPaging && _selectedYear == null ? _endlessCurrentYear : _selectedYear;
       final results = await widget.onFetchPage!(
         _currentPage,
         genreId: _selectedGenreId,
@@ -184,14 +176,11 @@ class _MovieGridState extends State<MovieGrid> {
 
   Future<void> _loadMore() async {
     if (_isLoading || _isLoadingMore || !_hasMore || widget.onFetchPage == null) return;
-
     setState(() => _isLoadingMore = true);
 
     try {
       int targetPage = _currentPage + 1;
-      int? targetYear = widget.endlessYearPaging && _selectedYear == null
-          ? _endlessCurrentYear
-          : _selectedYear;
+      final int? targetYear = widget.endlessYearPaging && _selectedYear == null ? _endlessCurrentYear : _selectedYear;
 
       var results = await widget.onFetchPage!(
         targetPage,
@@ -199,7 +188,6 @@ class _MovieGridState extends State<MovieGrid> {
         year: targetYear,
       );
 
-      // Endless year rollover check
       if (results.isEmpty && widget.endlessYearPaging && _selectedYear == null && _endlessCurrentYear > 1990) {
         _endlessCurrentYear--;
         targetPage = 1;
@@ -219,16 +207,13 @@ class _MovieGridState extends State<MovieGrid> {
         });
       }
     } catch (_) {
-      if (mounted) {
-        setState(() => _isLoadingMore = false);
-      }
+      if (mounted) setState(() => _isLoadingMore = false);
     }
   }
 
   void _onGenreSelected(dynamic genreId) {
     if (_selectedGenreId == genreId) return;
     setState(() => _selectedGenreId = genreId);
-
     if (widget.onFetchPage != null) {
       _loadInitialPage();
     } else {
@@ -239,7 +224,6 @@ class _MovieGridState extends State<MovieGrid> {
   void _onYearSelected(int? year) {
     if (_selectedYear == year) return;
     setState(() => _selectedYear = year);
-
     if (widget.onFetchPage != null) {
       _loadInitialPage();
     } else {
@@ -256,10 +240,7 @@ class _MovieGridState extends State<MovieGrid> {
             movie.genres.any((g) =>
                 g.slug == _selectedGenreId ||
                 g.name.toLowerCase() == _selectedGenreId.toString().toLowerCase());
-
-        final matchesYear = _selectedYear == null ||
-            movie.releaseDate.startsWith(_selectedYear.toString());
-
+        final matchesYear = _selectedYear == null || movie.releaseDate.startsWith(_selectedYear.toString());
         return matchesGenre && matchesYear;
       }));
     });
@@ -273,12 +254,11 @@ class _MovieGridState extends State<MovieGrid> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Genre Chips Row
           SizedBox(
-            height: 34,
+            height: 36,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               physics: const BouncingScrollPhysics(),
               itemCount: _genreOptions.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
@@ -291,17 +271,14 @@ class _MovieGridState extends State<MovieGrid> {
                     option['label'] as String,
                     style: TextStyle(
                       fontSize: 12,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
                       color: isSelected ? Colors.white : MobileTheme.textSecondary,
                     ),
                   ),
                   selected: isSelected,
                   selectedColor: MobileTheme.accent,
-                  backgroundColor: MobileTheme.surfaceElevated,
-                  side: BorderSide(
-                    color: isSelected ? MobileTheme.accent : Colors.white12,
-                    width: 1,
-                  ),
+                  backgroundColor: MobileTheme.surface,
+                  side: BorderSide(color: isSelected ? MobileTheme.accent : MobileTheme.borderSubtle),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   visualDensity: VisualDensity.compact,
                   onSelected: (_) => _onGenreSelected(option['id']),
@@ -310,13 +287,11 @@ class _MovieGridState extends State<MovieGrid> {
             ),
           ),
           const SizedBox(height: 8),
-
-          // Year Chips Row
           SizedBox(
-            height: 32,
+            height: 34,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               physics: const BouncingScrollPhysics(),
               itemCount: _yearOptions.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
@@ -328,18 +303,15 @@ class _MovieGridState extends State<MovieGrid> {
                   label: Text(
                     year == null ? 'All Years' : year.toString(),
                     style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                      fontSize: 11.5,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
                       color: isSelected ? Colors.white : MobileTheme.textSecondary,
                     ),
                   ),
                   selected: isSelected,
                   selectedColor: MobileTheme.accent,
-                  backgroundColor: MobileTheme.surfaceElevated,
-                  side: BorderSide(
-                    color: isSelected ? MobileTheme.accent : Colors.white12,
-                    width: 1,
-                  ),
+                  backgroundColor: MobileTheme.surface,
+                  side: BorderSide(color: isSelected ? MobileTheme.accent : MobileTheme.borderSubtle),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   visualDensity: VisualDensity.compact,
                   onSelected: (_) => _onYearSelected(year),
@@ -358,13 +330,11 @@ class _MovieGridState extends State<MovieGrid> {
       controller: _scrollController,
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       slivers: [
-        if (widget.header != null)
-          SliverToBoxAdapter(child: widget.header!),
-
+        if (widget.header != null) SliverToBoxAdapter(child: widget.header!),
         if (widget.title != null)
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
               child: Text(
                 widget.title!,
                 style: const TextStyle(
@@ -376,55 +346,62 @@ class _MovieGridState extends State<MovieGrid> {
               ),
             ),
           ),
-
-        if (widget.showFilters)
-          SliverToBoxAdapter(child: _buildFilterChips()),
-
+        if (widget.showFilters) SliverToBoxAdapter(child: _buildFilterChips()),
         if (_isLoading)
           const SliverFillRemaining(
             hasScrollBody: false,
-            child: Center(
-              child: CircularProgressIndicator(color: MobileTheme.accent),
-            ),
+            child: Center(child: CircularProgressIndicator(color: MobileTheme.accent)),
           )
         else if (_movies.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
             child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.movie_outlined, size: 48, color: MobileTheme.textMuted),
-                  const SizedBox(height: 12),
-                  Text(
-                    widget.emptyMessage,
-                    style: const TextStyle(fontSize: 14, color: MobileTheme.textSecondary),
-                  ),
-                ],
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.movie_outlined, size: 48, color: MobileTheme.textMuted),
+                    const SizedBox(height: 12),
+                    Text(
+                      widget.emptyMessage,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 14, color: MobileTheme.textSecondary),
+                    ),
+                  ],
+                ),
               ),
             ),
           )
         else
           SliverPadding(
             padding: widget.padding,
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                childAspectRatio: 2 / 3.7,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 12,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, index) => MovieCard(
-                  movie: _movies[index],
-                  width: double.infinity,
-                  height: 160,
-                ),
-                childCount: _movies.length,
-              ),
+            sliver: SliverLayoutBuilder(
+              builder: (context, constraints) {
+                final cols = MobileBreakpoints.gridColumns(constraints.crossAxisExtent);
+                return SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    childAspectRatio: 0.52,
+                    crossAxisSpacing: cols <= 2 ? 12 : 16,
+                    mainAxisSpacing: 16,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      final m = _movies[index];
+                      final key = '${m.mediaType}:${m.tmdbId ?? m.imdbId}';
+                      return MovieCard(
+                        movie: m,
+                        width: double.infinity,
+                        isWatched: widget.watchedKeys.contains(key),
+                      );
+                    },
+                    childCount: _movies.length,
+                  ),
+                );
+              },
             ),
           ),
-
         if (_isLoadingMore)
           const SliverToBoxAdapter(
             child: Padding(
@@ -438,8 +415,7 @@ class _MovieGridState extends State<MovieGrid> {
               ),
             ),
           ),
-
-        const SliverToBoxAdapter(child: SizedBox(height: 32)),
+        const SliverToBoxAdapter(child: SizedBox(height: 28)),
       ],
     );
   }
@@ -448,32 +424,43 @@ class _MovieGridState extends State<MovieGrid> {
 class SliverMovieGrid extends StatelessWidget {
   final List<Movie> movies;
   final EdgeInsetsGeometry padding;
+  final Set<String> watchedKeys;
 
   const SliverMovieGrid({
     super.key,
     required this.movies,
-    this.padding = const EdgeInsets.symmetric(horizontal: 16),
+    this.padding = const EdgeInsets.symmetric(horizontal: 14),
+    this.watchedKeys = const {},
   });
 
   @override
   Widget build(BuildContext context) {
     return SliverPadding(
       padding: padding,
-      sliver: SliverGrid(
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3,
-          childAspectRatio: 2 / 3.7,
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 12,
-        ),
-        delegate: SliverChildBuilderDelegate(
-          (context, index) => MovieCard(
-            movie: movies[index],
-            width: double.infinity,
-            height: 160,
-          ),
-          childCount: movies.length,
-        ),
+      sliver: SliverLayoutBuilder(
+        builder: (context, constraints) {
+          final cols = MobileBreakpoints.gridColumns(constraints.crossAxisExtent);
+          return SliverGrid(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: cols,
+              childAspectRatio: 0.52,
+              crossAxisSpacing: cols <= 2 ? 12 : 16,
+              mainAxisSpacing: 16,
+            ),
+            delegate: SliverChildBuilderDelegate(
+              (context, index) {
+                final m = movies[index];
+                final key = '${m.mediaType}:${m.tmdbId ?? m.imdbId}';
+                return MovieCard(
+                  movie: m,
+                  width: double.infinity,
+                  isWatched: watchedKeys.contains(key),
+                );
+              },
+              childCount: movies.length,
+            ),
+          );
+        },
       ),
     );
   }

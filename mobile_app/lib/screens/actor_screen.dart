@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
-import '../widgets/movie_lane.dart';
+import '../widgets/movie_grid.dart';
 
 class ActorScreen extends StatefulWidget {
   final int tmdbId;
@@ -25,6 +25,7 @@ class _ActorScreenState extends State<ActorScreen> {
   ActorProfile? _profile;
   bool _isBioExpanded = false;
   bool _isFavorite = false;
+  bool _showPopular = true;
 
   @override
   void initState() {
@@ -74,6 +75,8 @@ class _ActorScreenState extends State<ActorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isTablet = MobileBreakpoints.isTablet(context);
+    final hPad = isTablet ? 24.0 : 14.0;
     final actorName = _profile?.name ?? widget.actorName;
     final profileUrl = _profile?.profileUrl ??
         (widget.profilePath != null && widget.profilePath!.isNotEmpty
@@ -82,147 +85,216 @@ class _ActorScreenState extends State<ActorScreen> {
                 : 'https://image.tmdb.org/t/p/w185${widget.profilePath}')
             : '');
 
+    final popularList = _profile?.popular ?? const <MovieSummary>[];
+    final recentList = _profile?.recent ?? const <MovieSummary>[];
+    final activeList = _showPopular ? popularList : recentList;
+
     return Scaffold(
-      body: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
-        slivers: [
-          SliverAppBar(
-            pinned: true,
-            title: Text(actorName),
-            backgroundColor: MobileTheme.background,
-            actions: [
-              IconButton(
-                icon: Icon(
-                  _isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
-                  color: _isFavorite ? Colors.amber : Colors.white70,
-                ),
-                onPressed: _toggleFavorite,
-                tooltip: _isFavorite ? 'Unfavorite Actor' : 'Favorite Actor',
-              ),
-            ],
-          ),
-          if (_isLoading)
-            const SliverFillRemaining(
-              child: Center(
-                child: CircularProgressIndicator(color: MobileTheme.accent),
-              ),
-            )
-          else if (_errorMessage != null)
-            SliverFillRemaining(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.error_outline_rounded, color: Colors.white38, size: 48),
-                    const SizedBox(height: 12),
-                    Text(_errorMessage!, style: const TextStyle(color: Colors.white70)),
-                    const SizedBox(height: 16),
-                    FilledButton(
-                      onPressed: _loadProfile,
-                      style: FilledButton.styleFrom(backgroundColor: MobileTheme.accent),
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else ...[
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    CircleAvatar(
-                      radius: 46,
-                      backgroundColor: MobileTheme.surfaceElevated,
-                      backgroundImage: profileUrl.isNotEmpty ? NetworkImage(profileUrl) : null,
-                      child: profileUrl.isEmpty
-                          ? const Icon(Icons.person_rounded, size: 40, color: Colors.white38)
-                          : null,
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _profile!.name,
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Actor',
-                            style: TextStyle(
-                              color: MobileTheme.accent,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (_profile!.biography.isNotEmpty)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: InkWell(
-                    onTap: () => setState(() => _isBioExpanded = !_isBioExpanded),
-                    borderRadius: BorderRadius.circular(8),
+      backgroundColor: MobileTheme.background,
+      appBar: AppBar(
+        title: Text(actorName, maxLines: 1, overflow: TextOverflow.ellipsis),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
+          onPressed: () => Navigator.pop(context),
+        ),
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: MobileTheme.accent))
+          : _errorMessage != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          _profile!.biography,
-                          maxLines: _isBioExpanded ? null : 4,
-                          overflow: _isBioExpanded ? null : TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 13,
-                            height: 1.4,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _isBioExpanded ? 'Show less' : 'Read more',
-                          style: const TextStyle(
-                            color: MobileTheme.accent,
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
+                        const Icon(Icons.error_outline_rounded, color: MobileTheme.textMuted, size: 46),
+                        const SizedBox(height: 12),
+                        Text(_errorMessage!, textAlign: TextAlign.center, style: const TextStyle(color: MobileTheme.textBody)),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          onPressed: _loadProfile,
+                          style: FilledButton.styleFrom(backgroundColor: MobileTheme.accent),
+                          child: const Text('Retry'),
                         ),
                       ],
                     ),
                   ),
+                )
+              : CustomScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: isTablet ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+                              children: [
+                                Container(
+                                  width: isTablet ? 132 : 80,
+                                  height: isTablet ? 132 : 80,
+                                  decoration: BoxDecoration(
+                                    color: MobileTheme.surface,
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(color: MobileTheme.borderSubtle),
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(15),
+                                    child: profileUrl.isNotEmpty
+                                        ? Image.network(profileUrl, fit: BoxFit.cover)
+                                        : const Icon(Icons.person_rounded, size: 36, color: MobileTheme.textMuted),
+                                  ),
+                                ),
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Wrap(
+                                        spacing: 10,
+                                        runSpacing: 8,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        children: [
+                                          Text(
+                                            actorName,
+                                            style: TextStyle(
+                                              fontSize: isTablet ? 26 : 20,
+                                              fontWeight: FontWeight.w800,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                          InkWell(
+                                            onTap: _toggleFavorite,
+                                            borderRadius: BorderRadius.circular(8),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                              decoration: BoxDecoration(
+                                                color: _isFavorite
+                                                    ? MobileTheme.accent.withValues(alpha: 0.15)
+                                                    : MobileTheme.surface,
+                                                borderRadius: BorderRadius.circular(8),
+                                                border: Border.all(
+                                                  color: _isFavorite ? MobileTheme.accent : MobileTheme.borderStrong,
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                                                    size: 14,
+                                                    color: _isFavorite ? MobileTheme.accent : MobileTheme.textBody,
+                                                  ),
+                                                  const SizedBox(width: 5),
+                                                  Text(
+                                                    _isFavorite ? 'Favorited' : 'Favorite',
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: _isFavorite ? MobileTheme.accent : MobileTheme.textBody,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (isTablet && (_profile?.biography.isNotEmpty ?? false)) ...[
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          _profile!.biography,
+                                          maxLines: 4,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 13.5, height: 1.45),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (!isTablet && (_profile?.biography.isNotEmpty ?? false)) ...[
+                              const SizedBox(height: 12),
+                              GestureDetector(
+                                onTap: () => setState(() => _isBioExpanded = !_isBioExpanded),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _profile!.biography,
+                                      maxLines: _isBioExpanded ? null : 3,
+                                      overflow: _isBioExpanded ? TextOverflow.visible : TextOverflow.ellipsis,
+                                      style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 13, height: 1.45),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      _isBioExpanded ? 'Show less' : 'Read more',
+                                      style: const TextStyle(color: MobileTheme.textBody, fontSize: 12, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 18),
+                            Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: MobileTheme.surface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: MobileTheme.borderSubtle),
+                              ),
+                              child: isTablet
+                                  ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _tabBtn('Popular (${popularList.length})', true),
+                                        const SizedBox(width: 4),
+                                        _tabBtn('Recent (${recentList.length})', false),
+                                      ],
+                                    )
+                                  : Row(
+                                      children: [
+                                        Expanded(child: _tabBtn('Popular (${popularList.length})', true)),
+                                        const SizedBox(width: 4),
+                                        Expanded(child: _tabBtn('Recent (${recentList.length})', false)),
+                                      ],
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    SliverMovieGrid(movies: activeList, padding: EdgeInsets.symmetric(horizontal: hPad)),
+                    const SliverToBoxAdapter(child: SizedBox(height: 28)),
+                  ],
                 ),
-              ),
-            const SliverToBoxAdapter(child: SizedBox(height: 12)),
-            if (_profile!.popular.isNotEmpty)
-              SliverToBoxAdapter(
-                child: MovieLane(
-                  title: 'Popular Works',
-                  movies: _profile!.popular,
-                ),
-              ),
-            const SliverToBoxAdapter(child: SizedBox(height: 12)),
-            if (_profile!.recent.isNotEmpty)
-              SliverToBoxAdapter(
-                child: MovieLane(
-                  title: 'Recent Releases',
-                  movies: _profile!.recent,
-                ),
-              ),
-            const SliverToBoxAdapter(child: SizedBox(height: 32)),
-          ],
-        ],
+    );
+  }
+
+  Widget _tabBtn(String label, bool popular) {
+    final active = _showPopular == popular;
+    return InkWell(
+      onTap: () => setState(() => _showPopular = popular),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? MobileTheme.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? Colors.white : MobileTheme.textSecondary,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
     );
   }
