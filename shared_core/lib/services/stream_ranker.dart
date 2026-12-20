@@ -43,6 +43,7 @@ class RankedStreamResult {
 }
 
 class StreamRanker {
+  static final http.Client _sharedClient = http.Client();
   static final RegExp _sizeRegex = RegExp(r'(\d+(?:\.\d+)?)\s*(GB|GiB|MB|MiB)', caseSensitive: false);
 
   static int? parseSizeBytes(String? text) {
@@ -80,8 +81,7 @@ class StreamRanker {
     http.Client? client,
     Duration timeout = const Duration(milliseconds: 900),
   }) async {
-    final httpClient = client ?? http.Client();
-    final shouldClose = client == null;
+    final httpClient = client ?? _sharedClient;
     try {
       final uri = Uri.tryParse(stream.url);
       if (uri == null) return stream.copyWith(isFailed: true, failureReason: 'Invalid URL');
@@ -117,8 +117,6 @@ class StreamRanker {
       return stream.copyWith(isFailed: true, failureReason: 'SSL Error');
     } catch (_) {
       return stream;
-    } finally {
-      if (shouldClose) httpClient.close();
     }
   }
 
@@ -128,8 +126,7 @@ class StreamRanker {
     http.Client? client,
     Duration timeout = const Duration(milliseconds: 2500),
   }) async {
-    final httpClient = client ?? http.Client();
-    final shouldClose = client == null;
+    final httpClient = client ?? _sharedClient;
     try {
       final uri = Uri.tryParse(stream.url);
       if (uri == null) return null;
@@ -254,8 +251,6 @@ class StreamRanker {
       );
     } catch (_) {
       return null;
-    } finally {
-      if (shouldClose) httpClient.close();
     }
   }
 
@@ -297,6 +292,64 @@ class StreamRanker {
     return 0;
   }
 
+  static Future<({List<StreamSource> healthy, List<StreamSource> failed})> _runHealthGate(
+    List<StreamSource> sortedCandidates, {
+    http.Client? client,
+    void Function(String message, int checked, int healthy)? onProgress,
+    void Function(ProbingStageEvent event)? onStageProgress,
+  }) async {
+    final totalCandidates = sortedCandidates.length;
+    onProgress?.call('Checking $totalCandidates streams...', 0, 0);
+    onStageProgress?.call(ProbingStageEvent(
+      stage: 1,
+      current: 0,
+      total: totalCandidates,
+      healthy: 0,
+      message: 'Checking stream availability across providers...',
+    ));
+
+    final healthResults = <StreamSource>[];
+    const healthConcurrency = 16;
+    for (int i = 0; i < sortedCandidates.length; i += healthConcurrency) {
+      final end = (i + healthConcurrency < sortedCandidates.length) ? i + healthConcurrency : sortedCandidates.length;
+      final chunk = sortedCandidates.sublist(i, end);
+      final results = await Future.wait(chunk.map((s) => checkStreamHealth(s, client: client)));
+      healthResults.addAll(results);
+      final healthyCount = healthResults.where((s) => !s.isFailed).length;
+      final msg = 'Stage 1/2: Health check ($end/$totalCandidates streams, $healthyCount healthy)...';
+      onProgress?.call(msg, end, healthyCount);
+      onStageProgress?.call(ProbingStageEvent(
+        stage: 1,
+        current: end,
+        total: totalCandidates,
+        healthy: healthyCount,
+        message: msg,
+      ));
+    }
+
+    return (
+      healthy: healthResults.where((s) => !s.isFailed).toList(),
+      failed: healthResults.where((s) => s.isFailed).toList(),
+    );
+  }
+
+  static Future<({List<StreamSource> healthy, List<StreamSource> failed})> checkCachedStreamsHealth(
+    List<StreamSource> cachedStreams, {
+    http.Client? client,
+    void Function(String message, int checked, int healthy)? onProgress,
+  }) async {
+    if (cachedStreams.isEmpty) {
+      return (healthy: <StreamSource>[], failed: <StreamSource>[]);
+    }
+    final sorted = cachedStreams
+        .map((s) => s.copyWith(isFailed: false, failureReason: null))
+        .toList()
+      ..sort(compareBySpeed);
+    final res = await _runHealthGate(sorted, client: client, onProgress: onProgress);
+    final healthy = List<StreamSource>.from(res.healthy)..sort(compareBySpeed);
+    return (healthy: healthy, failed: res.failed);
+  }
+
   static Future<RankedStreamResult> rankStreams(
     List<StreamSource> candidates, {
     int? runtimeMinutes,
@@ -314,39 +367,14 @@ class StreamRanker {
 
     // Sort candidates by speed if known, then quality tier
     final sortedCandidates = List<StreamSource>.from(candidates)..sort(compareBySpeed);
-
-    final totalCandidates = sortedCandidates.length;
-    onProgress?.call('Stage 1/2: Health Gate (16 parallel)...', 0, 0);
-    onStageProgress?.call(ProbingStageEvent(
-      stage: 1,
-      current: 0,
-      total: totalCandidates,
-      healthy: 0,
-      message: 'Checking stream availability across providers...',
-    ));
-
-    // Stage 1: High-concurrency Health Gate (16 parallel, 900ms)
-    final healthResults = <StreamSource>[];
-    const healthConcurrency = 16;
-    for (int i = 0; i < sortedCandidates.length; i += healthConcurrency) {
-      final end = (i + healthConcurrency < sortedCandidates.length) ? i + healthConcurrency : sortedCandidates.length;
-      final chunk = sortedCandidates.sublist(i, end);
-      final results = await Future.wait(chunk.map((s) => checkStreamHealth(s, client: client)));
-      healthResults.addAll(results);
-      final healthyCount = healthResults.where((s) => !s.isFailed).length;
-      final msg = 'Stage 1/2: Health check ($end/$totalCandidates streams, $healthyCount healthy)...';
-      onProgress?.call(msg, end, 0);
-      onStageProgress?.call(ProbingStageEvent(
-        stage: 1,
-        current: end,
-        total: totalCandidates,
-        healthy: healthyCount,
-        message: msg,
-      ));
-    }
-
-    final healthy = healthResults.where((s) => !s.isFailed).toList();
-    final failed = healthResults.where((s) => s.isFailed).toList();
+    final gate = await _runHealthGate(
+      sortedCandidates,
+      client: client,
+      onProgress: (msg, end, _) => onProgress?.call(msg, end, 0),
+      onStageProgress: onStageProgress,
+    );
+    final healthy = gate.healthy;
+    final failed = List<StreamSource>.from(gate.failed);
 
     final qualified = <StreamSource>[];
     final metricsMap = <String, StreamMetrics>{};
@@ -505,16 +533,13 @@ class StreamRanker {
     http.Client? client,
     Duration timeout = const Duration(milliseconds: 1500),
   }) async {
-    final httpClient = client ?? http.Client();
-    final shouldClose = client == null;
+    final httpClient = client ?? _sharedClient;
     try {
       final uri = Uri.parse('http://clients3.google.com/generate_204');
       final res = await httpClient.get(uri).timeout(timeout);
       return res.statusCode == 204 || res.statusCode == 200;
     } catch (_) {
       return false;
-    } finally {
-      if (shouldClose) httpClient.close();
     }
   }
 }

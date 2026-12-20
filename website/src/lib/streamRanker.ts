@@ -165,8 +165,15 @@ function compareEvaluated(a: EvaluatedStream, b: EvaluatedStream): number {
   return comparePreProbe(a, b);
 }
 
-async function checkStreamHealthBrowser(stream: EvaluatedStream, timeoutMs = 1200): Promise<EvaluatedStream> {
+async function checkStreamHealthBrowser(
+  stream: EvaluatedStream,
+  timeoutMs = 1200,
+  outerSignal?: AbortSignal,
+): Promise<EvaluatedStream> {
+  if (outerSignal?.aborted) return stream;
   const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  outerSignal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const headers: Record<string, string> = {};
@@ -174,6 +181,7 @@ async function checkStreamHealthBrowser(stream: EvaluatedStream, timeoutMs = 120
 
     const res = await fetch(stream.url, { headers, signal: controller.signal });
     clearTimeout(timer);
+    outerSignal?.removeEventListener('abort', onAbort);
     controller.abort();
 
     if (res.status >= 400 && res.status !== 416) {
@@ -189,6 +197,7 @@ async function checkStreamHealthBrowser(stream: EvaluatedStream, timeoutMs = 120
     return stream;
   } catch (err) {
     clearTimeout(timer);
+    outerSignal?.removeEventListener('abort', onAbort);
     if (err instanceof DOMException && err.name === 'AbortError') return stream;
     if (stream.kind === 'hls') {
       return { ...stream, isFailed: true, failureReason: 'CORS or Network Blocked' };
@@ -201,8 +210,12 @@ async function probeStreamBrowser(
   stream: EvaluatedStream,
   runtimeMinutes?: number,
   timeoutMs = 2500,
+  outerSignal?: AbortSignal,
 ): Promise<StreamMetrics | null> {
+  if (outerSignal?.aborted) return null;
   const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  outerSignal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = performance.now();
 
@@ -217,12 +230,14 @@ async function probeStreamBrowser(
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('text/html')) {
       clearTimeout(timer);
+      outerSignal?.removeEventListener('abort', onAbort);
       controller.abort();
       return { ttfbMs: 9999, throughputMbPerSec: 0, estimatedBitrateMbPerSec: 0, headroomRatio: 0, isQualified: false, bytesTransferred: 0, explicitError: 'HTML Challenge' };
     }
 
     if (res.status >= 400 && res.status !== 416) {
       clearTimeout(timer);
+      outerSignal?.removeEventListener('abort', onAbort);
       controller.abort();
       return { ttfbMs: 9999, throughputMbPerSec: 0, estimatedBitrateMbPerSec: 0, headroomRatio: 0, isQualified: false, bytesTransferred: 0, explicitError: `HTTP ${res.status}` };
     }
@@ -233,6 +248,10 @@ async function probeStreamBrowser(
     if (res.body) {
       const reader = res.body.getReader();
       while (true) {
+        if (outerSignal?.aborted) {
+          reader.cancel().catch(() => {});
+          break;
+        }
         const { value, done } = await reader.read();
         if (done) break;
         if (value) totalBytes += value.byteLength;
@@ -247,7 +266,8 @@ async function probeStreamBrowser(
     }
 
     clearTimeout(timer);
-    if (totalBytes <= 0) return null;
+    outerSignal?.removeEventListener('abort', onAbort);
+    if (outerSignal?.aborted || totalBytes <= 0) return null;
 
     const downloadSec = Math.max((performance.now() - started - ttfbMs) / 1000, 0.001);
     const throughputMbPerSec = totalBytes / (1024 * 1024) / downloadSec;
@@ -268,6 +288,7 @@ async function probeStreamBrowser(
     };
   } catch {
     clearTimeout(timer);
+    outerSignal?.removeEventListener('abort', onAbort);
     return null;
   }
 }
@@ -278,6 +299,7 @@ export async function rankStreamsForBrowser(
     runtimeMinutes?: number;
     maxProbes?: number;
     targetQualified?: number;
+    signal?: AbortSignal;
     onProgress?: (message: string) => void;
   },
 ): Promise<RankedStreamsResult> {
@@ -286,12 +308,15 @@ export async function rankStreamsForBrowser(
   const externalOnlyStreams = classified.filter((s) => !s.browserCompatible);
   const candidates = classified.filter((s) => s.browserCompatible).sort(comparePreProbe);
 
-  if (!candidates.length) {
+  if (!candidates.length || options?.signal?.aborted) {
     return { topStream: null, playableStreams: [], fallbackStreams: [], externalOnlyStreams, failedStreams: [] };
   }
 
   options?.onProgress?.(`Checking ${candidates.length} browser-compatible streams…`);
-  const healthResults = await Promise.all(candidates.map((s) => checkStreamHealthBrowser(s)));
+  const healthResults = await Promise.all(candidates.map((s) => checkStreamHealthBrowser(s, 1200, options?.signal)));
+  if (options?.signal?.aborted) {
+    return { topStream: null, playableStreams: [], fallbackStreams: [], externalOnlyStreams, failedStreams: [] };
+  }
 
   const healthy = healthResults.filter((s) => !s.isFailed);
   const failedStreams = healthResults.filter((s) => s.isFailed);
@@ -304,9 +329,9 @@ export async function rankStreamsForBrowser(
   options?.onProgress?.('Measuring stream speed for instant playback…');
 
   for (let i = 0; i < pool.length; i += 2) {
-    if (qualified.length >= targetQualified) break;
+    if (qualified.length >= targetQualified || options?.signal?.aborted) break;
     const batch = pool.slice(i, i + 2);
-    const metricsBatch = await Promise.all(batch.map((s) => probeStreamBrowser(s, options?.runtimeMinutes)));
+    const metricsBatch = await Promise.all(batch.map((s) => probeStreamBrowser(s, options?.runtimeMinutes, 2500, options?.signal)));
     batch.forEach((stream, idx) => {
       const m = metricsBatch[idx];
       if (!m) {
@@ -392,14 +417,7 @@ export function buildEmbedStreams(params: {
     });
 }
 
-export const EXTERNAL_PLAYER_OPTIONS: Array<{ id: ExternalPlayerId; label: string }> = [
-  { id: 'auto', label: 'Auto (Android Chooser / Desktop .m3u)' },
-  { id: 'm3u', label: 'Default App (.m3u Playlist)' },
-  { id: 'vlc', label: 'VLC (vlc://)' },
-  { id: 'mpv-handler', label: 'mpv (mpv-handler://)' },
-  { id: 'iina', label: 'IINA (macOS)' },
-  { id: 'potplayer', label: 'PotPlayer (Windows)' },
-];
+export { EXTERNAL_PLAYER_OPTIONS } from '../components/ExternalPlayerSelect';
 
 export interface ExternalPlayerAction {
   label: string;

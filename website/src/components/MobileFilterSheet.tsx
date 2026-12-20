@@ -21,7 +21,7 @@ export function MobileFilterSheet({
   hideFooter = false,
   children,
 }: MobileFilterSheetProps) {
-  const { dragY, dragging, handleProps } = useSheetDrag({
+  const { sheetRef, handleProps } = useSheetDrag({
     isOpen: open,
     onClose,
     expandable: false,
@@ -43,13 +43,11 @@ export function MobileFilterSheet({
     <div className="md:hidden fixed inset-0 z-50 flex flex-col justify-end">
       <div onClick={onClose} aria-hidden="true" className="absolute inset-0 bg-black/65" />
       <div
+        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        style={dragging && dragY !== null ? { transform: `translateY(${dragY}px)` } : undefined}
-        className={`relative z-10 rounded-t-2xl bg-[#0E1015] border-t border-[#1C1D24] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] flex flex-col max-h-[82dvh] ${
-          dragging ? 'transition-none' : 'transition-transform duration-200 ease-out'
-        }`}
+        className="relative z-10 rounded-t-2xl bg-[#0E1015] border-t border-[#1C1D24] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] flex flex-col max-h-[82dvh] transition-transform duration-200 ease-out"
       >
         <div {...handleProps} className="touch-none select-none shrink-0">
           <div className="flex justify-center pt-2.5">

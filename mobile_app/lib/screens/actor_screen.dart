@@ -121,7 +121,6 @@ class _ActorScreenState extends State<ActorScreen> {
                   ),
                 )
               : CustomScrollView(
-                  physics: const BouncingScrollPhysics(),
                   slivers: [
                     SliverToBoxAdapter(
                       child: Padding(
@@ -143,7 +142,12 @@ class _ActorScreenState extends State<ActorScreen> {
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(15),
                                     child: profileUrl.isNotEmpty
-                                        ? Image.network(profileUrl, fit: BoxFit.cover)
+                                        ? Image.network(
+                                            profileUrl,
+                                            fit: BoxFit.cover,
+                                            cacheWidth: ((isTablet ? 132 : 80) * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 500),
+                                            errorBuilder: (_, __, ___) => const Icon(Icons.person_rounded, size: 36, color: MobileTheme.textMuted),
+                                          )
                                         : const Icon(Icons.person_rounded, size: 36, color: MobileTheme.textMuted),
                                   ),
                                 ),

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Check, Copy, ExternalLink, Loader2, Minus, Play, Plus, RefreshCw, Search, X } from 'lucide-react';
 import type {
   EpisodeProgressRecord,
@@ -11,8 +12,11 @@ import type {
   TvSeasonSummary,
 } from '../types';
 import { MAX_SUBTITLE_FONT_SIZE, MIN_SUBTITLE_FONT_SIZE, saveSettings } from '../lib/settings';
-import { EXTERNAL_PLAYER_OPTIONS, formatBytes, getExternalPlayerAction } from '../lib/streamRanker';
+import { formatBytes, getExternalPlayerAction } from '../lib/streamRanker';
 import { useSheetDrag } from '../lib/useSheetDrag';
+import { ExternalPlayerSelect } from './ExternalPlayerSelect';
+
+export { ExternalPlayerSelect };
 
 export type PlayerPanel = 'none' | 'sources' | 'subtitles' | 'episodes';
 
@@ -26,34 +30,6 @@ export interface EmbeddedSubtitleOption {
 export interface SubtitleLanguageOption {
   language: string;
   count: number;
-}
-
-export function ExternalPlayerSelect({
-  value,
-  onChange,
-  className,
-}: {
-  value: ExternalPlayerId;
-  onChange: (next: ExternalPlayerId) => void;
-  className?: string;
-}) {
-  return (
-    <select
-      aria-label="External player"
-      value={value}
-      onChange={(e) => onChange(e.target.value as ExternalPlayerId)}
-      className={
-        className ||
-        'w-full h-11 rounded-xl bg-[#131418] border border-[#252730] px-3.5 text-base sm:text-sm font-semibold text-white cursor-pointer'
-      }
-    >
-      {EXTERNAL_PLAYER_OPTIONS.map((opt) => (
-        <option key={opt.id} value={opt.id}>
-          {opt.label}
-        </option>
-      ))}
-    </select>
-  );
 }
 
 export function ExternalPlayerTrigger({
@@ -185,12 +161,22 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
   } = props;
 
   const isOpen = panel !== 'none';
-  const { expanded, dragY, dragging, handleProps } = useSheetDrag({
+  const [bodyMounted, setBodyMounted] = useState(isOpen);
+  const { expanded, sheetRef, handleProps } = useSheetDrag({
     isOpen,
     onClose,
     expandable: true,
     mobileOnlyBelowSm: true,
   });
+
+  useEffect(() => {
+    if (isOpen) {
+      setBodyMounted(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setBodyMounted(false), 300);
+    return () => window.clearTimeout(timer);
+  }, [isOpen]);
 
   const sheetHeightClass = expanded
     ? 'h-[92dvh] max-h-none'
@@ -207,11 +193,9 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
       />
 
       <aside
+        ref={sheetRef}
         aria-hidden={!isOpen}
-        style={dragging && dragY !== null ? { transform: `translateY(${dragY}px)` } : undefined}
-        className={`absolute inset-x-0 bottom-0 ${sheetHeightClass} rounded-t-2xl border-t sm:inset-x-auto sm:top-0 sm:right-0 sm:bottom-0 sm:h-auto sm:[@media(max-height:500px)]:h-auto sm:max-h-none sm:w-[440px] sm:[@media(max-height:500px)]:w-[380px] lg:w-[480px] sm:rounded-none sm:border-t-0 sm:border-l z-40 bg-[#0E1015] border-[#1C1D24] flex flex-col transform ${
-          dragging ? 'transition-none' : 'transition-[transform,height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
-        } ${
+        className={`absolute inset-x-0 bottom-0 ${sheetHeightClass} rounded-t-2xl border-t sm:inset-x-auto sm:top-0 sm:right-0 sm:bottom-0 sm:h-auto sm:[@media(max-height:500px)]:h-auto sm:max-h-none sm:w-[440px] sm:[@media(max-height:500px)]:w-[380px] lg:w-[480px] sm:rounded-none sm:border-t-0 sm:border-l z-40 bg-[#0E1015] border-[#1C1D24] flex flex-col transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isOpen
             ? 'translate-y-0 sm:translate-x-0 pointer-events-auto'
             : 'translate-y-full sm:translate-y-0 sm:translate-x-full pointer-events-none'
@@ -234,7 +218,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
           </div>
         </div>
 
-        {renderedPanel === 'sources' && (
+        {bodyMounted && renderedPanel === 'sources' && (
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-5 scrollbar-thin">
             <label className="block space-y-2">
               <span className="block text-sm font-semibold text-[#9E9EA7]">External Player</span>
@@ -393,7 +377,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
           </div>
         )}
 
-        {renderedPanel === 'episodes' && isTv && (
+        {bodyMounted && renderedPanel === 'episodes' && isTv && (
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 scrollbar-thin">
             {seasons.length > 1 ? (
               <select
@@ -485,7 +469,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
           </div>
         )}
 
-        {renderedPanel === 'subtitles' && (
+        {bodyMounted && renderedPanel === 'subtitles' && (
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-5 scrollbar-thin">
             <div className="rounded-xl bg-[#131418] border border-[#1C1D24] p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2.5">

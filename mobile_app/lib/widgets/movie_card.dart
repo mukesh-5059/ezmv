@@ -37,41 +37,45 @@ class MovieCard extends StatelessWidget {
             ? (movie.year.isNotEmpty ? '${movie.year} · $episodeTag' : episodeTag!)
             : fallbackSub);
 
-    return SizedBox(
-      width: width,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap ??
-            () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => DetailsScreen(movie: movie)),
-              );
-            },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: MobileTheme.borderSubtle),
-                color: MobileTheme.surface,
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(11),
-                child: AspectRatio(
-                  aspectRatio: 2 / 3,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      movie.posterUrl.isNotEmpty
-                          ? Image.network(
-                              movie.posterUrl,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => _buildPlaceholder(),
-                            )
-                          : _buildPlaceholder(),
+    final cacheW = (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(120, 600);
+
+    return RepaintBoundary(
+      child: SizedBox(
+        width: width,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap ??
+              () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => DetailsScreen(movie: movie)),
+                );
+              },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: MobileTheme.borderSubtle),
+                  color: MobileTheme.surface,
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(11),
+                  child: AspectRatio(
+                    aspectRatio: 2 / 3,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        movie.posterUrl.isNotEmpty
+                            ? Image.network(
+                                movie.posterUrl,
+                                fit: BoxFit.cover,
+                                cacheWidth: cacheW,
+                                errorBuilder: (_, __, ___) => _buildPlaceholder(),
+                              )
+                            : _buildPlaceholder(),
                       Positioned(
                         bottom: 0,
                         left: 0,
@@ -198,7 +202,8 @@ class MovieCard extends StatelessWidget {
                 ],
               ),
             ),
-          ],
+            ],
+          ),
         ),
       ),
     );

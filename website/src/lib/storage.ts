@@ -21,6 +21,11 @@ import type {
 } from '../types';
 
 const SEARCH_HISTORY_KEY = 'ezmv_search_history_v1';
+const libraryListeners = new Set<() => void>();
+
+function emitLibraryChange(): void {
+  for (const listener of libraryListeners) listener();
+}
 
 function mergeMovieSummary(incoming: MovieSummary, existing?: MovieSummary): MovieSummary {
   if (!existing) return incoming;
@@ -207,6 +212,7 @@ export const storage = {
     };
 
     await db.put('media_items', item);
+    if (!existing || existing.libraryState !== item.libraryState) emitLibraryChange();
     return key;
   },
 
@@ -217,7 +223,8 @@ export const storage = {
     const now = Date.now();
     const isTv = existing.movie.media_type === 'tv';
 
-    await db.put('media_items', {
+    const tx = db.transaction(isTv && update.season && update.episode ? ['media_items', 'episode_progress'] : ['media_items'], 'readwrite');
+    await tx.objectStore('media_items').put({
       ...existing,
       libraryState: 'watching',
       activeSeason: isTv ? update.season ?? null : null,
@@ -228,7 +235,7 @@ export const storage = {
     });
 
     if (isTv && update.season && update.episode) {
-      await db.put('episode_progress', {
+      await tx.objectStore('episode_progress').put({
         key: `${existing.mediaKey}:${update.season}:${update.episode}`,
         mediaKey: existing.mediaKey,
         season: update.season,
@@ -239,6 +246,8 @@ export const storage = {
         updatedAt: now,
       });
     }
+    await tx.done;
+    if (existing.libraryState !== 'watching') emitLibraryChange();
   },
 
   async markCompleted(update: PlaybackProgressInput): Promise<void> {
@@ -273,6 +282,7 @@ export const storage = {
       });
       await recomputeSeriesState(db, existing.mediaKey);
     }
+    emitLibraryChange();
   },
 
   async syncSeriesMetadata(
@@ -382,10 +392,11 @@ export const storage = {
     await db.put('media_items', item);
 
     if (opts.watched) {
+      const tx = db.transaction('episode_progress', 'readwrite');
       for (const ep of opts.season.episodes) {
         if (!ep.is_released) continue;
         const dur = (ep.runtime || 45) * 60000;
-        await db.put('episode_progress', {
+        tx.store.put({
           key: `${key}:${opts.season.season_number}:${ep.episode_number}`,
           mediaKey: key,
           season: opts.season.season_number,
@@ -396,12 +407,15 @@ export const storage = {
           updatedAt: now,
         });
       }
+      await tx.done;
       await recomputeSeriesState(db, key);
     } else {
       const epRows = await db.getAllFromIndex('episode_progress', 'by-media', key);
+      const tx = db.transaction('episode_progress', 'readwrite');
       for (const r of epRows) {
-        if (r.season === opts.season.season_number) await db.delete('episode_progress', r.key);
+        if (r.season === opts.season.season_number) tx.store.delete(r.key);
       }
+      await tx.done;
       const firstReleased = releasedEps[0];
       await recomputeSeriesState(
         db,
@@ -409,6 +423,7 @@ export const storage = {
         firstReleased ? { season: opts.season.season_number, episode: firstReleased } : undefined,
       );
     }
+    emitLibraryChange();
   },
 
   async setMediaWatched(
@@ -420,8 +435,11 @@ export const storage = {
     if (!opts.watched) {
       if (!existing) return;
       const eps = await db.getAllFromIndex('episode_progress', 'by-media', existing.mediaKey);
-      for (const r of eps) await db.delete('episode_progress', r.key);
-      await db.delete('media_items', existing.mediaKey);
+      const tx = db.transaction(['media_items', 'episode_progress'], 'readwrite');
+      for (const r of eps) tx.objectStore('episode_progress').delete(r.key);
+      tx.objectStore('media_items').delete(existing.mediaKey);
+      await tx.done;
+      emitLibraryChange();
       return;
     }
 
@@ -447,10 +465,12 @@ export const storage = {
       .filter((s) => s.season_number > 0 && s.episode_count > 0)
       .sort((a, b) => a.season_number - b.season_number);
 
+    const tx = db.transaction(['media_items', 'episode_progress'], 'readwrite');
+    const epStore = tx.objectStore('episode_progress');
     for (const s of regular) {
       const eps = releasedMap[s.season_number] || Array.from({ length: s.episode_count }, (_, i) => i + 1);
       for (const epNum of eps) {
-        await db.put('episode_progress', {
+        epStore.put({
           key: `${key}:${s.season_number}:${epNum}`,
           mediaKey: key,
           season: s.season_number,
@@ -466,7 +486,7 @@ export const storage = {
     }
 
     const isOngoing = opts.isOngoing ?? existing?.isOngoing ?? false;
-    await db.put('media_items', {
+    tx.objectStore('media_items').put({
       mediaKey: key,
       movie: mergeMovieSummary(media, existing?.movie),
       seriesStatus: opts.seriesStatus ?? existing?.seriesStatus ?? null,
@@ -482,13 +502,18 @@ export const storage = {
       lastWatchedEpisode: lastE,
       updatedAt: now,
     });
+    await tx.done;
+    emitLibraryChange();
   },
 
   async removeFromHistory(mediaKey: string): Promise<void> {
     const db = await getDb();
     const eps = await db.getAllFromIndex('episode_progress', 'by-media', mediaKey);
-    for (const r of eps) await db.delete('episode_progress', r.key);
-    await db.delete('media_items', mediaKey);
+    const tx = db.transaction(['media_items', 'episode_progress'], 'readwrite');
+    for (const r of eps) tx.objectStore('episode_progress').delete(r.key);
+    tx.objectStore('media_items').delete(mediaKey);
+    await tx.done;
+    emitLibraryChange();
   },
 
   async getContinueWatching(): Promise<MediaLibraryItem[]> {
@@ -532,8 +557,10 @@ export const storage = {
 
   async isWatchlisted(imdbId: string, tmdbId?: number | null, mediaType?: MediaType): Promise<boolean> {
     const db = await getDb();
-    if (mediaType && tmdbId) {
-      if (await db.get('watchlist', `${mediaType}:tmdb:${tmdbId}`)) return true;
+    if (mediaType && tmdbId && tmdbId > 0 && (await db.get('watchlist', `${mediaType}:tmdb:${tmdbId}`))) return true;
+    if (mediaType && imdbId && (await db.get('watchlist', `${mediaType}:imdb:${imdbId}`))) return true;
+    if (!mediaType && tmdbId && tmdbId > 0) {
+      if ((await db.get('watchlist', `movie:tmdb:${tmdbId}`)) || (await db.get('watchlist', `tv:tmdb:${tmdbId}`))) return true;
     }
     const all = await db.getAll('watchlist');
     return all.some((w) => (tmdbId && w.movie.tmdb_id === tmdbId) || (imdbId && w.movie.imdb_id === imdbId));
@@ -541,22 +568,30 @@ export const storage = {
 
   async toggleWatchlist(movie: MovieSummary): Promise<boolean> {
     const db = await getDb();
-    const all = await db.getAll('watchlist');
-    const existing = all.find(
-      (w) =>
-        w.movie.media_type === movie.media_type &&
-        ((movie.tmdb_id && w.movie.tmdb_id === movie.tmdb_id) || (movie.imdb_id && w.movie.imdb_id === movie.imdb_id)),
-    );
+    const key = buildMediaKey(movie.media_type, movie.imdb_id, movie.tmdb_id);
+    let existing = await db.get('watchlist', key);
+    if (!existing && movie.imdb_id) {
+      existing = await db.get('watchlist', `${movie.media_type}:imdb:${movie.imdb_id}`);
+    }
+    if (!existing) {
+      const all = await db.getAll('watchlist');
+      existing = all.find(
+        (w) =>
+          w.movie.media_type === movie.media_type &&
+          ((movie.tmdb_id && w.movie.tmdb_id === movie.tmdb_id) || (movie.imdb_id && w.movie.imdb_id === movie.imdb_id)),
+      );
+    }
     if (existing) {
       await db.delete('watchlist', existing.mediaKey);
+      emitLibraryChange();
       return false;
     }
-    const key = buildMediaKey(movie.media_type, movie.imdb_id, movie.tmdb_id);
     await db.put('watchlist', {
       mediaKey: key,
       movie,
       addedAt: Date.now(),
     });
+    emitLibraryChange();
     return true;
   },
 
@@ -604,13 +639,22 @@ export const storage = {
     return true;
   },
 
+  subscribeLibraryChange(listener: () => void): () => void {
+    libraryListeners.add(listener);
+    return () => {
+      libraryListeners.delete(listener);
+    };
+  },
+
   async getLibraryCounts(): Promise<{ watching: number; completed: number; watchlist: number }> {
     const db = await getDb();
-    const items = await db.getAll('media_items');
-    const watchlist = await db.count('watchlist');
-    const watching = items.filter((i) => i.libraryState === 'watching').length;
-    const completed = items.filter((i) => i.libraryState === 'completed' || i.libraryState === 'caught_up').length;
-    return { watching, completed, watchlist };
+    const [watching, completedExact, caughtUp, watchlist] = await Promise.all([
+      db.countFromIndex('media_items', 'by-state', 'watching'),
+      db.countFromIndex('media_items', 'by-state', 'completed'),
+      db.countFromIndex('media_items', 'by-state', 'caught_up'),
+      db.count('watchlist'),
+    ]);
+    return { watching, completed: completedExact + caughtUp, watchlist };
   },
 
   getSearchHistory(): string[] {
@@ -644,8 +688,11 @@ export const storage = {
 
   async clearAllHistory(): Promise<void> {
     const db = await getDb();
-    await db.clear('media_items');
-    await db.clear('episode_progress');
+    const tx = db.transaction(['media_items', 'episode_progress'], 'readwrite');
+    tx.objectStore('media_items').clear();
+    tx.objectStore('episode_progress').clear();
+    await tx.done;
+    emitLibraryChange();
   },
 
   async exportLibraryJson(): Promise<string> {
@@ -666,21 +713,32 @@ export const storage = {
     const parsed = JSON.parse(jsonText);
     if (!parsed || typeof parsed !== 'object') throw new Error('Invalid backup file');
     const db = await getDb();
+    const tx = db.transaction(
+      ['media_items', 'episode_progress', 'watchlist', 'starred_lists', 'favorite_actors'],
+      'readwrite',
+    );
     if (Array.isArray(parsed.media_items)) {
-      for (const item of parsed.media_items) await db.put('media_items', migrateLibraryItem(item));
+      const store = tx.objectStore('media_items');
+      for (const item of parsed.media_items) store.put(migrateLibraryItem(item));
     }
     if (Array.isArray(parsed.episode_progress)) {
-      for (const ep of parsed.episode_progress) await db.put('episode_progress', ep);
+      const store = tx.objectStore('episode_progress');
+      for (const ep of parsed.episode_progress) store.put(ep);
     }
     if (Array.isArray(parsed.watchlist)) {
-      for (const wl of parsed.watchlist) await db.put('watchlist', migrateWatchlistEntry(wl));
+      const store = tx.objectStore('watchlist');
+      for (const wl of parsed.watchlist) store.put(migrateWatchlistEntry(wl));
     }
     if (Array.isArray(parsed.starred_lists)) {
-      for (const sl of parsed.starred_lists) await db.put('starred_lists', sl);
+      const store = tx.objectStore('starred_lists');
+      for (const sl of parsed.starred_lists) store.put(sl);
     }
     if (Array.isArray(parsed.favorite_actors)) {
-      for (const fa of parsed.favorite_actors) await db.put('favorite_actors', fa);
+      const store = tx.objectStore('favorite_actors');
+      for (const fa of parsed.favorite_actors) store.put(fa);
     }
+    await tx.done;
+    emitLibraryChange();
   },
 };
 

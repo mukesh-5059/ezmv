@@ -114,12 +114,11 @@ class MobileRootScreen extends StatefulWidget {
 
 class _MobileRootScreenState extends State<MobileRootScreen> {
   int _currentIndex = 0;
+  final Set<int> _visitedTabs = {0};
   final GlobalKey<HomeScreenState> _homeKey = GlobalKey<HomeScreenState>();
   final GlobalKey<SettingsScreenState> _settingsKey = GlobalKey<SettingsScreenState>();
-
-  int _watchingCount = 0;
-  int _watchlistCount = 0;
-  int _completedCount = 0;
+  final ValueNotifier<({int watching, int completed, int watchlist})> _libraryCounts =
+      ValueNotifier((watching: 0, completed: 0, watchlist: 0));
 
   @override
   void initState() {
@@ -127,20 +126,15 @@ class _MobileRootScreenState extends State<MobileRootScreen> {
     _refreshLibraryCounts();
   }
 
+  @override
+  void dispose() {
+    _libraryCounts.dispose();
+    super.dispose();
+  }
+
   Future<void> _refreshLibraryCounts() async {
-    final cw = await StorageService.instance.getContinueWatching();
-    final wl = await StorageService.instance.getWatchlist();
-    final hist = await StorageService.instance.getLibraryHistory();
-    final completed = hist
-        .where((h) => h.state == LibraryMediaState.completed || h.state == LibraryMediaState.caughtUp)
-        .length;
-    if (mounted) {
-      setState(() {
-        _watchingCount = cw.length;
-        _watchlistCount = wl.length;
-        _completedCount = completed;
-      });
-    }
+    final counts = await StorageService.instance.getLibraryCounts();
+    if (mounted) _libraryCounts.value = counts;
   }
 
   void _openSettings() {
@@ -158,10 +152,14 @@ class _MobileRootScreenState extends State<MobileRootScreen> {
   }
 
   void _onTabSelected(int index) {
+    if (index == _currentIndex) return;
     if (index == 0) _homeKey.currentState?.refreshLibraryState();
     if (index == 3) _settingsKey.currentState?.loadCacheInfo();
-    _refreshLibraryCounts();
-    setState(() => _currentIndex = index);
+    if (index == 2) _refreshLibraryCounts();
+    setState(() {
+      _visitedTabs.add(index);
+      _currentIndex = index;
+    });
   }
 
   static const _navItems = [
@@ -261,32 +259,35 @@ class _MobileRootScreenState extends State<MobileRootScreen> {
               }),
               const Spacer(),
               if (expanded)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: MobileTheme.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: MobileTheme.borderSubtle),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Local Library',
-                        style: TextStyle(color: MobileTheme.textBody, fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '$_watchingCount active · $_watchlistCount saved',
-                        style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 11.5),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$_completedCount watched',
-                        style: const TextStyle(color: MobileTheme.textMuted, fontSize: 11.5),
-                      ),
-                    ],
+                ValueListenableBuilder<({int watching, int completed, int watchlist})>(
+                  valueListenable: _libraryCounts,
+                  builder: (_, counts, __) => Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: MobileTheme.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: MobileTheme.borderSubtle),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Local Library',
+                          style: TextStyle(color: MobileTheme.textBody, fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${counts.watching} active · ${counts.watchlist} saved',
+                          style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 11.5),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${counts.completed} watched',
+                          style: const TextStyle(color: MobileTheme.textMuted, fontSize: 11.5),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
             ],
@@ -326,19 +327,24 @@ class _MobileRootScreenState extends State<MobileRootScreen> {
                             size: 20,
                             color: selected ? MobileTheme.accent : MobileTheme.textSecondary,
                           ),
-                          if (i == 2 && _watchingCount > 0)
-                            Positioned(
-                              top: -2,
-                              right: -5,
-                              child: Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  color: MobileTheme.accent,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: MobileTheme.rail, width: 1.5),
-                                ),
-                              ),
+                          if (i == 2)
+                            ValueListenableBuilder<({int watching, int completed, int watchlist})>(
+                              valueListenable: _libraryCounts,
+                              builder: (_, counts, __) => counts.watching > 0
+                                  ? Positioned(
+                                      top: -2,
+                                      right: -5,
+                                      child: Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: MobileTheme.accent,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(color: MobileTheme.rail, width: 1.5),
+                                        ),
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
                             ),
                         ],
                       ),
@@ -379,13 +385,15 @@ class _MobileRootScreenState extends State<MobileRootScreen> {
           onOpenLibrary: () => _onTabSelected(2),
           onLibraryChanged: _refreshLibraryCounts,
         ),
-        const SearchScreen(),
-        LibraryScreen(
-          onOpenSettings: _openSettings,
-          onBrowseHome: () => _onTabSelected(0),
-          onLibraryChanged: _refreshLibraryCounts,
-        ),
-        SettingsScreen(key: _settingsKey),
+        _visitedTabs.contains(1) ? const SearchScreen() : const SizedBox.shrink(),
+        _visitedTabs.contains(2)
+            ? LibraryScreen(
+                onOpenSettings: _openSettings,
+                onBrowseHome: () => _onTabSelected(0),
+                onLibraryChanged: _refreshLibraryCounts,
+              )
+            : const SizedBox.shrink(),
+        _visitedTabs.contains(3) ? SettingsScreen(key: _settingsKey) : const SizedBox.shrink(),
       ],
     );
 

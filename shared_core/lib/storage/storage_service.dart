@@ -5,6 +5,7 @@ import '../models/continue_watching_entry.dart';
 import '../models/library_history_item.dart';
 import '../models/movie_details.dart';
 import '../models/movie_summary.dart';
+import '../models/stream_source.dart';
 import '../models/subtitle_track.dart';
 import '../models/trakt_list_summary.dart';
 import '../models/tv_season.dart';
@@ -19,6 +20,22 @@ class SavedSubtitlePreference {
     this.track,
     this.isOff = false,
     this.delaySeconds = 0.0,
+  });
+}
+
+class CachedStreamsRecord {
+  final List<StreamSource> streams;
+  final int currentBatch;
+  final int totalBatches;
+  final DateTime createdAt;
+  final DateTime expiresAt;
+
+  const CachedStreamsRecord({
+    required this.streams,
+    required this.currentBatch,
+    required this.totalBatches,
+    required this.createdAt,
+    required this.expiresAt,
   });
 }
 
@@ -76,23 +93,25 @@ class StorageService {
     return rows.isNotEmpty ? rows.first : null;
   }
 
-  Future<String> _resolveOrMergeMediaKey(
+  Future<({String key, Map<String, Object?>? existing})> _resolveOrMergeMediaRow(
     Database db, {
     required String mediaType,
     required String imdbId,
     int? tmdbId,
+    Map<String, Object?>? existingRow,
   }) async {
     final canonicalKey = LibraryDatabase.buildMediaKey(mediaType, imdbId, tmdbId);
-    final existing = await _findMediaRow(
-      db,
-      imdbId: imdbId,
-      tmdbId: tmdbId,
-      mediaType: mediaType,
-    );
-    if (existing == null) return canonicalKey;
+    final existing = existingRow ??
+        await _findMediaRow(
+          db,
+          imdbId: imdbId,
+          tmdbId: tmdbId,
+          mediaType: mediaType,
+        );
+    if (existing == null) return (key: canonicalKey, existing: null);
 
     final existingKey = existing['media_key'] as String;
-    if (existingKey == canonicalKey || imdbId.isEmpty) return existingKey;
+    if (existingKey == canonicalKey || imdbId.isEmpty) return (key: existingKey, existing: existing);
 
     // Upgrade a tmdb-only key to canonical imdb key while preserving episode rows
     await db.transaction((txn) async {
@@ -108,7 +127,7 @@ class StorageService {
         whereArgs: [existingKey],
       );
     });
-    return canonicalKey;
+    return (key: canonicalKey, existing: existing);
   }
 
   List<SeasonSummary> _decodeSeasons(Object? raw) {
@@ -335,19 +354,15 @@ class StorageService {
     bool? isOngoing,
   }) async {
     final db = await _db;
-    final key = await _resolveOrMergeMediaKey(
+    final resolved = await _resolveOrMergeMediaRow(
       db,
       mediaType: entry.mediaType,
       imdbId: entry.imdbId,
       tmdbId: entry.tmdbId,
     );
+    final key = resolved.key;
     final nowMs = entry.updatedAt.millisecondsSinceEpoch;
-    final existing = await _findMediaRow(
-      db,
-      imdbId: entry.imdbId,
-      tmdbId: entry.tmdbId,
-      mediaType: entry.mediaType,
-    );
+    final existing = resolved.existing;
 
     if (!entry.isTv) {
       await db.insert(
@@ -492,12 +507,14 @@ class StorageService {
     );
     if (existing == null) return;
 
-    final key = await _resolveOrMergeMediaKey(
+    final key = (await _resolveOrMergeMediaRow(
       db,
       mediaType: 'tv',
       imdbId: details.imdbId,
       tmdbId: details.tmdbId,
-    );
+      existingRow: existing,
+    ))
+        .key;
 
     final releasedMap = _decodeReleasedMap(existing['released_episodes_json']);
     if (loadedSeason != null) {
@@ -827,18 +844,14 @@ class StorageService {
     bool? isOngoing,
   }) async {
     final db = await _db;
-    final key = await _resolveOrMergeMediaKey(
+    final resolved = await _resolveOrMergeMediaRow(
       db,
       mediaType: 'tv',
       imdbId: series.imdbId,
       tmdbId: series.tmdbId,
     );
-    final existing = await _findMediaRow(
-      db,
-      imdbId: series.imdbId,
-      tmdbId: series.tmdbId,
-      mediaType: 'tv',
-    );
+    final key = resolved.key;
+    final existing = resolved.existing;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final effectiveImdb = series.imdbId.isNotEmpty
         ? series.imdbId
@@ -995,18 +1008,14 @@ class StorageService {
     }
 
     final db = await _db;
-    final key = await _resolveOrMergeMediaKey(
+    final resolved = await _resolveOrMergeMediaRow(
       db,
       mediaType: 'tv',
       imdbId: media.imdbId,
       tmdbId: media.tmdbId,
     );
-    final existing = await _findMediaRow(
-      db,
-      imdbId: media.imdbId,
-      tmdbId: media.tmdbId,
-      mediaType: 'tv',
-    );
+    final key = resolved.key;
+    final existing = resolved.existing;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final effectiveImdb = media.imdbId.isNotEmpty
         ? media.imdbId
@@ -1214,18 +1223,14 @@ class StorageService {
 
   Future<void> saveContinueWatching(ContinueWatchingEntry entry) async {
     final db = await _db;
-    final key = await _resolveOrMergeMediaKey(
+    final resolved = await _resolveOrMergeMediaRow(
       db,
       mediaType: entry.mediaType,
       imdbId: entry.imdbId,
       tmdbId: entry.tmdbId,
     );
-    final existing = await _findMediaRow(
-      db,
-      imdbId: entry.imdbId,
-      tmdbId: entry.tmdbId,
-      mediaType: entry.mediaType,
-    );
+    final key = resolved.key;
+    final existing = resolved.existing;
     final nowMs = entry.updatedAt.millisecondsSinceEpoch;
 
     if (entry.isTv && entry.season != null && entry.episode != null) {
@@ -1452,6 +1457,20 @@ class StorageService {
       } catch (_) {}
     }
     return result;
+  }
+
+  Future<({int watching, int completed, int watchlist})> getLibraryCounts() async {
+    final db = await _db;
+    final counts = await Future.wait([
+      db.rawQuery("SELECT COUNT(*) AS c FROM media_items WHERE library_state = 'watching'"),
+      db.rawQuery("SELECT COUNT(*) AS c FROM media_items WHERE library_state IN ('completed', 'caught_up')"),
+      db.rawQuery('SELECT COUNT(*) AS c FROM watchlist'),
+    ]);
+    return (
+      watching: (counts[0].first['c'] as num?)?.toInt() ?? 0,
+      completed: (counts[1].first['c'] as num?)?.toInt() ?? 0,
+      watchlist: (counts[2].first['c'] as num?)?.toInt() ?? 0,
+    );
   }
 
   Future<bool> isWatchlisted(String imdbId, {int? tmdbId}) async {
@@ -1779,5 +1798,127 @@ class StorageService {
   Future<void> resetApiBaseUrl() async {
     final prefs = await _instance;
     await prefs.remove(_apiBaseUrlKey);
+  }
+
+  // --- STREAM CACHE ---
+
+  static const Duration defaultStreamCacheTtl = Duration(hours: 2);
+
+  Future<CachedStreamsRecord?> getCachedStreams(
+    String mediaType,
+    String imdbId, {
+    int? tmdbId,
+    int? season,
+    int? episode,
+  }) async {
+    if (imdbId.isEmpty && (tmdbId == null || tmdbId <= 0)) return null;
+    final db = await _db;
+    final cacheKey = LibraryDatabase.buildStreamCacheKey(
+      mediaType,
+      imdbId,
+      tmdbId: tmdbId,
+      season: season,
+      episode: episode,
+    );
+    final rows = await db.query(
+      'stream_cache',
+      where: 'cache_key = ?',
+      whereArgs: [cacheKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+
+    final row = rows.first;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final expiresMs = (row['expires_at'] as num?)?.toInt() ?? 0;
+    if (expiresMs <= nowMs) {
+      await db.delete('stream_cache', where: 'cache_key = ?', whereArgs: [cacheKey]);
+      return null;
+    }
+
+    try {
+      final rawList = json.decode(row['streams_json'] as String) as List? ?? const [];
+      final streams = rawList
+          .whereType<Map>()
+          .map((m) => StreamSource.fromJson(Map<String, dynamic>.from(m)))
+          .where((s) => s.url.isNotEmpty)
+          .toList();
+      if (streams.isEmpty) {
+        await db.delete('stream_cache', where: 'cache_key = ?', whereArgs: [cacheKey]);
+        return null;
+      }
+      return CachedStreamsRecord(
+        streams: streams,
+        currentBatch: (row['current_batch'] as num?)?.toInt() ?? 1,
+        totalBatches: (row['total_batches'] as num?)?.toInt() ?? 1,
+        createdAt: DateTime.fromMillisecondsSinceEpoch((row['created_at'] as num?)?.toInt() ?? nowMs),
+        expiresAt: DateTime.fromMillisecondsSinceEpoch(expiresMs),
+      );
+    } catch (_) {
+      await db.delete('stream_cache', where: 'cache_key = ?', whereArgs: [cacheKey]);
+      return null;
+    }
+  }
+
+  Future<void> saveCachedStreams(
+    String mediaType,
+    String imdbId,
+    List<StreamSource> streams, {
+    int? tmdbId,
+    int? season,
+    int? episode,
+    int currentBatch = 1,
+    int totalBatches = 1,
+    Duration ttl = defaultStreamCacheTtl,
+  }) async {
+    if (imdbId.isEmpty && (tmdbId == null || tmdbId <= 0)) return;
+    final cacheable = streams.where((s) => s.url.isNotEmpty && !s.isFailed).toList();
+    if (cacheable.isEmpty) return;
+
+    final db = await _db;
+    final cacheKey = LibraryDatabase.buildStreamCacheKey(
+      mediaType,
+      imdbId,
+      tmdbId: tmdbId,
+      season: season,
+      episode: episode,
+    );
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await db.insert(
+      'stream_cache',
+      {
+        'cache_key': cacheKey,
+        'streams_json': json.encode(cacheable.map((s) => s.toJson()).toList()),
+        'current_batch': currentBatch,
+        'total_batches': totalBatches < currentBatch ? currentBatch : totalBatches,
+        'created_at': nowMs,
+        'expires_at': nowMs + ttl.inMilliseconds,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> clearCachedStreamsForItem(
+    String mediaType,
+    String imdbId, {
+    int? tmdbId,
+    int? season,
+    int? episode,
+  }) async {
+    if (imdbId.isEmpty && (tmdbId == null || tmdbId <= 0)) return;
+    final db = await _db;
+    final cacheKey = LibraryDatabase.buildStreamCacheKey(
+      mediaType,
+      imdbId,
+      tmdbId: tmdbId,
+      season: season,
+      episode: episode,
+    );
+    await db.delete('stream_cache', where: 'cache_key = ?', whereArgs: [cacheKey]);
+  }
+
+  Future<void> clearAllStreamCache() async {
+    final db = await _db;
+    await db.delete('stream_cache');
   }
 }

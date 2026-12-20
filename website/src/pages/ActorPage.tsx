@@ -65,7 +65,15 @@ export function ActorPage() {
         <div className="flex items-center gap-4 sm:block">
           <div className="h-20 w-20 sm:h-36 sm:w-36 rounded-2xl overflow-hidden bg-[#131418] border border-[#1C1D24] shrink-0 flex items-center justify-center">
             {profile ? (
-              <img src={profile} alt={name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+              <img
+                src={profile}
+                alt={name}
+                width={144}
+                height={144}
+                fetchPriority="high"
+                decoding="async"
+                className="h-full w-full object-cover"
+              />
             ) : (
               <User className="h-8 w-8 sm:h-12 sm:w-12 text-[#6E717E]" />
             )}

@@ -4,7 +4,7 @@ import { ArrowLeft, Check, Download, RotateCcw, Trash2, Upload } from 'lucide-re
 import type { AppSettings } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { DEFAULT_API_BASE_URL, loadSettings, resetApiBaseUrl, saveSettings } from '../lib/settings';
-import { ExternalPlayerSelect } from '../components/PlayerDrawers';
+import { ExternalPlayerSelect } from '../components/ExternalPlayerSelect';
 import { storage } from '../lib/storage';
 
 export function SettingsPage() {

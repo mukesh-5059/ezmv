@@ -97,9 +97,17 @@ class SourceOrchestrator {
   final http.Client _httpClient;
 
   static final Map<String, String> _globalScriptRegistry = {};
+  static String? _cachedRepoUrl;
+  static Map<String, dynamic>? _cachedRemoteConfig;
+  static String? _cachedRemoteRouter;
+  static DateTime? _remoteCacheExpiresAt;
 
   static void clearMemoryCache() {
     _globalScriptRegistry.clear();
+    _cachedRepoUrl = null;
+    _cachedRemoteConfig = null;
+    _cachedRemoteRouter = null;
+    _remoteCacheExpiresAt = null;
   }
 
   static Future<Map<String, dynamic>> applyOverridesToConfig(
@@ -194,6 +202,20 @@ class SourceOrchestrator {
     final client = httpClient ?? ApiClient.instance.httpClient;
     final repoUrl = await AppSettingsService.instance.getScraperRepoUrl();
 
+    final now = DateTime.now();
+    if (_cachedRepoUrl == repoUrl &&
+        _cachedRemoteConfig != null &&
+        _remoteCacheExpiresAt != null &&
+        now.isBefore(_remoteCacheExpiresAt!)) {
+      final patchedConfig = await applyOverridesToConfig(_cachedRemoteConfig!);
+      return SourceOrchestrator(
+        config: patchedConfig,
+        routerCode: _cachedRemoteRouter,
+        scriptRegistry: _globalScriptRegistry,
+        httpClient: client,
+      );
+    }
+
     Map<String, dynamic>? config = await AppSettingsService.instance.getCachedSourcesJson();
     String? routerCode = await AppSettingsService.instance.getCachedRouterJs();
 
@@ -216,6 +238,12 @@ class SourceOrchestrator {
       if (routerRes.statusCode == 200 && routerRes.body.trim().isNotEmpty) {
         routerCode = routerRes.body;
         await AppSettingsService.instance.cacheRouterJs(routerRes.body);
+      }
+      if (config != null) {
+        _cachedRepoUrl = repoUrl;
+        _cachedRemoteConfig = config;
+        _cachedRemoteRouter = routerCode;
+        _remoteCacheExpiresAt = DateTime.now().add(const Duration(minutes: 5));
       }
     } catch (_) {}
 
@@ -531,10 +559,27 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
     return true;
   }
 
+  Future<({String prefAudio, StreamQualityPreference prefQuality, FileSizePreference prefSize, bool prioAudio})> _loadPriorityPrefs() async {
+    final s = AppSettingsService.instance;
+    final results = await Future.wait([
+      s.getPreferredAudioLanguage(),
+      s.getPreferredQuality(),
+      s.getFileSizePreference(),
+      s.getPrioritizePreferredAudio(),
+    ]);
+    return (
+      prefAudio: results[0] as String,
+      prefQuality: results[1] as StreamQualityPreference,
+      prefSize: results[2] as FileSizePreference,
+      prioAudio: results[3] as bool,
+    );
+  }
+
   Future<List<StreamSource>> _fetchStremioAddon(
     Map<String, dynamic> addon,
-    MediaScrapeTarget target,
-  ) async {
+    MediaScrapeTarget target, {
+    ({String prefAudio, StreamQualityPreference prefQuality, FileSizePreference prefSize, bool prioAudio})? prefs,
+  }) async {
     final manifestUrl = addon['manifest_url'] as String? ?? '';
     final id = addon['id'] as String? ?? 'addon';
     if (manifestUrl.isEmpty) return [];
@@ -562,10 +607,7 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
       final data = json.decode(res.body) as Map<String, dynamic>?;
       final rawStreams = data?['streams'] as List? ?? [];
 
-      final prefAudio = await AppSettingsService.instance.getPreferredAudioLanguage();
-      final prefQuality = await AppSettingsService.instance.getPreferredQuality();
-      final prefSize = await AppSettingsService.instance.getFileSizePreference();
-      final prioAudio = await AppSettingsService.instance.getPrioritizePreferredAudio();
+      final p = prefs ?? await _loadPriorityPrefs();
 
       final out = <StreamSource>[];
       for (final raw in rawStreams) {
@@ -575,10 +617,10 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
             provider: id,
             defaultLanguage: target.defaultLanguage,
             originalLanguage: target.originalLanguage,
-            preferredAudioLanguage: prefAudio,
-            preferredQuality: prefQuality.name,
-            fileSizeTarget: prefSize.name,
-            prioritizeAudio: prioAudio,
+            preferredAudioLanguage: p.prefAudio,
+            preferredQuality: p.prefQuality.name,
+            fileSizeTarget: p.prefSize.name,
+            prioritizeAudio: p.prioAudio,
           );
           if (s != null) out.add(s);
         }
@@ -593,8 +635,9 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
 
   Future<List<StreamSource>> _runJsExtractor(
     Map<String, dynamic> extractor,
-    MediaScrapeTarget target,
-  ) async {
+    MediaScrapeTarget target, {
+    ({String prefAudio, StreamQualityPreference prefQuality, FileSizePreference prefSize, bool prioAudio})? prefs,
+  }) async {
     if (io.Platform.environment.containsKey('FLUTTER_TEST') && !scriptRegistry.containsKey('test_enable_js')) {
       return [];
     }
@@ -744,7 +787,7 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
       }
 
       pumpJobs();
-      pumpTimer = Timer.periodic(const Duration(milliseconds: 25), (_) {
+      pumpTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
         if (isDisposed || _isCancelled || completer.isCompleted) {
           pumpTimer?.cancel();
           return;
@@ -764,10 +807,11 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
       if (_isCancelled) return [];
 
       final out = <StreamSource>[];
-      final prefAudio = await AppSettingsService.instance.getPreferredAudioLanguage();
-      final prefQuality = await AppSettingsService.instance.getPreferredQuality();
-      final prefSize = await AppSettingsService.instance.getFileSizePreference();
-      final prioAudio = await AppSettingsService.instance.getPrioritizePreferredAudio();
+      final p = prefs ?? await _loadPriorityPrefs();
+      final prefAudio = p.prefAudio;
+      final prefQuality = p.prefQuality;
+      final prefSize = p.prefSize;
+      final prioAudio = p.prioAudio;
 
       for (final item in items) {
         if (item is Map) {
@@ -873,13 +917,14 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
     }
 
     onProgress?.call('Querying Batch $batchNumber sources...');
+    final prefs = await _loadPriorityPrefs();
 
     final futures = <Future<List<StreamSource>>>[];
     for (final addon in plan.stremioAddons) {
       if (_isCancelled) break;
       final name = addon['name'] as String? ?? addon['id'] as String? ?? 'Stremio';
       onProviderStatus?.call(name, StreamProgressStatus.searching, 0);
-      futures.add(_fetchStremioAddon(addon, target).then((res) {
+      futures.add(_fetchStremioAddon(addon, target, prefs: prefs).then((res) {
         onProviderStatus?.call(name, StreamProgressStatus.resolved, res.length);
         return res;
       }).catchError((_) {
@@ -891,7 +936,7 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
       if (_isCancelled) break;
       final name = extractor['name'] as String? ?? extractor['id'] as String? ?? 'JS Extractor';
       onProviderStatus?.call(name, StreamProgressStatus.searching, 0);
-      futures.add(_runJsExtractor(extractor, target).then((res) {
+      futures.add(_runJsExtractor(extractor, target, prefs: prefs).then((res) {
         onProviderStatus?.call(name, StreamProgressStatus.resolved, res.length);
         return res;
       }).catchError((_) {

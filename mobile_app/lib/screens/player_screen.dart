@@ -101,9 +101,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   SourceOrchestrator? _orchestrator;
   String? _errorMessage;
   bool _isScrapingStreams = false;
-  String _scrapeStatus = 'Finding best stream...';
+  final ValueNotifier<String> _scrapeStatus = ValueNotifier('Finding best stream...');
 
-  List<StreamSource> _availableStreams = [];
+  final ValueNotifier<List<StreamSource>> _availableStreams = ValueNotifier(const []);
   late String _currentStreamUrl;
   late String _currentQuality;
   late String _currentProvider;
@@ -137,15 +137,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final double _playbackRate = 1.0;
 
   Duration? _pendingResumePosition;
+  Duration? _recentResumeTarget;
   bool _isResumeSeekDispatched = false;
+  bool _ensurePlayAfterResume = false;
   int _resumeSeekAttempts = 0;
   Timer? _resumeSafetyTimer;
+  VoidCallback? _widResyncDisposer;
 
   PlayerDrawerKind _activeDrawer = PlayerDrawerKind.none;
   bool _isRefreshingSourcesDrawer = false;
   bool _isScrapingMoreBatches = false;
   int _currentBatch = 1;
   int _totalBatches = 1;
+  final Set<String> _failedStreamUrls = {};
+  bool _autoSwitchEnabled = true;
+  bool _playedFromCache = false;
+  bool _hasAutoRescrapedFromCache = false;
+  Timer? _playbackWatchdogTimer;
+  final ValueNotifier<String?> _failoverNotice = ValueNotifier(null);
+  Timer? _failoverNoticeTimer;
   SourceOrchestrator? _drawerRefreshOrchestrator;
   int _drawerSeasonNum = 1;
   TvSeason? _drawerSeason;
@@ -186,7 +196,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _currentProvider = widget.provider;
     _currentHeaders = widget.headers;
     _currentStreamSubtitles = widget.streamSubtitles ?? const [];
-    _availableStreams = widget.availableStreams ?? [];
+    _availableStreams.value = widget.availableStreams ?? const [];
     _currentTitle = widget.movieTitle;
     _currentSeason = widget.season;
     _currentEpisode = widget.episode;
@@ -267,6 +277,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _waitForSurfaceAttachAndSyncResume(VideoController controller, int expectedEpoch) async {
+    _widResyncDisposer?.call();
+    _widResyncDisposer = null;
     try {
       final platformCtrl = await controller.platform.future;
       if (!mounted || expectedEpoch != _playerEpoch) return;
@@ -288,6 +300,47 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
         if (!mounted || expectedEpoch != _playerEpoch) return;
         await dyn.lock.synchronized(() async {});
+
+        if (!mounted || expectedEpoch != _playerEpoch) return;
+        int? lastWid = widNotifier.value;
+        void onWidChange() async {
+          if (!mounted || expectedEpoch != _playerEpoch) return;
+          final nextWid = widNotifier.value;
+          if (nextWid == lastWid) return;
+          lastWid = nextWid;
+          if (nextWid == null || nextWid == 0) {
+            _surfaceAttachedForCurrentPlayer = false;
+            return;
+          }
+          _surfaceAttachedForCurrentPlayer = false;
+          try {
+            await dyn.lock.synchronized(() async {});
+          } catch (_) {}
+          if (!mounted || expectedEpoch != _playerEpoch) return;
+          _surfaceAttachedForCurrentPlayer = true;
+          final dur = _player.state.duration;
+          if (dur <= Duration.zero) return;
+          final recoverTarget = _pendingResumePosition ??
+              (_recentResumeTarget != null &&
+                      _recentResumeTarget! > const Duration(seconds: 5) &&
+                      _player.state.position.inSeconds < 5
+                  ? _recentResumeTarget
+                  : null);
+          if (recoverTarget != null && !_isSwitchingStream) {
+            _pendingResumePosition = recoverTarget;
+            _isResumeSeekDispatched = false;
+            _resumeSeekAttempts = 0;
+            _checkAndTriggerResumeSeek(dur);
+          } else if (_ensurePlayAfterResume && !_player.state.playing) {
+            _player.play();
+          }
+        }
+        widNotifier.addListener(onWidChange);
+        _widResyncDisposer = () {
+          try {
+            widNotifier.removeListener(onWidChange);
+          } catch (_) {}
+        };
       }
     } catch (_) {}
 
@@ -346,6 +399,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     String? overrideTitle,
     int? overrideResumeSeconds,
     bool resetEpisodeData = false,
+    bool forceRefresh = false,
+    bool preserveExistingPosition = false,
   }) async {
     _orchestrator?.cancel();
     if (!mounted) return;
@@ -354,16 +409,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _saveProgress();
       await _player.pause();
       await _player.stop();
-    } else {
+      _hasAutoRescrapedFromCache = false;
+    } else if (overrideResumeSeconds == null) {
       await _resolveStoredResumePosition();
       if (!mounted) return;
     }
 
+    _playedFromCache = false;
+    _failedStreamUrls.clear();
+    _scrapeStatus.value = forceRefresh ? 'Rescraping sources...' : 'Checking cached streams...';
+    _availableStreams.value = const [];
     setState(() {
       _isScrapingStreams = true;
-      _scrapeStatus = 'Connecting to scrapers...';
       _errorMessage = null;
-      _availableStreams = [];
       if (overrideSeason != null) _currentSeason = overrideSeason;
       if (overrideEpisode != null) _currentEpisode = overrideEpisode;
       if (overrideTitle != null) _currentTitle = overrideTitle;
@@ -390,6 +448,53 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
 
     try {
+      if (!forceRefresh) {
+        final cached = await StorageService.instance.getCachedStreams(
+          widget.mediaType,
+          widget.imdbId,
+          tmdbId: widget.tmdbId,
+          season: _currentSeason,
+          episode: _currentEpisode,
+        );
+        if (!mounted) return;
+
+        if (cached != null && cached.streams.isNotEmpty) {
+          _scrapeStatus.value = 'Health checking ${cached.streams.length} cached streams...';
+          final healthRes = await StreamRanker.checkCachedStreamsHealth(
+            cached.streams,
+            onProgress: (msg, _, __) {
+              if (mounted) _scrapeStatus.value = msg;
+            },
+          );
+          if (!mounted) return;
+
+          if (healthRes.healthy.isNotEmpty) {
+            _playedFromCache = true;
+            _availableStreams.value = [...healthRes.healthy, ...healthRes.failed];
+            setState(() {
+              _totalBatches = cached.totalBatches;
+              _currentBatch = cached.currentBatch;
+              _isScrapingStreams = false;
+            });
+            await _switchStream(
+              healthRes.healthy.first,
+              preserveExistingPosition: preserveExistingPosition,
+              resetSubtitles: false,
+            );
+            return;
+          }
+
+          await StorageService.instance.clearCachedStreamsForItem(
+            widget.mediaType,
+            widget.imdbId,
+            tmdbId: widget.tmdbId,
+            season: _currentSeason,
+            episode: _currentEpisode,
+          );
+          _scrapeStatus.value = 'Cached streams failed health check. Rescraping...';
+        }
+      }
+
       final orchestrator = await SourceOrchestrator.createRemoteOrchestrator();
       _orchestrator = orchestrator;
       final summary = _mediaSummary;
@@ -410,12 +515,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       for (int b = 1; b <= totalBatches; b++) {
         if (!mounted) return;
-        setState(() => _scrapeStatus = 'Running batch $b of $totalBatches...');
+        _scrapeStatus.value = 'Running batch $b of $totalBatches...';
         final res = await orchestrator.scrapeBatch(
           target: target,
           batchNumber: b,
           onProgress: (status) {
-            if (mounted) setState(() => _scrapeStatus = status);
+            if (mounted) _scrapeStatus.value = status;
           },
         );
         usedBatch = b;
@@ -432,7 +537,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         streams = await orchestrator.scrapeWithBackendFallback(
           target: target,
           onProgress: (status) {
-            if (mounted) setState(() => _scrapeStatus = status);
+            if (mounted) _scrapeStatus.value = status;
           },
         );
       }
@@ -449,13 +554,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
 
       if (streams.every((s) => s.headroomRatio == null)) {
-        setState(() => _scrapeStatus = 'Ranking ${streams.length} streams by speed & quality...');
+        _scrapeStatus.value = 'Ranking ${streams.length} streams by speed & quality...';
         try {
           final ranked = await StreamRanker.rankStreams(
             streams,
             runtimeMinutes: widget.runtimeMinutes,
             onProgress: (msg, _, __) {
-              if (mounted) setState(() => _scrapeStatus = msg);
+              if (mounted) _scrapeStatus.value = msg;
             },
           );
           streams = [
@@ -469,8 +574,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       if (!mounted) return;
       final optimal = streams.firstWhere((s) => !s.isFailed, orElse: () => streams.first);
+      _playedFromCache = false;
+      await StorageService.instance.saveCachedStreams(
+        widget.mediaType,
+        widget.imdbId,
+        streams,
+        tmdbId: widget.tmdbId,
+        season: _currentSeason,
+        episode: _currentEpisode,
+        currentBatch: usedBatch,
+        totalBatches: totalBatches,
+      );
+      if (!mounted) return;
+      _availableStreams.value = streams;
       setState(() {
-        _availableStreams = streams;
         _totalBatches = totalBatches;
         _currentBatch = usedBatch;
         _isScrapingStreams = false;
@@ -478,7 +595,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       await _switchStream(
         optimal,
-        preserveExistingPosition: false,
+        preserveExistingPosition: preserveExistingPosition,
         resetSubtitles: false,
       );
     } catch (e) {
@@ -509,7 +626,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             !_isSwitchingStream &&
             !activePlayer.state.playing &&
             activePlayer.state.buffering) {
-          setState(() => _errorMessage = error);
+          _handlePlaybackFailure(error);
         }
       });
     }));
@@ -544,28 +661,52 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }));
 
+    _subscriptions.add(activePlayer.stream.buffering.listen((isBuffering) {
+      if (!mounted || activeEpoch != _playerEpoch) return;
+      if (!isBuffering && _ensurePlayAfterResume) {
+        _ensurePlayAfterResume = false;
+        if (!activePlayer.state.playing) activePlayer.play();
+      }
+    }));
+
     _subscriptions.add(activePlayer.stream.playing.listen((playing) {
       if (!mounted || activeEpoch != _playerEpoch) return;
-      if (playing && activePlayer.state.duration > Duration.zero) _onMediaReady();
+      if (!playing) {
+        _cancelPlaybackWatchdog();
+        _saveProgress();
+      } else {
+        if (!activePlayer.state.buffering) _ensurePlayAfterResume = false;
+        if (activePlayer.state.duration > Duration.zero) {
+          _onMediaReady();
+        }
+      }
     }));
 
     _subscriptions.add(activePlayer.stream.position.listen((pos) {
       if (!mounted || activeEpoch != _playerEpoch || _isSwitchingStream) return;
+      if (pos > Duration.zero) _cancelPlaybackWatchdog();
       final dur = activePlayer.state.duration;
       if (_pendingResumePosition != null && _surfaceAttachedForCurrentPlayer && dur > Duration.zero) {
-        if (!_isResumeSeekDispatched) {
+        if ((pos - _pendingResumePosition!).inSeconds.abs() <= 5) {
+          _finishResumeSeek(_pendingResumePosition!);
+        } else if (!_isResumeSeekDispatched) {
           _checkAndTriggerResumeSeek(dur);
-        } else if (!activePlayer.state.buffering &&
-            activePlayer.state.playing &&
-            (pos - _pendingResumePosition!).inSeconds.abs() <= 5) {
-          _resumeSafetyTimer?.cancel();
-          _pendingResumePosition = null;
-          _isResumeSeekDispatched = false;
-          _resumeSeekAttempts = 0;
-          _autoSelectPreferredAudio(activePlayer.state.tracks.audio);
         }
+      } else if (_recentResumeTarget != null && (pos - _recentResumeTarget!).inSeconds.abs() > 15 && pos > _recentResumeTarget!) {
+        _recentResumeTarget = null;
       }
     }));
+  }
+
+  void _finishResumeSeek(Duration target) {
+    _resumeSafetyTimer?.cancel();
+    _recentResumeTarget = target;
+    _pendingResumePosition = null;
+    _isResumeSeekDispatched = false;
+    _resumeSeekAttempts = 0;
+    _ensurePlayAfterResume = true;
+    _autoSelectPreferredAudio(_player.state.tracks.audio);
+    if (!_player.state.playing) _player.play();
   }
 
   void _checkAndTriggerResumeSeek(Duration dur) {
@@ -575,22 +716,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final target = _pendingResumePosition!;
     if (target <= Duration.zero || target >= dur) {
       _pendingResumePosition = null;
+      _recentResumeTarget = null;
       _isResumeSeekDispatched = false;
       _resumeSeekAttempts = 0;
       return;
     }
 
-    if (!_player.state.buffering &&
-        _player.state.playing &&
-        (_player.state.position - target).inSeconds.abs() <= 5) {
-      _resumeSafetyTimer?.cancel();
-      _pendingResumePosition = null;
-      _isResumeSeekDispatched = false;
-      _resumeSeekAttempts = 0;
+    if ((_player.state.position - target).inSeconds.abs() <= 5) {
+      _finishResumeSeek(target);
       return;
     }
 
-    if (_resumeSeekAttempts >= 4) {
+    if (_resumeSeekAttempts >= 6) {
       _pendingResumePosition = null;
       _isResumeSeekDispatched = false;
       _resumeSeekAttempts = 0;
@@ -598,16 +735,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
 
     _isResumeSeekDispatched = true;
+    _ensurePlayAfterResume = true;
     _resumeSeekAttempts++;
     final expectedEpoch = _playerEpoch;
-    _player.seek(target).catchError((_) {});
+    _player.seek(target).then((_) {
+      if (!mounted || expectedEpoch != _playerEpoch) return;
+      if (!_player.state.playing) _player.play();
+    }).catchError((_) {});
 
     _resumeSafetyTimer?.cancel();
-    _resumeSafetyTimer = Timer(const Duration(milliseconds: 1500), () {
+    _resumeSafetyTimer = Timer(const Duration(milliseconds: 2800), () {
       if (!mounted || expectedEpoch != _playerEpoch || _pendingResumePosition == null) return;
+      if ((_player.state.position - target).inSeconds.abs() <= 5) {
+        _finishResumeSeek(target);
+        return;
+      }
       _isResumeSeekDispatched = false;
       final currentDur = _player.state.duration;
-      if (_resumeSeekAttempts >= 4) {
+      if (_resumeSeekAttempts >= 6) {
         _pendingResumePosition = null;
         _resumeSeekAttempts = 0;
       } else if (currentDur > Duration.zero) {
@@ -616,16 +761,163 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  void _startPlaybackWatchdog() {
+    _playbackWatchdogTimer?.cancel();
+    final expectedEpoch = _playerEpoch;
+    _playbackWatchdogTimer = Timer(const Duration(seconds: 20), () {
+      if (mounted &&
+          expectedEpoch == _playerEpoch &&
+          !_isScrapingStreams &&
+          !_isSwitchingStream &&
+          _player.state.playing &&
+          _player.state.position == Duration.zero &&
+          _player.state.buffer == Duration.zero) {
+        _handlePlaybackFailure('Stream stalled: failed to decode within 20 seconds');
+      }
+    });
+  }
+
+  void _cancelPlaybackWatchdog() {
+    _playbackWatchdogTimer?.cancel();
+    _playbackWatchdogTimer = null;
+  }
+
+  void _showFailoverNotice(String message) {
+    if (!mounted) return;
+    _failoverNoticeTimer?.cancel();
+    _failoverNotice.value = message;
+    _failoverNoticeTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) _failoverNotice.value = null;
+    });
+  }
+
+  Future<void> _handlePlaybackFailure(String err) async {
+    if (!mounted || _isSwitchingStream || _currentStreamUrl.isEmpty) return;
+    _cancelPlaybackWatchdog();
+    _failedStreamUrls.add(_currentStreamUrl);
+
+    final low = err.toLowerCase();
+    final isTimeout = low.contains('timeout') || low.contains('stalled');
+    String badge = 'Failed';
+    if (err.contains('403')) {
+      badge = 'HTTP 403';
+    } else if (err.contains('404')) {
+      badge = 'HTTP 404';
+    } else if (err.contains('503')) {
+      badge = 'HTTP 503';
+    } else if (low.contains('codec') || low.contains('decode')) {
+      badge = 'Decode Error';
+    } else if (low.contains('network') || low.contains('connection')) {
+      badge = 'Network Error';
+    } else if (isTimeout) {
+      badge = 'Timed Out';
+    }
+
+    final updated = List<StreamSource>.from(_availableStreams.value);
+    final idx = updated.indexWhere((s) => s.url == _currentStreamUrl);
+    if (idx != -1) {
+      updated[idx] = updated[idx].copyWith(isFailed: true, failureReason: badge);
+      final active = updated.where((s) => !s.isFailed && !_failedStreamUrls.contains(s.url)).toList();
+      final failed = updated.where((s) => s.isFailed || _failedStreamUrls.contains(s.url)).toList();
+      _availableStreams.value = [...active, ...failed];
+    }
+
+    if (!_autoSwitchEnabled) {
+      if (mounted) setState(() => _errorMessage = 'Playback failed ($badge). Auto-fallback is disabled.');
+      return;
+    }
+
+    StreamSource? fallback;
+    for (final s in _availableStreams.value) {
+      if (!_failedStreamUrls.contains(s.url) && !s.isFailed && s.url != _currentStreamUrl) {
+        fallback = s;
+        break;
+      }
+    }
+
+    if (fallback == null) {
+      if (_playedFromCache && !_hasAutoRescrapedFromCache) {
+        _hasAutoRescrapedFromCache = true;
+        final resumeSec = (!_isResumeSeekDispatched && _pendingResumePosition != null)
+            ? _pendingResumePosition!.inSeconds
+            : _player.state.position.inSeconds;
+        await StorageService.instance.clearCachedStreamsForItem(
+          widget.mediaType,
+          widget.imdbId,
+          tmdbId: widget.tmdbId,
+          season: _currentSeason,
+          episode: _currentEpisode,
+        );
+        if (!mounted) return;
+        _showFailoverNotice('Cached streams failed. Rescraping sources…');
+        await _resolveAndAutoPlay(
+          forceRefresh: true,
+          overrideResumeSeconds: resumeSec > 0 ? resumeSec : null,
+          preserveExistingPosition: resumeSec > 0,
+        );
+        return;
+      }
+      if (mounted) {
+        setState(() => _errorMessage = 'Playback failed ($badge). No working streams left.');
+      }
+      return;
+    }
+
+    final label = [if (fallback.provider.isNotEmpty) fallback.provider, if (fallback.quality.isNotEmpty) fallback.quality].join(' · ');
+    _showFailoverNotice('Switching to $label…');
+    await _switchStream(fallback, preserveExistingPosition: true, resetSubtitles: false);
+    _probeUnprobedAvailableStreams();
+  }
+
+  void _probeUnprobedAvailableStreams() {
+    final unprobed = _availableStreams.value
+        .where((s) => s.headroomRatio == null && !s.isFailed && !_failedStreamUrls.contains(s.url))
+        .toList();
+    if (unprobed.isEmpty) return;
+
+    Future.microtask(() async {
+      for (final stream in unprobed) {
+        if (!mounted || _failedStreamUrls.contains(stream.url)) continue;
+        final runtimeMins = _player.state.duration > Duration.zero
+            ? _player.state.duration.inMinutes
+            : widget.runtimeMinutes;
+        final metrics = await StreamRanker.probeStream(
+          stream,
+          runtimeMinutes: runtimeMins,
+          timeout: const Duration(milliseconds: 2500),
+        );
+        if (!mounted) break;
+
+        final updated = List<StreamSource>.from(_availableStreams.value);
+        final idx = updated.indexWhere((s) => s.url == stream.url);
+        if (idx == -1) continue;
+
+        if (metrics?.explicitError != null) {
+          _failedStreamUrls.add(stream.url);
+          updated[idx] = stream.copyWith(isFailed: true, failureReason: 'Unreachable');
+        } else {
+          updated[idx] = stream.copyWith(headroomRatio: metrics?.headroomRatio ?? 0.0);
+        }
+
+        final active = updated.where((s) => !s.isFailed && !_failedStreamUrls.contains(s.url)).toList()
+          ..sort(StreamRanker.compareBySpeed);
+        final failed = updated.where((s) => s.isFailed || _failedStreamUrls.contains(s.url)).toList();
+        if (mounted) _availableStreams.value = [...active, ...failed];
+      }
+    });
+  }
+
   Future<void> _openCurrentStream() async {
     if (_currentStreamUrl.isEmpty) return;
     _isMediaLoaded = false;
     try {
+      _startPlaybackWatchdog();
       await _player.open(
         Media(_currentStreamUrl, httpHeaders: _requestHeaders),
         play: true,
       );
     } catch (e) {
-      if (mounted) setState(() => _errorMessage = e.toString());
+      if (mounted) await _handlePlaybackFailure(e.toString());
     }
   }
 
@@ -646,6 +938,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     try {
       _resumeSafetyTimer?.cancel();
+      _widResyncDisposer?.call();
+      _widResyncDisposer = null;
       for (final s in _subscriptions) {
         s.cancel();
       }
@@ -672,7 +966,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _autoAudioSelectedForCurrentMedia = false;
         _userManuallySelectedAudio = false;
         _pendingResumePosition = resumeTarget;
+        _recentResumeTarget = null;
         _isResumeSeekDispatched = false;
+        _ensurePlayAfterResume = false;
         _resumeSeekAttempts = 0;
         _isMediaLoaded = false;
         _isScrapingStreams = false;
@@ -687,13 +983,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       _attachPlayerListeners();
       _rebuildMergedSubtitles(tryAutoSelect: true);
+      _startPlaybackWatchdog();
 
       await _player.open(
         Media(newStream.url, httpHeaders: _requestHeaders),
         play: true,
       );
     } catch (e) {
-      if (mounted) setState(() => _errorMessage = 'Switch stream error: $e');
+      if (mounted) await _handlePlaybackFailure(e.toString());
     } finally {
       _isSwitchingStream = false;
     }
@@ -1008,7 +1305,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _refreshEpisodeProgress();
       if (_drawerSeason == null) _loadDrawerSeason(_drawerSeasonNum);
     } else if (kind == PlayerDrawerKind.sources &&
-        _availableStreams.isEmpty &&
+        _availableStreams.value.isEmpty &&
         !_isScrapingStreams &&
         !_isRefreshingSourcesDrawer) {
       _refreshSourcesInDrawer();
@@ -1018,10 +1315,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _refreshSourcesInDrawer() async {
     if (_isRefreshingSourcesDrawer || _isScrapingMoreBatches) return;
     _drawerRefreshOrchestrator?.cancel();
-    setState(() {
-      _isRefreshingSourcesDrawer = true;
-      _scrapeStatus = 'Connecting to scrapers...';
-    });
+    _scrapeStatus.value = 'Connecting to scrapers...';
+    setState(() => _isRefreshingSourcesDrawer = true);
 
     try {
       final orchestrator = await SourceOrchestrator.createRemoteOrchestrator();
@@ -1043,7 +1338,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         target: target,
         batchNumber: 1,
         onProgress: (status) {
-          if (mounted) setState(() => _scrapeStatus = status);
+          if (mounted) _scrapeStatus.value = status;
         },
       );
       var streams = batchRes.streams;
@@ -1051,20 +1346,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
         streams = await orchestrator.scrapeWithBackendFallback(
           target: target,
           onProgress: (status) {
-            if (mounted) setState(() => _scrapeStatus = status);
+            if (mounted) _scrapeStatus.value = status;
           },
         );
       }
 
       if (!mounted) return;
       if (streams.isNotEmpty && streams.every((s) => s.headroomRatio == null)) {
-        setState(() => _scrapeStatus = 'Ranking ${streams.length} streams by speed & quality...');
+        _scrapeStatus.value = 'Ranking ${streams.length} streams by speed & quality...';
         try {
           final ranked = await StreamRanker.rankStreams(
             streams,
             runtimeMinutes: widget.runtimeMinutes,
             onProgress: (msg, _, __) {
-              if (mounted) setState(() => _scrapeStatus = msg);
+              if (mounted) _scrapeStatus.value = msg;
             },
           );
           streams = [
@@ -1077,18 +1372,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
 
       if (!mounted) return;
+      if (streams.isNotEmpty) {
+        _playedFromCache = false;
+        _hasAutoRescrapedFromCache = false;
+        await StorageService.instance.saveCachedStreams(
+          widget.mediaType,
+          widget.imdbId,
+          streams,
+          tmdbId: widget.tmdbId,
+          season: _currentSeason,
+          episode: _currentEpisode,
+          currentBatch: 1,
+          totalBatches: totalBatches,
+        );
+        if (!mounted) return;
+        _availableStreams.value = streams;
+      }
       setState(() {
         _totalBatches = totalBatches;
         _currentBatch = 1;
-        if (streams.isNotEmpty) _availableStreams = streams;
         _isRefreshingSourcesDrawer = false;
       });
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _isRefreshingSourcesDrawer = false;
-          _scrapeStatus = 'Refresh failed: $e';
-        });
+        _scrapeStatus.value = 'Refresh failed: $e';
+        setState(() => _isRefreshingSourcesDrawer = false);
       }
     }
   }
@@ -1097,10 +1405,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_isScrapingMoreBatches || _isRefreshingSourcesDrawer || _currentBatch >= _totalBatches) return;
     final nextBatch = _currentBatch + 1;
     _drawerRefreshOrchestrator?.cancel();
-    setState(() {
-      _isScrapingMoreBatches = true;
-      _scrapeStatus = 'Scraping batch $nextBatch of $_totalBatches...';
-    });
+    _scrapeStatus.value = 'Scraping batch $nextBatch of $_totalBatches...';
+    setState(() => _isScrapingMoreBatches = true);
 
     try {
       final orchestrator = await SourceOrchestrator.createRemoteOrchestrator();
@@ -1120,30 +1426,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
         target: target,
         batchNumber: nextBatch,
         onProgress: (status) {
-          if (mounted) setState(() => _scrapeStatus = status);
+          if (mounted) _scrapeStatus.value = status;
         },
       );
 
       if (!mounted) return;
-      final existingUrls = _availableStreams.map((s) => s.url).toSet();
+      final existingStreams = _availableStreams.value;
+      final existingUrls = existingStreams.map((s) => s.url).toSet();
       final combined = [
-        ..._availableStreams,
+        ...existingStreams,
         ...res.streams.where((s) => !existingUrls.contains(s.url)),
       ];
       final active = combined.where((s) => !s.isFailed).toList()..sort(StreamRanker.compareBySpeed);
       final failed = combined.where((s) => s.isFailed).toList();
 
+      if (active.isNotEmpty) {
+        await StorageService.instance.saveCachedStreams(
+          widget.mediaType,
+          widget.imdbId,
+          active,
+          tmdbId: widget.tmdbId,
+          season: _currentSeason,
+          episode: _currentEpisode,
+          currentBatch: nextBatch,
+          totalBatches: _totalBatches,
+        );
+        if (!mounted) return;
+      }
+
+      _availableStreams.value = [...active, ...failed];
       setState(() {
-        _availableStreams = [...active, ...failed];
         _currentBatch = nextBatch;
         _isScrapingMoreBatches = false;
       });
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _isScrapingMoreBatches = false;
-          _scrapeStatus = 'Batch $nextBatch failed: $e';
-        });
+        _scrapeStatus.value = 'Batch $nextBatch failed: $e';
+        setState(() => _isScrapingMoreBatches = false);
       }
     }
   }
@@ -1180,13 +1499,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _orchestrator?.cancel();
     _drawerRefreshOrchestrator?.cancel();
+    _playbackWatchdogTimer?.cancel();
+    _failoverNoticeTimer?.cancel();
     _resumeSafetyTimer?.cancel();
+    _widResyncDisposer?.call();
+    _widResyncDisposer = null;
     _saveProgress();
     _progressSaveTimer?.cancel();
     for (final s in _subscriptions) {
       s.cancel();
     }
     _player.dispose();
+    _scrapeStatus.dispose();
+    _availableStreams.dispose();
+    _failoverNotice.dispose();
 
     WakelockPlus.disable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -1200,7 +1526,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final nextEp = _nextReleasedEpisode;
+    final topBar = _buildTopBar(_nextReleasedEpisode);
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -1212,14 +1538,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
               brightnessGesture: true,
               seekGesture: true,
               seekOnDoubleTap: true,
-              topButtonBar: _buildTopBar(nextEp),
+              topButtonBar: topBar,
             ),
             fullscreen: MaterialVideoControlsThemeData(
               volumeGesture: true,
               brightnessGesture: true,
               seekGesture: true,
               seekOnDoubleTap: true,
-              topButtonBar: _buildTopBar(nextEp),
+              topButtonBar: topBar,
             ),
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
@@ -1266,6 +1592,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
           if (_isScrapingStreams) _buildScrapingOverlay(),
+          ValueListenableBuilder<String?>(
+            valueListenable: _failoverNotice,
+            builder: (_, notice, __) {
+              if (notice == null || _isScrapingStreams) return const SizedBox.shrink();
+              return Positioned(
+                top: 56,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: MobileTheme.rail.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: MobileTheme.accent.withValues(alpha: 0.6)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.sync_rounded, color: MobileTheme.accent, size: 15),
+                        const SizedBox(width: 7),
+                        Text(
+                          notice,
+                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
           if (_isSpeedingUp)
             Positioned(
               top: 54,
@@ -1327,7 +1685,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           child: const Text('Sources'),
                         ),
                         OutlinedButton(
-                          onPressed: _resolveAndAutoPlay,
+                          onPressed: () => _resolveAndAutoPlay(forceRefresh: true),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: Colors.white,
                             side: const BorderSide(color: MobileTheme.borderStrong),
@@ -1358,11 +1716,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         fit: StackFit.expand,
         children: [
           if (backdropUrl.isNotEmpty)
-            Opacity(
-              opacity: 0.25,
-              child: Image.network(backdropUrl, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+            Image.network(
+              backdropUrl,
+              fit: BoxFit.cover,
+              cacheWidth: 640,
+              color: Colors.black.withValues(alpha: 0.75),
+              colorBlendMode: BlendMode.darken,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             ),
-          Container(color: Colors.black.withValues(alpha: 0.65)),
+          Container(color: Colors.black.withValues(alpha: 0.45)),
           Positioned(
             top: 12,
             left: 12,
@@ -1391,12 +1753,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    _scrapeStatus,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 12.5),
+                  ValueListenableBuilder<String>(
+                    valueListenable: _scrapeStatus,
+                    builder: (_, status, __) => Text(
+                      status,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 12.5),
+                    ),
                   ),
                   const SizedBox(height: 16),
                   OutlinedButton.icon(
@@ -1501,6 +1866,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget _buildActiveDrawer() {
     final String title;
     final Widget content;
+    Widget? headerTrailing;
 
     switch (_activeDrawer) {
       case PlayerDrawerKind.episodes:
@@ -1517,21 +1883,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onSelectEpisode: (ep) => _selectEpisode(_drawerSeasonNum, ep),
         );
       case PlayerDrawerKind.sources:
-        title = 'Switch Stream';
-        content = SourcesDrawerContent(
-          streams: _availableStreams,
-          currentStreamUrl: _currentStreamUrl,
-          isRefreshing: _isScrapingStreams || _isRefreshingSourcesDrawer,
-          isScrapingMore: _isScrapingMoreBatches,
-          currentBatch: _currentBatch,
-          totalBatches: _totalBatches,
-          statusMessage: _scrapeStatus,
-          onRefresh: _refreshSourcesInDrawer,
-          onScrapeMore: _scrapeNextBatchInDrawer,
-          onSelectStream: (s) {
-            setState(() => _activeDrawer = PlayerDrawerKind.none);
-            _switchStream(s);
-          },
+        title = 'Sources';
+        final busy = _isScrapingStreams || _isRefreshingSourcesDrawer || _isScrapingMoreBatches;
+        headerTrailing = IconButton(
+          icon: Icon(
+            Icons.refresh_rounded,
+            size: 19,
+            color: busy ? MobileTheme.textMuted : MobileTheme.textBody,
+          ),
+          tooltip: 'Force Rescrape',
+          onPressed: busy ? null : _refreshSourcesInDrawer,
+        );
+        content = ListenableBuilder(
+          listenable: Listenable.merge([_availableStreams, _scrapeStatus]),
+          builder: (_, __) => SourcesDrawerContent(
+            streams: _availableStreams.value,
+            currentStreamUrl: _currentStreamUrl,
+            failedStreamUrls: _failedStreamUrls,
+            autoSwitchEnabled: _autoSwitchEnabled,
+            onAutoSwitchChanged: (val) => setState(() => _autoSwitchEnabled = val),
+            isRefreshing: _isScrapingStreams || _isRefreshingSourcesDrawer,
+            isScrapingMore: _isScrapingMoreBatches,
+            currentBatch: _currentBatch,
+            totalBatches: _totalBatches,
+            statusMessage: _scrapeStatus.value,
+            onRefresh: _refreshSourcesInDrawer,
+            onScrapeMore: _scrapeNextBatchInDrawer,
+            onSelectStream: (s) {
+              setState(() {
+                _activeDrawer = PlayerDrawerKind.none;
+                _failedStreamUrls.remove(s.url);
+              });
+              _switchStream(s);
+            },
+          ),
         );
       case PlayerDrawerKind.subtitles:
         title = 'Subtitles & Timing';
@@ -1563,6 +1948,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     return PlayerDrawerShell(
       title: title,
+      headerTrailing: headerTrailing,
       onClose: () => setState(() => _activeDrawer = PlayerDrawerKind.none),
       child: content,
     );

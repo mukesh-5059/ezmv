@@ -94,6 +94,9 @@ class PlayerDrawerShell extends StatelessWidget {
 class SourcesDrawerContent extends StatefulWidget {
   final List<StreamSource> streams;
   final String currentStreamUrl;
+  final Set<String> failedStreamUrls;
+  final bool autoSwitchEnabled;
+  final ValueChanged<bool> onAutoSwitchChanged;
   final bool isRefreshing;
   final bool isScrapingMore;
   final int currentBatch;
@@ -107,6 +110,9 @@ class SourcesDrawerContent extends StatefulWidget {
     super.key,
     required this.streams,
     required this.currentStreamUrl,
+    this.failedStreamUrls = const {},
+    required this.autoSwitchEnabled,
+    required this.onAutoSwitchChanged,
     required this.isRefreshing,
     this.isScrapingMore = false,
     this.currentBatch = 1,
@@ -149,11 +155,18 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
     return MobileTheme.textSecondary;
   }
 
+  bool _isStreamFailed(StreamSource s) =>
+      s.isFailed || widget.failedStreamUrls.contains(s.url);
+
   List<StreamSource> get _filteredStreams {
-    if (_selectedQuality == 'All') return widget.streams;
-    return widget.streams
-        .where((s) => s.quality.toLowerCase().contains(_selectedQuality.toLowerCase()))
-        .toList();
+    final base = _selectedQuality == 'All'
+        ? widget.streams
+        : widget.streams
+            .where((s) => s.quality.toLowerCase().contains(_selectedQuality.toLowerCase()))
+            .toList();
+    final active = base.where((s) => !_isStreamFailed(s)).toList();
+    final failed = base.where(_isStreamFailed).toList();
+    return [...active, ...failed];
   }
 
   Widget _pill(String text, {IconData? icon, Color? color}) {
@@ -199,40 +212,90 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
           child: Row(
             children: [
-              Expanded(
-                child: Text(
-                  busy
-                      ? widget.statusMessage
-                      : '${widget.streams.length} streams${widget.totalBatches > 1 ? " · Batch ${widget.currentBatch}/${widget.totalBatches}" : ""}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: busy ? MobileTheme.accent : MobileTheme.textSecondary,
+              GestureDetector(
+                onTap: () => widget.onAutoSwitchChanged(!widget.autoSwitchEnabled),
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  decoration: BoxDecoration(
+                    color: widget.autoSwitchEnabled
+                        ? MobileTheme.accent.withValues(alpha: 0.14)
+                        : MobileTheme.surface,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: widget.autoSwitchEnabled ? MobileTheme.accent : MobileTheme.borderSubtle,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        widget.autoSwitchEnabled ? Icons.sync_rounded : Icons.sync_disabled_rounded,
+                        size: 13,
+                        color: widget.autoSwitchEnabled ? MobileTheme.accent : MobileTheme.textSecondary,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        'Auto Fallback',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: widget.autoSwitchEnabled ? Colors.white : MobileTheme.textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-              TextButton.icon(
-                onPressed: busy ? null : widget.onRefresh,
-                icon: Icon(
-                  Icons.refresh_rounded,
-                  size: 14,
-                  color: busy ? MobileTheme.textMuted : MobileTheme.accent,
-                ),
-                label: Text(
-                  widget.isRefreshing ? 'Refreshing…' : 'Refresh',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: busy ? MobileTheme.textMuted : MobileTheme.accent,
+              const Spacer(),
+              if (hasMoreBatches)
+                GestureDetector(
+                  onTap: busy ? null : widget.onScrapeMore,
+                  child: Container(
+                    height: 32,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: MobileTheme.surface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: MobileTheme.borderStrong),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.isScrapingMore)
+                          const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: MobileTheme.accent),
+                          )
+                        else
+                          const Icon(Icons.layers_outlined, size: 13, color: MobileTheme.accent),
+                        const SizedBox(width: 5),
+                        Text(
+                          widget.isScrapingMore
+                              ? 'Batch ${widget.currentBatch + 1}/${widget.totalBatches}…'
+                              : 'Next (${widget.currentBatch + 1}/${widget.totalBatches})',
+                          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  minimumSize: const Size(0, 30),
-                ),
-              ),
             ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          child: Text(
+            busy
+                ? widget.statusMessage
+                : '${widget.streams.length} streams${widget.totalBatches > 1 ? " · Batch ${widget.currentBatch}/${widget.totalBatches}" : ""}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              color: busy ? MobileTheme.accent : MobileTheme.textSecondary,
+            ),
           ),
         ),
         if (busy)
@@ -282,7 +345,7 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
         ],
         const SizedBox(height: 6),
         Expanded(
-          child: (filtered.isEmpty && !hasMoreBatches)
+          child: filtered.isEmpty
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
@@ -295,169 +358,141 @@ class _SourcesDrawerContentState extends State<SourcesDrawerContent> {
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
-                  itemCount: filtered.length + (hasMoreBatches ? 1 : 0),
+                  itemCount: filtered.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 8),
                   itemBuilder: (_, idx) {
-                    if (idx == filtered.length) {
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(11),
-                        onTap: widget.isScrapingMore ? null : widget.onScrapeMore,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: MobileTheme.surface,
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(color: MobileTheme.borderStrong),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              if (widget.isScrapingMore) ...[
-                                const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: MobileTheme.accent),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    widget.statusMessage,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(color: MobileTheme.textBody, fontSize: 12, fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                              ] else ...[
-                                const Icon(Icons.layers_outlined, size: 16, color: MobileTheme.accent),
-                                const SizedBox(width: 8),
-                                Text(
-                                  'Scrape Next Batch (${widget.currentBatch + 1}/${widget.totalBatches})',
-                                  style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      );
-                    }
                     final s = filtered[idx];
                     final isCurrent = s.url == widget.currentStreamUrl;
-                    final qColor = _qualityColor(s.quality);
+                    final isFailed = _isStreamFailed(s);
+                    final qColor = isFailed ? MobileTheme.textMuted : _qualityColor(s.quality);
                     final isCopied = _copiedUrl == s.url;
 
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(11),
-                      onTap: () => widget.onSelectStream(s),
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: isCurrent ? MobileTheme.accent.withValues(alpha: 0.14) : MobileTheme.surface,
-                          borderRadius: BorderRadius.circular(11),
-                          border: Border.all(color: isCurrent ? MobileTheme.accent : MobileTheme.borderSubtle),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                                  decoration: BoxDecoration(
-                                    color: qColor.withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(5),
-                                    border: Border.all(color: qColor.withValues(alpha: 0.4)),
-                                  ),
-                                  child: Text(
-                                    s.quality.isNotEmpty ? s.quality.toUpperCase() : 'STREAM',
-                                    style: TextStyle(color: qColor, fontWeight: FontWeight.bold, fontSize: 11),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                if (s.provider.isNotEmpty)
-                                  Flexible(
-                                    child: Text(
-                                      s.provider,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: MobileTheme.textPrimary,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                const Spacer(),
-                                if (isCurrent)
+                    return Opacity(
+                      opacity: isFailed && !isCurrent ? 0.62 : 1.0,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(11),
+                        onTap: () => widget.onSelectStream(s),
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: isCurrent ? MobileTheme.accent.withValues(alpha: 0.14) : MobileTheme.surface,
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(
+                              color: isCurrent
+                                  ? MobileTheme.accent
+                                  : (isFailed ? MobileTheme.accent.withValues(alpha: 0.35) : MobileTheme.borderSubtle),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                                     decoration: BoxDecoration(
-                                      color: MobileTheme.accent,
-                                      borderRadius: BorderRadius.circular(4),
+                                      color: qColor.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(5),
+                                      border: Border.all(color: qColor.withValues(alpha: 0.4)),
                                     ),
-                                    child: const Text(
-                                      'Playing',
-                                      style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                    child: Text(
+                                      s.quality.isNotEmpty ? s.quality.toUpperCase() : 'STREAM',
+                                      style: TextStyle(color: qColor, fontWeight: FontWeight.bold, fontSize: 11),
                                     ),
-                                  )
-                                else
-                                  GestureDetector(
-                                    onTap: () => _copyUrl(s.url),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: MobileTheme.surfaceElevated,
-                                        borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  if (s.provider.isNotEmpty)
+                                    Flexible(
+                                      child: Text(
+                                        s.provider,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: MobileTheme.textPrimary,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                       ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            isCopied ? Icons.check_rounded : Icons.copy_rounded,
-                                            size: 11,
-                                            color: isCopied ? MobileTheme.accent : MobileTheme.textSecondary,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            isCopied ? 'Copied' : 'Copy',
-                                            style: TextStyle(
-                                              fontSize: 10.5,
+                                    ),
+                                  const Spacer(),
+                                  if (isCurrent)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: MobileTheme.accent,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: const Text(
+                                        'Playing',
+                                        style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                      ),
+                                    )
+                                  else
+                                    GestureDetector(
+                                      onTap: () => _copyUrl(s.url),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: MobileTheme.surfaceElevated,
+                                          borderRadius: BorderRadius.circular(5),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              isCopied ? Icons.check_rounded : Icons.copy_rounded,
+                                              size: 11,
                                               color: isCopied ? MobileTheme.accent : MobileTheme.textSecondary,
                                             ),
-                                          ),
-                                        ],
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              isCopied ? 'Copied' : 'Copy',
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                color: isCopied ? MobileTheme.accent : MobileTheme.textSecondary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 5,
-                              runSpacing: 4,
-                              children: [
-                                if (s.formattedSize != null && s.formattedSize!.isNotEmpty)
-                                  _pill(s.formattedSize!, icon: Icons.folder_zip_outlined),
-                                if (s.headroomRatio != null && s.headroomRatio! > 0)
-                                  _pill(
-                                    '${s.headroomRatio!.toStringAsFixed(1)}x',
-                                    icon: Icons.speed_rounded,
-                                    color: s.headroomRatio! >= 1.4 ? const Color(0xFF10B981) : MobileTheme.textBody,
-                                  ),
-                                if (s.subtitles.isNotEmpty)
-                                  _pill('${s.subtitles.length} subs', icon: Icons.subtitles_outlined),
-                                ...s.languages.take(3).map((l) => _pill(l)),
-                              ],
-                            ),
-                            if (s.filename != null && s.filename!.isNotEmpty) ...[
-                              const SizedBox(height: 5),
-                              Text(
-                                s.filename!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: MobileTheme.textMuted, fontSize: 10.5),
+                                ],
                               ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 5,
+                                runSpacing: 4,
+                                children: [
+                                  if (isFailed)
+                                    _pill(
+                                      s.failureReason ?? 'Failed',
+                                      icon: Icons.error_outline_rounded,
+                                      color: MobileTheme.accentBright,
+                                    ),
+                                  if (s.formattedSize != null && s.formattedSize!.isNotEmpty)
+                                    _pill(s.formattedSize!, icon: Icons.folder_zip_outlined),
+                                  if (!isFailed && s.headroomRatio != null && s.headroomRatio! > 0)
+                                    _pill(
+                                      '${s.headroomRatio!.toStringAsFixed(1)}x',
+                                      icon: Icons.speed_rounded,
+                                      color: s.headroomRatio! >= 1.4 ? const Color(0xFF10B981) : MobileTheme.textBody,
+                                    ),
+                                  if (s.subtitles.isNotEmpty)
+                                    _pill('${s.subtitles.length} subs', icon: Icons.subtitles_outlined),
+                                  ...s.languages.take(3).map((l) => _pill(l)),
+                                ],
+                              ),
+                              if (s.filename != null && s.filename!.isNotEmpty) ...[
+                                const SizedBox(height: 5),
+                                Text(
+                                  s.filename!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: MobileTheme.textMuted, fontSize: 10.5),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     );
@@ -672,6 +707,21 @@ class _SubtitlesDrawerContentState extends State<SubtitlesDrawerContent> {
     final openSubTracks = filtered.where((s) => s.isExternal && !s.isFromStream).toList();
     final isOff = widget.selectedSubtitle == null;
 
+    final entries = <({String? header, SubtitleTrackInfo? track, String? source})>[
+      if (streamTracks.isNotEmpty) ...[
+        (header: 'Stream Subtitles (${streamTracks.length})', track: null, source: null),
+        ...streamTracks.map((t) => (header: null, track: t, source: t.source ?? 'Stream')),
+      ],
+      if (embeddedTracks.isNotEmpty) ...[
+        (header: 'Embedded Tracks (${embeddedTracks.length})', track: null, source: null),
+        ...embeddedTracks.map((t) => (header: null, track: t, source: 'Embedded')),
+      ],
+      if (openSubTracks.isNotEmpty) ...[
+        (header: 'OpenSubtitles (${openSubTracks.length})', track: null, source: null),
+        ...openSubTracks.map((t) => (header: null, track: t, source: 'OpenSubtitles')),
+      ],
+    ];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -757,22 +807,14 @@ class _SubtitlesDrawerContentState extends State<SubtitlesDrawerContent> {
                     style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 12.5),
                   ),
                 )
-              : ListView(
+              : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  children: [
-                    if (streamTracks.isNotEmpty) ...[
-                      _groupHeader('Stream Subtitles (${streamTracks.length})'),
-                      ...streamTracks.map((t) => _trackTile(t, t.source ?? 'Stream')),
-                    ],
-                    if (embeddedTracks.isNotEmpty) ...[
-                      _groupHeader('Embedded Tracks (${embeddedTracks.length})'),
-                      ...embeddedTracks.map((t) => _trackTile(t, 'Embedded')),
-                    ],
-                    if (openSubTracks.isNotEmpty) ...[
-                      _groupHeader('OpenSubtitles (${openSubTracks.length})'),
-                      ...openSubTracks.map((t) => _trackTile(t, 'OpenSubtitles')),
-                    ],
-                  ],
+                  itemCount: entries.length,
+                  itemBuilder: (_, idx) {
+                    final entry = entries[idx];
+                    if (entry.header != null) return _groupHeader(entry.header!);
+                    return _trackTile(entry.track!, entry.source!);
+                  },
                 ),
         ),
         Container(

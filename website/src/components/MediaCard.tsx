@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, Star } from 'lucide-react';
 import type { MovieSummary } from '../types';
 import { cacheMovieSummary } from '../lib/movieCache';
+import { tmdbSrcSet } from '../lib/tmdbImage';
 
 interface MediaCardProps {
   movie: MovieSummary;
@@ -12,7 +13,7 @@ interface MediaCardProps {
   onClick?: () => void;
 }
 
-export function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }: MediaCardProps) {
+export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }: MediaCardProps) {
   const navigate = useNavigate();
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -32,6 +33,7 @@ export function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }
   }
 
   const year = movie.release_date?.slice(0, 4);
+  const posterSrcSet = tmdbSrcSet(movie.poster_path, [185, 342, 500]);
 
   return (
     <button
@@ -43,7 +45,11 @@ export function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }
         {movie.poster_path && !imgFailed ? (
           <img
             src={movie.poster_path}
+            srcSet={posterSrcSet}
+            sizes="(max-width: 640px) 42vw, 188px"
             alt={movie.title}
+            width={342}
+            height={513}
             loading="lazy"
             decoding="async"
             onError={() => setImgFailed(true)}
@@ -93,4 +99,4 @@ export function MediaCard({ movie, isWatched, progressRatio, subtitle, onClick }
       </div>
     </button>
   );
-}
+});

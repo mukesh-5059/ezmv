@@ -431,18 +431,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
         releasedEps.every((e) => _episodeProgress['${_loadedSeason!.seasonNumber}:${e.episodeNumber}']?.isCompleted == true);
 
     final allEps = _loadedSeason?.episodes ?? const <TvEpisode>[];
-    final chunks = <List<TvEpisode>>[];
-    for (int i = 0; i < allEps.length; i += _chunkSize) {
-      final end = (i + _chunkSize < allEps.length) ? i + _chunkSize : allEps.length;
-      chunks.add(allEps.sublist(i, end));
-    }
+    final chunks = _episodeChunksFor(_loadedSeason, allEps);
     final safeChunkIdx = _episodeChunkIndex < chunks.length ? _episodeChunkIndex : 0;
     final visibleEps = chunks.isNotEmpty ? chunks[safeChunkIdx] : const <TvEpisode>[];
+    final twoColumns = width >= 760;
 
     return Scaffold(
       backgroundColor: MobileTheme.background,
       body: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
         slivers: [
           SliverToBoxAdapter(
             child: _buildHeroSection(
@@ -452,7 +448,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
               sidePad: sidePad,
             ),
           ),
-          if (_isTv && seasons.isNotEmpty)
+          if (_isTv && seasons.isNotEmpty) ...[
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(sidePad, isTablet ? 28 : 22, sidePad, 0),
@@ -539,13 +535,44 @@ class _DetailsScreenState extends State<DetailsScreen> {
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 32),
                         child: Center(child: CircularProgressIndicator(color: MobileTheme.accent)),
-                      )
-                    else
-                      _buildEpisodeList(visibleEps, width >= 760, isTablet),
+                      ),
                   ],
                 ),
               ),
             ),
+            if (!_isLoadingSeason && visibleEps.isNotEmpty)
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: sidePad),
+                sliver: SliverList.builder(
+                  itemCount: twoColumns ? (visibleEps.length + 1) ~/ 2 : visibleEps.length,
+                  itemBuilder: (_, rowIdx) {
+                    if (!twoColumns) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: _buildEpisodeCard(visibleEps[rowIdx], isTablet: isTablet),
+                      );
+                    }
+                    final leftIdx = rowIdx * 2;
+                    final rightIdx = leftIdx + 1;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: _buildEpisodeCard(visibleEps[leftIdx], isTablet: isTablet)),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: rightIdx < visibleEps.length
+                                ? _buildEpisodeCard(visibleEps[rightIdx], isTablet: isTablet)
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
           if (_isTv && (_details?.cast.isNotEmpty ?? false))
             SliverToBoxAdapter(
               child: Padding(
@@ -588,6 +615,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                   Image.network(
                     movie.backdropUrl,
                     fit: BoxFit.cover,
+                    cacheWidth: (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round().clamp(480, 1280),
                     errorBuilder: (_, __, ___) => Container(color: MobileTheme.background),
                   ),
                   Container(
@@ -744,6 +772,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
       child: Image.network(
         url,
         fit: BoxFit.cover,
+        cacheWidth: 420,
         errorBuilder: (_, __, ___) => Container(color: MobileTheme.surfaceElevated),
       ),
     );
@@ -1153,37 +1182,19 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
-  Widget _buildEpisodeList(List<TvEpisode> episodes, bool twoColumns, bool isTablet) {
-    if (!twoColumns) {
-      return Column(
-        children: episodes
-            .map((ep) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: _buildEpisodeCard(ep, isTablet: isTablet),
-                ))
-            .toList(),
-      );
-    }
+  TvSeason? _chunksForSeason;
+  List<List<TvEpisode>> _cachedChunks = const [];
 
-    final rows = <Widget>[];
-    for (int i = 0; i < episodes.length; i += 2) {
-      rows.add(Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: _buildEpisodeCard(episodes[i], isTablet: isTablet)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: i + 1 < episodes.length
-                  ? _buildEpisodeCard(episodes[i + 1], isTablet: isTablet)
-                  : const SizedBox.shrink(),
-            ),
-          ],
-        ),
-      ));
+  List<List<TvEpisode>> _episodeChunksFor(TvSeason? season, List<TvEpisode> allEps) {
+    if (identical(_chunksForSeason, season)) return _cachedChunks;
+    _chunksForSeason = season;
+    final out = <List<TvEpisode>>[];
+    for (int i = 0; i < allEps.length; i += _chunkSize) {
+      final end = (i + _chunkSize < allEps.length) ? i + _chunkSize : allEps.length;
+      out.add(allEps.sublist(i, end));
     }
-    return Column(children: rows);
+    _cachedChunks = out;
+    return out;
   }
 
   Widget _buildEpisodeCard(TvEpisode ep, {required bool isTablet}) {
@@ -1222,6 +1233,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                             Image.network(
                               ep.stillUrl,
                               fit: BoxFit.cover,
+                              cacheWidth: ((isTablet ? 140 : 112) * MediaQuery.devicePixelRatioOf(context)).round().clamp(180, 480),
                               errorBuilder: (_, __, ___) => Container(
                                 color: MobileTheme.rail,
                                 child: Center(child: Text('E${ep.episodeNumber}', style: const TextStyle(color: MobileTheme.textMuted, fontSize: 12))),

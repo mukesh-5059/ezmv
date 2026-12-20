@@ -415,7 +415,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   fit: StackFit.expand,
                   children: [
                     thumb.isNotEmpty
-                        ? Image.network(thumb, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: MobileTheme.rail))
+                        ? Image.network(
+                            thumb,
+                            fit: BoxFit.cover,
+                            cacheWidth: (104 * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 480),
+                            errorBuilder: (_, __, ___) => Container(color: MobileTheme.rail),
+                          )
                         : Container(color: MobileTheme.rail),
                     Positioned(
                       bottom: 0,

@@ -97,21 +97,23 @@ export function PlayerPage() {
   const [subLangFilter, setSubLangFilter] = useState<string>(() => loadSettings().preferredSubtitleLang || 'All');
   const [subSearchQuery, setSubSearchQuery] = useState('');
   const [subVttUrl, setSubVttUrl] = useState<string | null>(null);
-  const [subRawText, setSubRawText] = useState<string>('');
   const [subDelay, setSubDelay] = useState<number>(() => loadSettings().subtitleDelaySeconds);
   const [subSize, setSubSize] = useState<number>(() => loadSettings().subtitleFontSize);
   const [externalPlayer, setExternalPlayer] = useState<ExternalPlayerId>(() => loadSettings().preferredExternalPlayer);
   const [allowEmbedPopups, setAllowEmbedPopups] = useState(false);
 
   const [showUpNext, setShowUpNext] = useState(false);
-  const [chromeVisible, setChromeVisible] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsAdapterRef = useRef<HlsJsAdapter | null>(null);
   const extTrackRef = useRef<HTMLTrackElement | null>(null);
+  const chromeHeaderRef = useRef<HTMLDivElement | null>(null);
   const chromeTimerRef = useRef<number | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const subRawTextRef = useRef<{ url: string; rawText: string } | null>(null);
   const shouldEnableExternalRef = useRef(false);
   const resumeSecRef = useRef<number>(navState.initialPositionSec || 0);
+  const durationSecRef = useRef<number>(0);
   const didInitialSeekRef = useRef(false);
   const lastSaveTimeRef = useRef(0);
   const triedUrlsRef = useRef<Set<string>>(new Set());
@@ -144,17 +146,38 @@ export function PlayerPage() {
 
   useEffect(() => {
     resumeSecRef.current = navState.initialPositionSec || 0;
+    durationSecRef.current = 0;
     didInitialSeekRef.current = false;
     setShowUpNext(false);
     if (season) setDrawerSeasonNum(season);
   }, [season, episode, navState.initialPositionSec]);
 
   useEffect(() => {
-    if (movie) return;
-    storage.getLibraryItem(id.startsWith('tt') ? id : '', Number(id) || null, mediaType as MediaType).then((lib) => {
-      if (lib) setMovie(toMovieSummary(lib));
+    if (movie && navState.initialPositionSec !== undefined) return;
+    let active = true;
+    const imdbKey = movie?.imdb_id || (id.startsWith('tt') ? id : '');
+    const tmdbKey = movie?.tmdb_id || (id.startsWith('tt') ? null : Number(id) || null);
+    storage.getLibraryItem(imdbKey, tmdbKey, mediaType as MediaType).then(async (lib) => {
+      if (!active) return;
+      if (!movie && lib) setMovie(toMovieSummary(lib));
+      if (navState.initialPositionSec !== undefined || didInitialSeekRef.current || resumeSecRef.current > 5) return;
+      if (mediaType === 'tv' && season && episode) {
+        const epRec = await storage.getEpisodeProgress(imdbKey || lib?.movie.imdb_id || '', season, episode, tmdbKey);
+        if (!active || !epRec || epRec.isCompleted || epRec.positionMs < 10000) return;
+        resumeSecRef.current = Math.floor(epRec.positionMs / 1000);
+      } else if (lib?.libraryState === 'watching' && lib.activePositionMs >= 10000) {
+        resumeSecRef.current = Math.floor(lib.activePositionMs / 1000);
+      }
+      const el = videoRef.current;
+      if (el && el.duration && Number.isFinite(el.duration) && resumeSecRef.current > 5 && el.duration > resumeSecRef.current) {
+        el.currentTime = resumeSecRef.current;
+        didInitialSeekRef.current = true;
+      }
     });
-  }, [movie, id, mediaType]);
+    return () => {
+      active = false;
+    };
+  }, [movie, id, mediaType, season, episode, navState.initialPositionSec]);
 
   const effectiveImdb = movie?.imdb_id || (id.startsWith('tt') ? id : '');
 
@@ -171,7 +194,9 @@ export function PlayerPage() {
       triedUrlsRef.current.clear();
       setStatusMessage('Searching providers for best stream…');
 
+      streamAbortRef.current?.abort();
       const controller = new AbortController();
+      streamAbortRef.current = controller;
       try {
         const res = await apiClient.fetchStreamsSSE(
           {
@@ -185,6 +210,7 @@ export function PlayerPage() {
           {
             signal: controller.signal,
             onProgress: (p) => {
+              if (streamAbortRef.current !== controller || controller.signal.aborted) return;
               if (p.status === 'searching') setStatusMessage(`Checking ${p.provider}…`);
               else if (p.status === 'resolved' && p.count) {
                 setStatusMessage(`${p.provider} found ${p.count} streams…`);
@@ -193,18 +219,23 @@ export function PlayerPage() {
           },
         );
 
+        if (streamAbortRef.current !== controller || controller.signal.aborted) return;
+
         if (!res.streams.length) {
           setRanked({ topStream: null, playableStreams: [], fallbackStreams: [], externalOnlyStreams: [], failedStreams: [] });
           setActiveStream(null);
           setStreamError('No streams returned for this title.');
-          setLoadingStreams(false);
           return;
         }
 
         const result = await rankStreamsForBrowser(res.streams, {
           runtimeMinutes: movie?.runtime,
-          onProgress: setStatusMessage,
+          signal: controller.signal,
+          onProgress: (msg) => {
+            if (streamAbortRef.current === controller && !controller.signal.aborted) setStatusMessage(msg);
+          },
         });
+        if (streamAbortRef.current !== controller || controller.signal.aborted) return;
         setRanked(result);
 
         if (result.topStream && !navState.openManualPicker) {
@@ -223,10 +254,18 @@ export function PlayerPage() {
           );
         }
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (
+          streamAbortRef.current !== controller ||
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          return;
+        }
         setStreamError(err instanceof Error ? err.message : 'Unable to load streams');
       } finally {
-        setLoadingStreams(false);
+        if (streamAbortRef.current === controller && !controller.signal.aborted) {
+          setLoadingStreams(false);
+        }
       }
     },
     [effectiveImdb, mediaType, season, episode, movie?.original_language, movie?.runtime, navState.openManualPicker],
@@ -247,6 +286,9 @@ export function PlayerPage() {
 
   useEffect(() => {
     resolveAndRank(false);
+    return () => {
+      streamAbortRef.current?.abort();
+    };
   }, [resolveAndRank]);
 
   useEffect(() => {
@@ -289,19 +331,20 @@ export function PlayerPage() {
 
     if (!selectedSub) {
       setSubVttUrl(null);
-      setSubRawText('');
+      subRawTextRef.current = null;
       return;
     }
 
-    fetchSubtitleAsVttUrl(selectedSub.url, subDelay)
+    const cachedRaw = subRawTextRef.current?.url === selectedSub.url ? subRawTextRef.current.rawText : undefined;
+    fetchSubtitleAsVttUrl(selectedSub.url, subDelay, cachedRaw)
       .then(({ blobUrl, rawText }) => {
         if (!active) {
           URL.revokeObjectURL(blobUrl);
           return;
         }
+        subRawTextRef.current = { url: selectedSub.url, rawText };
         createdUrl = blobUrl;
         setSubVttUrl(blobUrl);
-        setSubRawText(rawText);
       })
       .catch(() => {
         if (active) setSubVttUrl(null);
@@ -311,25 +354,7 @@ export function PlayerPage() {
       active = false;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [selectedSub]);
-
-  useEffect(() => {
-    if (!selectedSub || !subRawText) return;
-    let active = true;
-    let createdUrl: string | null = null;
-    fetchSubtitleAsVttUrl(selectedSub.url, subDelay, subRawText).then(({ blobUrl }) => {
-      if (!active) {
-        URL.revokeObjectURL(blobUrl);
-        return;
-      }
-      createdUrl = blobUrl;
-      setSubVttUrl(blobUrl);
-    });
-    return () => {
-      active = false;
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
-    };
-  }, [subDelay, selectedSub, subRawText]);
+  }, [selectedSub, subDelay]);
 
   const ensureMediaOnce = useCallback(async (): Promise<string | null> => {
     if (!movie) return null;
@@ -347,10 +372,16 @@ export function PlayerPage() {
 
   const persistProgress = useCallback(
     async (completed = false) => {
+      if (!movie) return;
       const el = videoRef.current;
-      if (!movie || !el || !el.duration || Number.isNaN(el.duration)) return;
-      const posMs = Math.round(el.currentTime * 1000);
-      const durMs = Math.round(el.duration * 1000);
+      const durSec = el && el.duration && Number.isFinite(el.duration) ? el.duration : durationSecRef.current;
+      if (!durSec || Number.isNaN(durSec)) return;
+      const rawPosSec =
+        el && Number.isFinite(el.currentTime) && (didInitialSeekRef.current || resumeSecRef.current <= 5)
+          ? el.currentTime
+          : resumeSecRef.current;
+      const posMs = Math.round(rawPosSec * 1000);
+      const durMs = Math.round(durSec * 1000);
       if (posMs < 5000 && !completed) return;
 
       const mediaKey = await ensureMediaOnce();
@@ -364,7 +395,12 @@ export function PlayerPage() {
   );
 
   useEffect(() => {
+    const onPageHide = () => {
+      persistProgress(false);
+    };
+    window.addEventListener('pagehide', onPageHide);
     return () => {
+      window.removeEventListener('pagehide', onPageHide);
       persistProgress(false);
     };
   }, [persistProgress]);
@@ -526,20 +562,31 @@ export function PlayerPage() {
     setSelectedSub(track);
   }
 
-  function handleLoadedMetadata() {
+  function tryApplyInitialSeek() {
     const el = videoRef.current;
-    if (!el) return;
-    if (!didInitialSeekRef.current && resumeSecRef.current > 5 && el.duration > resumeSecRef.current) {
+    if (!el || didInitialSeekRef.current) return;
+    if (el.duration && Number.isFinite(el.duration)) durationSecRef.current = el.duration;
+    if (resumeSecRef.current > 5 && el.duration && Number.isFinite(el.duration) && el.duration > resumeSecRef.current) {
       el.currentTime = resumeSecRef.current;
       didInitialSeekRef.current = true;
     }
+  }
+
+  function handleLoadedMetadata() {
+    tryApplyInitialSeek();
     syncTextTracks();
     ensureMediaOnce().catch(() => {});
   }
 
   function handleTimeUpdate() {
     const el = videoRef.current;
-    if (!el || !el.duration) return;
+    if (!el || !el.duration || !Number.isFinite(el.duration)) return;
+    durationSecRef.current = el.duration;
+    if (!didInitialSeekRef.current && resumeSecRef.current > 5) {
+      tryApplyInitialSeek();
+      return;
+    }
+    if (el.seeking) return;
     resumeSecRef.current = el.currentTime;
     const ratio = el.currentTime / el.duration;
     if (mediaType === 'tv' && ratio >= 0.9 && !showUpNext) setShowUpNext(true);
@@ -673,18 +720,22 @@ export function PlayerPage() {
 
   const canAutoHideHeader = Boolean(activeStream && activeStream.kind !== 'embed' && !loadingStreams && panel === 'none');
 
+  const setHeaderHidden = useCallback((hidden: boolean) => {
+    chromeHeaderRef.current?.setAttribute('data-hidden', hidden ? 'true' : 'false');
+  }, []);
+
   const revealChrome = useCallback(() => {
-    setChromeVisible(true);
+    setHeaderHidden(false);
     if (chromeTimerRef.current !== null) {
       window.clearTimeout(chromeTimerRef.current);
       chromeTimerRef.current = null;
     }
     if (!canAutoHideHeader) return;
     chromeTimerRef.current = window.setTimeout(() => {
-      setChromeVisible(false);
+      setHeaderHidden(true);
       chromeTimerRef.current = null;
     }, 3500);
-  }, [canAutoHideHeader]);
+  }, [canAutoHideHeader, setHeaderHidden]);
 
   useEffect(() => {
     if (!canAutoHideHeader) {
@@ -692,7 +743,7 @@ export function PlayerPage() {
         window.clearTimeout(chromeTimerRef.current);
         chromeTimerRef.current = null;
       }
-      setChromeVisible(true);
+      setHeaderHidden(false);
       return;
     }
     revealChrome();
@@ -702,7 +753,7 @@ export function PlayerPage() {
         chromeTimerRef.current = null;
       }
     };
-  }, [canAutoHideHeader, activeStream?.url, revealChrome]);
+  }, [canAutoHideHeader, activeStream?.url, revealChrome, setHeaderHidden]);
 
   return (
     <div
@@ -711,15 +762,22 @@ export function PlayerPage() {
       className="fixed inset-0 h-dvh z-50 bg-[#07080B] text-white flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
       style={{ '--ezmv-sub-size': `${subSize}px` } as CSSProperties}
     >
-      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div
+        ref={chromeHeaderRef}
+        data-autohide={canAutoHideHeader ? 'true' : 'false'}
+        data-hidden="false"
+        className="player-chrome relative flex-1 min-h-0 flex flex-col overflow-hidden"
+      >
       <header
-        data-hidden={!chromeVisible}
         className={`${canAutoHideHeader ? 'player-header-auto' : ''} min-h-[52px] sm:h-14 [@media(max-height:500px)]:h-11 px-3 sm:px-6 bg-[#0E1015]/95 border-b border-[#1C1D24] flex items-center justify-between gap-2 sm:gap-4 shrink-0 transition-[opacity,transform] duration-200`}
       >
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
-            onClick={() => navigate(-1)}
+            onClick={() => {
+              void persistProgress(false);
+              navigate(-1);
+            }}
             aria-label="Exit player"
             className="flex h-10 w-10 [@media(max-height:480px)]:h-9 [@media(max-height:480px)]:w-9 shrink-0 items-center justify-center rounded-xl bg-[#131418] border border-[#252730] text-[#E0E0E6] hover:bg-[#1C1D24] hover:text-white active:scale-[0.95] cursor-pointer"
           >
@@ -801,12 +859,12 @@ export function PlayerPage() {
       </header>
 
       <div className="relative flex-1 min-h-0 overflow-hidden flex items-center justify-center bg-black">
-        {canAutoHideHeader && !chromeVisible && (
+        {canAutoHideHeader && (
           <button
             type="button"
             aria-label="Show player controls"
             onClick={revealChrome}
-            className="absolute top-0 inset-x-0 h-12 z-20 bg-transparent cursor-pointer"
+            className="player-reveal-hit md:hidden [@media(max-height:500px)]:block absolute top-0 inset-x-0 h-12 z-20 bg-transparent cursor-pointer"
           />
         )}
         {loadingStreams ? (
@@ -840,7 +898,10 @@ export function PlayerPage() {
                       playsInline
                       preload="auto"
                       onLoadedMetadata={handleLoadedMetadata}
+                      onDurationChange={tryApplyInitialSeek}
+                      onCanPlay={tryApplyInitialSeek}
                       onTimeUpdate={handleTimeUpdate}
+                      onPause={() => persistProgress(false)}
                       onEnded={() => persistProgress(true)}
                       onError={handlePlaybackError}
                     >
@@ -866,7 +927,10 @@ export function PlayerPage() {
                       playsInline
                       preload="auto"
                       onLoadedMetadata={handleLoadedMetadata}
+                      onDurationChange={tryApplyInitialSeek}
+                      onCanPlay={tryApplyInitialSeek}
                       onTimeUpdate={handleTimeUpdate}
+                      onPause={() => persistProgress(false)}
                       onEnded={() => persistProgress(true)}
                       onError={handlePlaybackError}
                     >

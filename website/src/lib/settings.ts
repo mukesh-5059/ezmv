@@ -27,12 +27,20 @@ function normalizeSubtitleFontSize(val: unknown): number {
   return DEFAULT_SUBTITLE_FONT_SIZE;
 }
 
+let cachedSettings: AppSettings | null = null;
+let cachedRawSettings: string | null = null;
+
 export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) {
+      cachedRawSettings = null;
+      cachedSettings = DEFAULT_SETTINGS;
+      return DEFAULT_SETTINGS;
+    }
+    if (cachedSettings && cachedRawSettings === raw) return cachedSettings;
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return {
+    const normalized: AppSettings = {
       apiBaseUrl: normalizeBaseUrl(parsed.apiBaseUrl) || DEFAULT_API_BASE_URL,
       activeDashboard: isDashboardId(parsed.activeDashboard) ? parsed.activeDashboard : 'tamil',
       preferredQuality: parsed.preferredQuality || 'Auto',
@@ -42,8 +50,11 @@ export function loadSettings(): AppSettings {
       subtitleFontSize: normalizeSubtitleFontSize(parsed.subtitleFontSize),
       subtitleDelaySeconds: typeof parsed.subtitleDelaySeconds === 'number' ? parsed.subtitleDelaySeconds : 0,
     };
+    cachedRawSettings = raw;
+    cachedSettings = normalized;
+    return normalized;
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return DEFAULT_SETTINGS;
   }
 }
 
@@ -53,7 +64,10 @@ export function saveSettings(next: Partial<AppSettings>): AppSettings {
     ...next,
   };
   merged.apiBaseUrl = normalizeBaseUrl(merged.apiBaseUrl) || DEFAULT_API_BASE_URL;
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+  const raw = JSON.stringify(merged);
+  localStorage.setItem(SETTINGS_KEY, raw);
+  cachedRawSettings = raw;
+  cachedSettings = merged;
   return merged;
 }
 

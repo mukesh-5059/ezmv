@@ -144,26 +144,8 @@ const MIGRATIONS: Record<number, (tx: UpgradeTx) => Promise<void>> = {
   },
 };
 
-function peekExistingDbVersion(): Promise<number> {
-  return new Promise((resolve) => {
-    if (typeof indexedDB === 'undefined') return resolve(0);
-    const req = indexedDB.open(DB_NAME);
-    let createdBlank = false;
-    req.onupgradeneeded = () => {
-      createdBlank = true;
-      req.transaction?.abort();
-    };
-    req.onsuccess = () => {
-      const version = req.result.version;
-      req.result.close();
-      resolve(createdBlank ? 0 : version);
-    };
-    req.onerror = () => resolve(0);
-    req.onblocked = () => resolve(0);
-  });
-}
-
 let dbPromise: Promise<IDBPDatabase<EzMvDbSchema>> | null = null;
+let migrationNotifier: ((info: MigrationProgress) => void) | undefined;
 
 export function getDb(): Promise<IDBPDatabase<EzMvDbSchema>> {
   if (!dbPromise) {
@@ -171,6 +153,9 @@ export function getDb(): Promise<IDBPDatabase<EzMvDbSchema>> {
       async upgrade(db, oldVersion, _newVersion, tx) {
         ensureBaseStores(db);
         if (oldVersion > 0) {
+          if (oldVersion < DB_VERSION) {
+            migrationNotifier?.({ fromVersion: oldVersion, toVersion: DB_VERSION, error: null });
+          }
           for (let v = oldVersion + 1; v <= DB_VERSION; v++) {
             const step = MIGRATIONS[v];
             if (step) await step(tx);
@@ -185,22 +170,13 @@ export function getDb(): Promise<IDBPDatabase<EzMvDbSchema>> {
 export async function initializeDatabase(
   onMigrationStart?: (info: MigrationProgress) => void,
 ): Promise<void> {
-  const existingVersion = await peekExistingDbVersion();
-  const needsUpgrade = existingVersion > 0 && existingVersion < DB_VERSION;
-
-  if (needsUpgrade && onMigrationStart) {
-    onMigrationStart({ fromVersion: existingVersion, toVersion: DB_VERSION, error: null });
-  }
-
+  migrationNotifier = onMigrationStart;
   try {
-    const dbOpen = getDb();
-    if (needsUpgrade) {
-      await Promise.all([dbOpen, new Promise((r) => setTimeout(r, 650))]);
-    } else {
-      await dbOpen;
-    }
+    await getDb();
   } catch (err) {
     dbPromise = null;
     throw err;
+  } finally {
+    migrationNotifier = undefined;
   }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -67,7 +67,7 @@ export function DetailsPage() {
   const isTv = mediaType === 'tv';
 
   const refreshLocalState = useCallback(
-    async (target: MovieSummary | null) => {
+    async (target: MovieSummary | null): Promise<MediaLibraryItem | undefined> => {
       const imdbId = target?.imdb_id || '';
       const [inWl, libItem, epMap] = await Promise.all([
         storage.isWatchlisted(imdbId, tmdbId, mediaType as MediaType),
@@ -78,6 +78,7 @@ export function DetailsPage() {
       setLibraryItem(libItem);
       setEpisodeProgress(epMap);
       if (!target && libItem) setMovie(toMovieSummary(libItem));
+      return libItem;
     },
     [tmdbId, mediaType, isTv],
   );
@@ -92,8 +93,10 @@ export function DetailsPage() {
         const season = await apiClient.getTvSeason(tmdbId, seasonNum);
         setLoadedSeason(season);
         if (baseMovie) {
-          await storage.syncSeriesMetadata(baseMovie, { loadedSeason: season });
-          await refreshLocalState(baseMovie);
+          storage
+            .syncSeriesMetadata(baseMovie, { loadedSeason: season })
+            .then(() => refreshLocalState(baseMovie))
+            .catch(() => {});
         }
       } finally {
         setLoadingSeason(false);
@@ -111,30 +114,34 @@ export function DetailsPage() {
       setEpisodeChunkIdx(0);
       window.scrollTo(0, 0);
       let currentMovie = stateMovie || getCachedMovieSummary(mediaType as MediaType, tmdbIdParam);
-      if (!currentMovie) {
-        const lib = await storage.getLibraryItem('', tmdbId, mediaType as MediaType);
-        if (lib) currentMovie = toMovieSummary(lib);
-      }
       if (currentMovie && active) {
         cacheMovieSummary(currentMovie);
         setMovie(currentMovie);
       }
 
       try {
-        const extra = await apiClient.getMovieDetails(mediaType as MediaType, tmdbId);
+        const [extra, lib] = await Promise.all([
+          apiClient.getMovieDetails(mediaType as MediaType, tmdbId),
+          refreshLocalState(currentMovie),
+        ]);
         if (!active) return;
+        if (!currentMovie && lib) {
+          currentMovie = toMovieSummary(lib);
+          cacheMovieSummary(currentMovie);
+          setMovie(currentMovie);
+        }
         setDetails(extra);
         if (currentMovie && isTv) {
-          await storage.syncSeriesMetadata(currentMovie, {
-            seasons: extra.seasons,
-            seriesStatus: extra.status,
-            isOngoing: extra.is_ongoing,
-          });
+          storage
+            .syncSeriesMetadata(currentMovie, {
+              seasons: extra.seasons,
+              seriesStatus: extra.status,
+              isOngoing: extra.is_ongoing,
+            })
+            .catch(() => {});
         }
-        await refreshLocalState(currentMovie);
 
         if (isTv && extra.seasons?.length) {
-          const lib = await storage.getLibraryItem(currentMovie?.imdb_id || '', tmdbId, 'tv');
           const preferredSeason =
             lib?.libraryState === 'watching' && lib.activeSeason
               ? lib.activeSeason
@@ -159,32 +166,42 @@ export function DetailsPage() {
     return { season: first?.season_number || 1, episode: 1 };
   }
 
-  async function launchPlayer(opts?: { season?: number; episode?: number }) {
-    if (!movie) return;
-    cacheMovieSummary(movie);
-    let initialPositionSec = 0;
+  const launchPlayer = useCallback(
+    async (opts?: { season?: number; episode?: number }) => {
+      if (!movie) return;
+      cacheMovieSummary(movie);
+      let initialPositionSec = 0;
 
-    if (isTv && opts?.season && opts?.episode) {
-      const epRec = await storage.getEpisodeProgress(movie.imdb_id, opts.season, opts.episode, movie.tmdb_id);
-      if (epRec && !epRec.isCompleted && epRec.positionMs >= 10000) {
-        initialPositionSec = Math.floor(epRec.positionMs / 1000);
+      if (isTv && opts?.season && opts?.episode) {
+        const epRec = await storage.getEpisodeProgress(movie.imdb_id, opts.season, opts.episode, movie.tmdb_id);
+        if (epRec && !epRec.isCompleted && epRec.positionMs >= 10000) {
+          initialPositionSec = Math.floor(epRec.positionMs / 1000);
+        }
+      } else if (!isTv && libraryItem?.libraryState === 'watching' && libraryItem.activePositionMs >= 10000) {
+        initialPositionSec = Math.floor(libraryItem.activePositionMs / 1000);
       }
-    } else if (!isTv && libraryItem?.libraryState === 'watching' && libraryItem.activePositionMs >= 10000) {
-      initialPositionSec = Math.floor(libraryItem.activePositionMs / 1000);
-    }
 
-    navigate(`/play/${mediaType}/${movie.imdb_id || movie.tmdb_id}`, {
-      state: {
-        movie,
-        season: opts?.season,
-        episode: opts?.episode,
-        initialPositionSec,
-        seasons: details?.seasons,
-        seriesStatus: details?.status,
-        isOngoing: details?.is_ongoing,
-      },
-    });
-  }
+      navigate(`/play/${mediaType}/${movie.imdb_id || movie.tmdb_id}`, {
+        state: {
+          movie,
+          season: opts?.season,
+          episode: opts?.episode,
+          initialPositionSec,
+          seasons: details?.seasons,
+          seriesStatus: details?.status,
+          isOngoing: details?.is_ongoing,
+        },
+      });
+    },
+    [movie, isTv, libraryItem, mediaType, details, navigate],
+  );
+
+  const launchEpisode = useCallback(
+    (seasonNum: number, epNum: number) => {
+      void launchPlayer({ season: seasonNum, episode: epNum });
+    },
+    [launchPlayer],
+  );
 
   async function handleToggleWatchlist() {
     if (!movie) return;
@@ -207,36 +224,33 @@ export function DetailsPage() {
     await refreshLocalState(movie);
   }
 
-  async function handleToggleEpisodeWatched(ep: TvEpisodeSummary) {
-    if (!movie) return;
-    const key = `${selectedSeasonNum}:${ep.episode_number}`;
-    const currentlyWatched = Boolean(episodeProgress[key]?.isCompleted);
-    await storage.setEpisodeWatched(movie, {
-      season: selectedSeasonNum,
-      episode: ep.episode_number,
-      watched: !currentlyWatched,
-      seasons: details?.seasons,
-      seriesStatus: details?.status,
-      isOngoing: details?.is_ongoing,
-      durationMs: ep.runtime ? ep.runtime * 60000 : undefined,
-    });
-    await refreshLocalState(movie);
-  }
+  const handleToggleEpisodeWatched = useCallback(
+    async (ep: TvEpisodeSummary, watched: boolean) => {
+      if (!movie) return;
+      await storage.setEpisodeWatched(movie, {
+        season: selectedSeasonNum,
+        episode: ep.episode_number,
+        watched: !watched,
+        seasons: details?.seasons,
+        seriesStatus: details?.status,
+        isOngoing: details?.is_ongoing,
+        durationMs: ep.runtime ? ep.runtime * 60000 : undefined,
+      });
+      await refreshLocalState(movie);
+    },
+    [movie, selectedSeasonNum, details, refreshLocalState],
+  );
 
-  async function handleToggleSeasonWatched() {
-    if (!movie || !loadedSeason) return;
-    const released = loadedSeason.episodes.filter((e) => e.is_released);
-    if (!released.length) return;
-    const allWatched = released.every((e) => episodeProgress[`${loadedSeason.season_number}:${e.episode_number}`]?.isCompleted);
-    await storage.setSeasonWatched(movie, {
-      season: loadedSeason,
-      watched: !allWatched,
-      seasons: details?.seasons,
-      seriesStatus: details?.status,
-      isOngoing: details?.is_ongoing,
-    });
-    await refreshLocalState(movie);
-  }
+  const CHUNK_SIZE = 24;
+  const episodeChunks = useMemo(() => {
+    const eps = loadedSeason?.episodes || [];
+    if (eps.length <= CHUNK_SIZE) return [eps];
+    const chunks: TvEpisodeSummary[][] = [];
+    for (let i = 0; i < eps.length; i += CHUNK_SIZE) {
+      chunks.push(eps.slice(i, i + CHUNK_SIZE));
+    }
+    return chunks;
+  }, [loadedSeason]);
 
   function primaryPlayLabel(): string {
     if (!isTv) {
@@ -287,16 +301,20 @@ export function DetailsPage() {
     seasonReleased.length > 0 &&
     seasonReleased.every((e) => episodeProgress[`${loadedSeason?.season_number}:${e.episode_number}`]?.isCompleted);
 
-  const CHUNK_SIZE = 24;
-  const episodeChunks = useMemo(() => {
-    const eps = loadedSeason?.episodes || [];
-    if (eps.length <= CHUNK_SIZE) return [eps];
-    const chunks: TvEpisodeSummary[][] = [];
-    for (let i = 0; i < eps.length; i += CHUNK_SIZE) {
-      chunks.push(eps.slice(i, i + CHUNK_SIZE));
-    }
-    return chunks;
-  }, [loadedSeason]);
+  async function handleToggleSeasonWatched() {
+    if (!movie || !loadedSeason) return;
+    const released = loadedSeason.episodes.filter((e) => e.is_released);
+    if (!released.length) return;
+    const allWatched = released.every((e) => episodeProgress[`${loadedSeason.season_number}:${e.episode_number}`]?.isCompleted);
+    await storage.setSeasonWatched(movie, {
+      season: loadedSeason,
+      watched: !allWatched,
+      seasons: details?.seasons,
+      seriesStatus: details?.status,
+      isOngoing: details?.is_ongoing,
+    });
+    await refreshLocalState(movie);
+  }
 
   const visibleEpisodes = episodeChunks[episodeChunkIdx] || episodeChunks[0] || [];
   const castMembers = details?.cast || [];
@@ -692,86 +710,16 @@ export function DetailsPage() {
                   const prog = episodeProgress[`${selectedSeasonNum}:${ep.episode_number}`];
                   const watched = Boolean(prog?.isCompleted);
                   const ratio = !watched && prog && prog.durationMs > 0 ? prog.positionMs / prog.durationMs : 0;
-
                   return (
-                    <div
+                    <EpisodeRow
                       key={ep.episode_number}
-                      className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-xl bg-[#131418] border border-[#1C1D24] p-2.5 sm:p-3 hover:border-[#30323E] transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-                        <button
-                          type="button"
-                          disabled={!ep.is_released}
-                          onClick={() => launchPlayer({ season: selectedSeasonNum, episode: ep.episode_number })}
-                          className="relative h-16 w-28 sm:h-20 sm:w-36 shrink-0 overflow-hidden rounded-lg bg-[#0E1015] disabled:opacity-45 cursor-pointer group"
-                        >
-                          {ep.still_path ? (
-                            <img src={ep.still_path} alt={ep.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
-                          ) : (
-                            <div className="h-full w-full flex items-center justify-center text-xs text-[#6E717E]">
-                              E{ep.episode_number}
-                            </div>
-                          )}
-                          {ep.is_released && (
-                            <div className="absolute inset-0 bg-black/35 flex items-center justify-center touch-overlay">
-                              <Play className="h-5 w-5 sm:h-6 sm:w-6 text-white fill-white" />
-                            </div>
-                          )}
-                          {ratio > 0 && (
-                            <div className="absolute inset-x-0 bottom-0 h-1 bg-[#252730]">
-                              <div className="h-full bg-[#E50914]" style={{ width: `${Math.round(ratio * 100)}%` }} />
-                            </div>
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={!ep.is_released}
-                          onClick={() => launchPlayer({ season: selectedSeasonNum, episode: ep.episode_number })}
-                          className="min-w-0 flex-1 text-left cursor-pointer disabled:cursor-default"
-                        >
-                          <div className="flex items-start sm:items-center gap-1.5 sm:gap-2">
-                            <span className="text-xs font-bold text-[#9E9EA7] tabular-nums shrink-0 mt-0.5 sm:mt-0">
-                              E{ep.episode_number}
-                            </span>
-                            <span className="line-clamp-2 sm:truncate text-[13px] sm:text-sm font-semibold text-white leading-snug">
-                              {ep.name || `Episode ${ep.episode_number}`}
-                            </span>
-                          </div>
-                          <div className="mt-1 flex items-center gap-2 text-xs text-[#9E9EA7] tabular-nums">
-                            {ep.runtime ? <span>{ep.runtime}m</span> : null}
-                            {!ep.is_released && (
-                              <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[11px] text-amber-400">
-                                Unreleased {ep.air_date || ''}
-                              </span>
-                            )}
-                          </div>
-                          {ep.overview && (
-                            <p className="hidden sm:line-clamp-2 mt-1 text-xs text-[#9E9EA7]">{ep.overview}</p>
-                          )}
-                        </button>
-
-                        {ep.is_released && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleEpisodeWatched(ep)}
-                            title={watched ? 'Mark unwatched' : 'Mark watched'}
-                            aria-label={watched ? `Unmark episode ${ep.episode_number}` : `Mark episode ${ep.episode_number} watched`}
-                            className={`flex h-10 w-10 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg border transition-colors active:scale-[0.95] cursor-pointer ${
-                              watched
-                                ? 'bg-[#E50914]/15 border-[#E50914] text-[#E50914]'
-                                : 'bg-[#1C1D24] border-[#252730] text-[#9E9EA7] hover:text-white'
-                            }`}
-                          >
-                            <Check className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-
-                      {ep.overview && (
-                        <p className="sm:hidden text-xs text-[#9E9EA7] line-clamp-2 leading-relaxed">{ep.overview}</p>
-                      )}
-                    </div>
+                      ep={ep}
+                      seasonNumber={selectedSeasonNum}
+                      watched={watched}
+                      ratio={ratio}
+                      onPlay={launchEpisode}
+                      onToggleWatched={handleToggleEpisodeWatched}
+                    />
                   );
                 })}
               </div>
@@ -785,3 +733,107 @@ export function DetailsPage() {
     </div>
   );
 }
+
+interface EpisodeRowProps {
+  ep: TvEpisodeSummary;
+  seasonNumber: number;
+  watched: boolean;
+  ratio: number;
+  onPlay: (seasonNumber: number, episodeNumber: number) => void;
+  onToggleWatched: (ep: TvEpisodeSummary, watched: boolean) => void;
+}
+
+const EpisodeRow = memo(function EpisodeRow({
+  ep,
+  seasonNumber,
+  watched,
+  ratio,
+  onPlay,
+  onToggleWatched,
+}: EpisodeRowProps) {
+  return (
+    <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-xl bg-[#131418] border border-[#1C1D24] p-2.5 sm:p-3 hover:border-[#30323E] transition-colors">
+      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+        <button
+          type="button"
+          disabled={!ep.is_released}
+          onClick={() => onPlay(seasonNumber, ep.episode_number)}
+          className="relative h-16 w-28 sm:h-20 sm:w-36 shrink-0 overflow-hidden rounded-lg bg-[#0E1015] disabled:opacity-45 cursor-pointer group"
+        >
+          {ep.still_path ? (
+            <img
+              src={ep.still_path}
+              alt={ep.name}
+              width={300}
+              height={169}
+              loading="lazy"
+              decoding="async"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="h-full w-full flex items-center justify-center text-xs text-[#6E717E]">
+              E{ep.episode_number}
+            </div>
+          )}
+          {ep.is_released && (
+            <div className="absolute inset-0 bg-black/35 flex items-center justify-center touch-overlay">
+              <Play className="h-5 w-5 sm:h-6 sm:w-6 text-white fill-white" />
+            </div>
+          )}
+          {ratio > 0 && (
+            <div className="absolute inset-x-0 bottom-0 h-1 bg-[#252730]">
+              <div className="h-full bg-[#E50914]" style={{ width: `${Math.round(ratio * 100)}%` }} />
+            </div>
+          )}
+        </button>
+
+        <button
+          type="button"
+          disabled={!ep.is_released}
+          onClick={() => onPlay(seasonNumber, ep.episode_number)}
+          className="min-w-0 flex-1 text-left cursor-pointer disabled:cursor-default"
+        >
+          <div className="flex items-start sm:items-center gap-1.5 sm:gap-2">
+            <span className="text-xs font-bold text-[#9E9EA7] tabular-nums shrink-0 mt-0.5 sm:mt-0">
+              E{ep.episode_number}
+            </span>
+            <span className="line-clamp-2 sm:truncate text-[13px] sm:text-sm font-semibold text-white leading-snug">
+              {ep.name || `Episode ${ep.episode_number}`}
+            </span>
+          </div>
+          <div className="mt-1 flex items-center gap-2 text-xs text-[#9E9EA7] tabular-nums">
+            {ep.runtime ? <span>{ep.runtime}m</span> : null}
+            {!ep.is_released && (
+              <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[11px] text-amber-400">
+                Unreleased {ep.air_date || ''}
+              </span>
+            )}
+          </div>
+          {ep.overview && (
+            <p className="hidden sm:line-clamp-2 mt-1 text-xs text-[#9E9EA7]">{ep.overview}</p>
+          )}
+        </button>
+
+        {ep.is_released && (
+          <button
+            type="button"
+            onClick={() => onToggleWatched(ep, watched)}
+            title={watched ? 'Mark unwatched' : 'Mark watched'}
+            aria-label={watched ? `Unmark episode ${ep.episode_number}` : `Mark episode ${ep.episode_number} watched`}
+            className={`flex h-10 w-10 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg border transition-colors active:scale-[0.95] cursor-pointer ${
+              watched
+                ? 'bg-[#E50914]/15 border-[#E50914] text-[#E50914]'
+                : 'bg-[#1C1D24] border-[#252730] text-[#9E9EA7] hover:text-white'
+            }`}
+          >
+            <Check className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      {ep.overview && (
+        <p className="sm:hidden text-xs text-[#9E9EA7] line-clamp-2 leading-relaxed">{ep.overview}</p>
+      )}
+    </div>
+  );
+});

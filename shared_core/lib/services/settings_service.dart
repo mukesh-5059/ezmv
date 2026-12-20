@@ -283,6 +283,7 @@ class AppSettingsService {
     for (final k in keys) {
       await prefs.remove(k);
     }
+    await StorageService.instance.clearAllStreamCache();
   }
 
   Future<void> clearWatchHistory() async {

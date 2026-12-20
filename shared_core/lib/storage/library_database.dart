@@ -8,7 +8,7 @@ import '../models/trakt_list_summary.dart';
 
 class LibraryDatabase {
   static const String dbFileName = 'ezmv_library.db';
-  static const int dbVersion = 2;
+  static const int dbVersion = 3;
   static const String _migratedFlagKey = 'sqlite_library_migrated_v1';
 
   Database? _db;
@@ -33,6 +33,29 @@ class LibraryDatabase {
       return '${mediaKey}_s${season}_e$episode';
     }
     return mediaKey;
+  }
+
+  static String buildStreamCacheKey(
+    String mediaType,
+    String imdbId, {
+    int? tmdbId,
+    int? season,
+    int? episode,
+  }) {
+    return buildSubtitlePrefKey(mediaType, imdbId, tmdbId, season: season, episode: episode);
+  }
+
+  Future<void> _createStreamCacheTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS stream_cache (
+        cache_key TEXT PRIMARY KEY,
+        streams_json TEXT NOT NULL,
+        current_batch INTEGER NOT NULL DEFAULT 1,
+        total_batches INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      )
+    ''');
   }
 
   Future<void> _createSubtitlePreferencesTable(Database db) async {
@@ -148,9 +171,11 @@ class LibraryDatabase {
         ''');
 
         await _createSubtitlePreferencesTable(db);
+        await _createStreamCacheTable(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createSubtitlePreferencesTable(db);
+        if (oldVersion < 3) await _createStreamCacheTable(db);
       },
     );
 

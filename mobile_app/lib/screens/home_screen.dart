@@ -39,21 +39,12 @@ class HomeScreenState extends State<HomeScreen> {
   Set<String> _watchedKeys = {};
   List<ActorSummary> _actors = [];
   final Set<String> _loadingLaneIds = {};
-  int _activeBillboardIndex = 0;
-  bool _heroWatchlisted = false;
-  Timer? _heroTimer;
 
   @override
   void initState() {
     super.initState();
     _loadDashboardsMeta();
     _loadDashboardData();
-  }
-
-  @override
-  void dispose() {
-    _heroTimer?.cancel();
-    super.dispose();
   }
 
   void refreshLibraryState() {
@@ -69,19 +60,10 @@ class HomeScreenState extends State<HomeScreen> {
         watched.add('${h.mediaType}:${h.tmdbId ?? h.imdbId}');
       }
     }
-    final heroPool = _heroPool;
-    bool heroWl = false;
-    if (heroPool.isNotEmpty) {
-      final active = heroPool[_activeBillboardIndex % heroPool.length];
-      if (active.imdbId.isNotEmpty) {
-        heroWl = await StorageService.instance.isWatchlisted(active.imdbId);
-      }
-    }
     if (mounted) {
       setState(() {
         _continueWatching = cw;
         _watchedKeys = watched;
-        _heroWatchlisted = heroWl;
       });
     }
     widget.onLibraryChanged?.call();
@@ -92,27 +74,6 @@ class HomeScreenState extends State<HomeScreen> {
     if (_dashboard!.billboard.isNotEmpty) return _dashboard!.billboard.take(6).toList();
     final firstLane = _dashboard!.lanes.isNotEmpty ? _dashboard!.lanes.first.items : <MovieSummary>[];
     return firstLane.where((m) => m.backdropPath.isNotEmpty).take(6).toList();
-  }
-
-  void _restartHeroTimer() {
-    _heroTimer?.cancel();
-    final pool = _heroPool;
-    if (pool.length <= 1) return;
-    _heroTimer = Timer.periodic(const Duration(seconds: 9), (_) {
-      if (!mounted) return;
-      _stepHero(1, restartTimer: false);
-    });
-  }
-
-  Future<void> _stepHero(int delta, {bool restartTimer = true}) async {
-    final pool = _heroPool;
-    if (pool.length <= 1) return;
-    final nextIdx = (_activeBillboardIndex + delta + pool.length) % pool.length;
-    setState(() => _activeBillboardIndex = nextIdx);
-    if (restartTimer) _restartHeroTimer();
-    final active = pool[nextIdx];
-    final wl = active.imdbId.isNotEmpty ? await StorageService.instance.isWatchlisted(active.imdbId) : false;
-    if (mounted) setState(() => _heroWatchlisted = wl);
   }
 
   Future<void> _loadDashboardsMeta() async {
@@ -138,10 +99,8 @@ class HomeScreenState extends State<HomeScreen> {
         _dashboard = dashboard;
         _actors = actors;
         _isLoading = false;
-        _activeBillboardIndex = 0;
       });
       await _refreshLocalLibrary();
-      _restartHeroTimer();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -216,20 +175,6 @@ class HomeScreenState extends State<HomeScreen> {
       ),
     );
     _refreshLocalLibrary();
-  }
-
-  Future<void> _toggleHeroWatchlist(MovieSummary hero) async {
-    final next = await StorageService.instance.toggleWatchlist(hero);
-    if (mounted) {
-      setState(() => _heroWatchlisted = next);
-      widget.onLibraryChanged?.call();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(next ? 'Added to Watchlist' : 'Removed from Watchlist'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
-    }
   }
 
   void _openDetails(MovieSummary movie) {
@@ -348,283 +293,17 @@ class HomeScreenState extends State<HomeScreen> {
 
   Widget _buildHero(List<MovieSummary> pool, bool isTablet) {
     if (pool.isEmpty) return const SizedBox.shrink();
-    final idx = _activeBillboardIndex % pool.length;
-    final movie = pool[idx];
-    final heroH = isTablet ? 440.0 : 258.0;
-
-    return GestureDetector(
-      onHorizontalDragEnd: (details) {
-        final v = details.primaryVelocity ?? 0;
-        if (v.abs() < 180) return;
-        _stepHero(v < 0 ? 1 : -1);
-      },
-      child: SizedBox(
-        height: heroH,
-        child: Container(
-          decoration: BoxDecoration(
-            color: MobileTheme.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: MobileTheme.surfaceElevatedHover),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(15),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (movie.backdropUrl.isNotEmpty)
-                  Image.network(
-                    movie.backdropUrl,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(color: MobileTheme.surface),
-                  )
-                else
-                  Container(color: MobileTheme.surface),
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.bottomCenter,
-                      end: Alignment.topCenter,
-                      colors: [
-                        MobileTheme.background,
-                        MobileTheme.background.withValues(alpha: 0.7),
-                        MobileTheme.background.withValues(alpha: 0.18),
-                      ],
-                    ),
-                  ),
-                ),
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.centerLeft,
-                      end: Alignment.centerRight,
-                      colors: [
-                        MobileTheme.background.withValues(alpha: 0.88),
-                        MobileTheme.background.withValues(alpha: 0.36),
-                        Colors.transparent,
-                      ],
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: EdgeInsets.all(isTablet ? 28 : 16),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        movie.title,
-                        maxLines: isTablet ? 2 : 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: isTablet ? 34 : 21,
-                          fontWeight: FontWeight.w800,
-                          height: 1.08,
-                          letterSpacing: -0.4,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (movie.ratingScore > 0)
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.star_rounded, color: MobileTheme.accent, size: 15),
-                                const SizedBox(width: 4),
-                                Text(
-                                  movie.formattedRating,
-                                  style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
-                                ),
-                              ],
-                            ),
-                          if (movie.year.isNotEmpty)
-                            Text(movie.year, style: const TextStyle(color: MobileTheme.textBody, fontSize: 12.5)),
-                          Text(
-                            movie.isTv ? 'Series' : 'Movie',
-                            style: const TextStyle(color: MobileTheme.textBody, fontSize: 12.5),
-                          ),
-                          if (movie.runtime != null && movie.runtime! > 0)
-                            Text('${movie.runtime}m', style: const TextStyle(color: MobileTheme.textBody, fontSize: 12.5)),
-                          if (isTablet)
-                            ...movie.genres.take(2).map(
-                                  (g) => Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: MobileTheme.surfaceElevated.withValues(alpha: 0.9),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      g.name,
-                                      style: const TextStyle(color: MobileTheme.textBody, fontSize: 11.5),
-                                    ),
-                                  ),
-                                ),
-                        ],
-                      ),
-                      if (isTablet && movie.overview.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 560),
-                          child: Text(
-                            movie.overview,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: MobileTheme.textBody, fontSize: 13.5, height: 1.4),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          if (isTablet)
-                            FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: MobileTheme.accent,
-                                minimumSize: const Size(0, 44),
-                                padding: const EdgeInsets.symmetric(horizontal: 18),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
-                              onPressed: () => _playMovie(movie, season: movie.isTv ? 1 : null, episode: movie.isTv ? 1 : null),
-                              icon: const Icon(Icons.play_arrow_rounded, size: 20, color: Colors.white),
-                              label: Text(
-                                movie.isTv ? 'Play S1 E1' : 'Play Now',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.white),
-                              ),
-                            )
-                          else
-                            Expanded(
-                              child: SizedBox(
-                                height: 42,
-                                child: FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: MobileTheme.accent,
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  ),
-                                  onPressed: () => _playMovie(movie, season: movie.isTv ? 1 : null, episode: movie.isTv ? 1 : null),
-                                  icon: const Icon(Icons.play_arrow_rounded, size: 20, color: Colors.white),
-                                  label: Text(
-                                    movie.isTv ? 'Play S1 E1' : 'Play Now',
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.white),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          const SizedBox(width: 8),
-                          _heroSecondaryBtn(
-                            icon: _heroWatchlisted ? Icons.check_rounded : Icons.add_rounded,
-                            iconColor: _heroWatchlisted ? MobileTheme.accent : Colors.white,
-                            label: isTablet ? (_heroWatchlisted ? 'In Watchlist' : 'Watchlist') : null,
-                            onTap: () => _toggleHeroWatchlist(movie),
-                          ),
-                          const SizedBox(width: 8),
-                          _heroSecondaryBtn(
-                            icon: Icons.info_outline_rounded,
-                            iconColor: MobileTheme.textBody,
-                            label: isTablet ? 'Details' : null,
-                            onTap: () => _openDetails(movie),
-                          ),
-                        ],
-                      ),
-                      if (isTablet && pool.length > 1) ...[
-                        const SizedBox(height: 16),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              children: List.generate(pool.length, (i) {
-                                final active = i == idx;
-                                return GestureDetector(
-                                  onTap: () => _stepHero(i - idx),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 200),
-                                    margin: const EdgeInsets.only(right: 6),
-                                    height: 6,
-                                    width: active ? 22 : 8,
-                                    decoration: BoxDecoration(
-                                      color: active ? MobileTheme.accent : MobileTheme.textMuted,
-                                      borderRadius: BorderRadius.circular(3),
-                                    ),
-                                  ),
-                                );
-                              }),
-                            ),
-                            Row(
-                              children: [
-                                _heroArrowBtn(Icons.chevron_left_rounded, () => _stepHero(-1)),
-                                const SizedBox(width: 6),
-                                _heroArrowBtn(Icons.chevron_right_rounded, () => _stepHero(1)),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _heroSecondaryBtn({
-    required IconData icon,
-    required Color iconColor,
-    String? label,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        height: label == null ? 42 : 44,
-        width: label == null ? 42 : null,
-        padding: label == null ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: MobileTheme.surfaceElevated.withValues(alpha: 0.92),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: MobileTheme.borderStrong),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 18, color: iconColor),
-            if (label != null) ...[
-              const SizedBox(width: 6),
-              Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _heroArrowBtn(IconData icon, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        width: 34,
-        height: 34,
-        decoration: BoxDecoration(
-          color: MobileTheme.surface.withValues(alpha: 0.85),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: MobileTheme.surfaceElevatedHover),
-        ),
-        child: Icon(icon, size: 18, color: MobileTheme.textBody),
-      ),
+    return _HeroBanner(
+      pool: pool,
+      isTablet: isTablet,
+      onPlay: (movie) => _playMovie(movie, season: movie.isTv ? 1 : null, episode: movie.isTv ? 1 : null),
+      onDetails: _openDetails,
+      onLibraryChanged: widget.onLibraryChanged,
     );
   }
 
   Widget _buildTabletResumePanel(List<MovieSummary> pool) {
-    final activeHero = pool.isNotEmpty ? pool[_activeBillboardIndex % pool.length] : null;
+    final activeHero = pool.isNotEmpty ? pool.first : null;
     final resumeCards = _continueWatching.take(4).toList();
     final allItems = (_dashboard?.lanes ?? []).expand((l) => l.items).toList();
     final fallback = <MovieSummary>[];
@@ -732,7 +411,12 @@ class HomeScreenState extends State<HomeScreen> {
                   fit: StackFit.expand,
                   children: [
                     thumb.isNotEmpty
-                        ? Image.network(thumb, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: MobileTheme.rail))
+                        ? Image.network(
+                            thumb,
+                            fit: BoxFit.cover,
+                            cacheWidth: (98 * MediaQuery.devicePixelRatioOf(context)).round().clamp(160, 420),
+                            errorBuilder: (_, __, ___) => Container(color: MobileTheme.rail),
+                          )
                         : Container(color: MobileTheme.rail),
                     if (progress != null && progress > 0)
                       Positioned(
@@ -865,7 +549,7 @@ class HomeScreenState extends State<HomeScreen> {
       backgroundColor: MobileTheme.surfaceElevated,
       onRefresh: _loadDashboardData,
       child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.symmetric(vertical: isTablet ? 20 : 14),
         children: [
           Padding(
@@ -893,15 +577,17 @@ class HomeScreenState extends State<HomeScreen> {
           ...lanes.map((lane) {
             return Padding(
               padding: const EdgeInsets.only(bottom: 14),
-              child: MovieLane(
-                title: lane.title,
-                laneId: lane.id,
-                dashboardId: _selectedDashboardId,
-                movies: lane.items,
-                hasMore: lane.hasMore,
-                isLoadingMore: _loadingLaneIds.contains(lane.id),
-                watchedKeys: _watchedKeys,
-                onLoadMore: () => _loadMoreLane(lane),
+              child: RepaintBoundary(
+                child: MovieLane(
+                  title: lane.title,
+                  laneId: lane.id,
+                  dashboardId: _selectedDashboardId,
+                  movies: lane.items,
+                  hasMore: lane.hasMore,
+                  isLoadingMore: _loadingLaneIds.contains(lane.id),
+                  watchedKeys: _watchedKeys,
+                  onLoadMore: () => _loadMoreLane(lane),
+                ),
               ),
             );
           }),
@@ -911,6 +597,382 @@ class HomeScreenState extends State<HomeScreen> {
               child: ActorLane(title: 'Popular Stars', actors: _actors),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _HeroBanner extends StatefulWidget {
+  final List<MovieSummary> pool;
+  final bool isTablet;
+  final ValueChanged<MovieSummary> onPlay;
+  final ValueChanged<MovieSummary> onDetails;
+  final VoidCallback? onLibraryChanged;
+
+  const _HeroBanner({
+    required this.pool,
+    required this.isTablet,
+    required this.onPlay,
+    required this.onDetails,
+    this.onLibraryChanged,
+  });
+
+  @override
+  State<_HeroBanner> createState() => _HeroBannerState();
+}
+
+class _HeroBannerState extends State<_HeroBanner> {
+  int _activeIndex = 0;
+  bool _watchlisted = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncWatchlist();
+    _restartTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HeroBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pool != widget.pool) {
+      _activeIndex = 0;
+      _syncWatchlist();
+      _restartTimer();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _restartTimer() {
+    _timer?.cancel();
+    if (widget.pool.length <= 1) return;
+    _timer = Timer.periodic(const Duration(seconds: 9), (_) {
+      if (mounted) _step(1, restartTimer: false);
+    });
+  }
+
+  Future<void> _syncWatchlist() async {
+    if (widget.pool.isEmpty) return;
+    final movie = widget.pool[_activeIndex % widget.pool.length];
+    final wl = movie.imdbId.isNotEmpty ? await StorageService.instance.isWatchlisted(movie.imdbId) : false;
+    if (mounted) setState(() => _watchlisted = wl);
+  }
+
+  Future<void> _step(int delta, {bool restartTimer = true}) async {
+    final len = widget.pool.length;
+    if (len <= 1) return;
+    setState(() => _activeIndex = (_activeIndex + delta + len) % len);
+    if (restartTimer) _restartTimer();
+    _syncWatchlist();
+  }
+
+  Future<void> _toggleWatchlist(MovieSummary hero) async {
+    final next = await StorageService.instance.toggleWatchlist(hero);
+    if (mounted) {
+      setState(() => _watchlisted = next);
+      widget.onLibraryChanged?.call();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(next ? 'Added to Watchlist' : 'Removed from Watchlist'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pool = widget.pool;
+    if (pool.isEmpty) return const SizedBox.shrink();
+    final idx = _activeIndex % pool.length;
+    final movie = pool[idx];
+    final isTablet = widget.isTablet;
+    final heroH = isTablet ? 440.0 : 258.0;
+    final heroCacheW = (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round().clamp(480, 1280);
+
+    return GestureDetector(
+      onHorizontalDragEnd: (details) {
+        final v = details.primaryVelocity ?? 0;
+        if (v.abs() < 180) return;
+        _step(v < 0 ? 1 : -1);
+      },
+      child: RepaintBoundary(
+        child: SizedBox(
+          height: heroH,
+          child: Container(
+            decoration: BoxDecoration(
+              color: MobileTheme.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: MobileTheme.surfaceElevatedHover),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(15),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (movie.backdropUrl.isNotEmpty)
+                    Image.network(
+                      movie.backdropUrl,
+                      fit: BoxFit.cover,
+                      cacheWidth: heroCacheW,
+                      errorBuilder: (_, __, ___) => Container(color: MobileTheme.surface),
+                    )
+                  else
+                    Container(color: MobileTheme.surface),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [
+                          MobileTheme.background,
+                          MobileTheme.background.withValues(alpha: 0.7),
+                          MobileTheme.background.withValues(alpha: 0.18),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          MobileTheme.background.withValues(alpha: 0.88),
+                          MobileTheme.background.withValues(alpha: 0.36),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.all(isTablet ? 28 : 16),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          movie.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: isTablet ? 34 : 21,
+                            fontWeight: FontWeight.w800,
+                            height: 1.08,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (movie.ratingScore > 0)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.star_rounded, color: MobileTheme.accent, size: 15),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    movie.formattedRating,
+                                    style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+                                  ),
+                                ],
+                              ),
+                            if (movie.year.isNotEmpty)
+                              Text(movie.year, style: const TextStyle(color: MobileTheme.textBody, fontSize: 12.5)),
+                            Text(
+                              movie.isTv ? 'Series' : 'Movie',
+                              style: const TextStyle(color: MobileTheme.textBody, fontSize: 12.5),
+                            ),
+                            if (movie.runtime != null && movie.runtime! > 0)
+                              Text('${movie.runtime}m', style: const TextStyle(color: MobileTheme.textBody, fontSize: 12.5)),
+                            if (isTablet)
+                              ...movie.genres.take(2).map(
+                                    (g) => Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: MobileTheme.surfaceElevated.withValues(alpha: 0.9),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        g.name,
+                                        style: const TextStyle(color: MobileTheme.textBody, fontSize: 11.5),
+                                      ),
+                                    ),
+                                  ),
+                          ],
+                        ),
+                        if (isTablet && movie.overview.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 560),
+                            child: Text(
+                              movie.overview,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: MobileTheme.textBody, fontSize: 13.5, height: 1.4),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            if (isTablet)
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: MobileTheme.accent,
+                                  minimumSize: const Size(0, 44),
+                                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                                onPressed: () => widget.onPlay(movie),
+                                icon: const Icon(Icons.play_arrow_rounded, size: 20, color: Colors.white),
+                                label: Text(
+                                  movie.isTv ? 'Play S1 E1' : 'Play Now',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.white),
+                                ),
+                              )
+                            else
+                              Expanded(
+                                child: SizedBox(
+                                  height: 42,
+                                  child: FilledButton.icon(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: MobileTheme.accent,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                    onPressed: () => widget.onPlay(movie),
+                                    icon: const Icon(Icons.play_arrow_rounded, size: 20, color: Colors.white),
+                                    label: Text(
+                                      movie.isTv ? 'Play S1 E1' : 'Play Now',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.white),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            const SizedBox(width: 8),
+                            _heroSecondaryBtn(
+                              icon: _watchlisted ? Icons.check_rounded : Icons.add_rounded,
+                              iconColor: _watchlisted ? MobileTheme.accent : Colors.white,
+                              label: isTablet ? (_watchlisted ? 'In Watchlist' : 'Watchlist') : null,
+                              onTap: () => _toggleWatchlist(movie),
+                            ),
+                            const SizedBox(width: 8),
+                            _heroSecondaryBtn(
+                              icon: Icons.info_outline_rounded,
+                              iconColor: MobileTheme.textBody,
+                              label: isTablet ? 'Details' : null,
+                              onTap: () => widget.onDetails(movie),
+                            ),
+                          ],
+                        ),
+                        if (isTablet && pool.length > 1) ...[
+                          const SizedBox(height: 16),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Row(
+                                children: List.generate(pool.length, (i) {
+                                  final active = i == idx;
+                                  return GestureDetector(
+                                    onTap: () => _step(i - idx),
+                                    child: Container(
+                                      margin: const EdgeInsets.only(right: 6),
+                                      width: 22,
+                                      height: 6,
+                                      alignment: Alignment.center,
+                                      child: Transform.scale(
+                                        scaleX: active ? 1.0 : 0.36,
+                                        child: Container(
+                                          width: 22,
+                                          height: 6,
+                                          decoration: BoxDecoration(
+                                            color: active ? MobileTheme.accent : MobileTheme.textMuted,
+                                            borderRadius: BorderRadius.circular(3),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }),
+                              ),
+                              Row(
+                                children: [
+                                  _heroArrowBtn(Icons.chevron_left_rounded, () => _step(-1)),
+                                  const SizedBox(width: 6),
+                                  _heroArrowBtn(Icons.chevron_right_rounded, () => _step(1)),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _heroSecondaryBtn({
+    required IconData icon,
+    required Color iconColor,
+    String? label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        height: label == null ? 42 : 44,
+        width: label == null ? 42 : null,
+        padding: label == null ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: MobileTheme.surfaceElevated.withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: MobileTheme.borderStrong),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 18, color: iconColor),
+            if (label != null) ...[
+              const SizedBox(width: 6),
+              Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _heroArrowBtn(IconData icon, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: MobileTheme.surface.withValues(alpha: 0.85),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: MobileTheme.surfaceElevatedHover),
+        ),
+        child: Icon(icon, size: 18, color: MobileTheme.textBody),
       ),
     );
   }

@@ -151,18 +151,18 @@ class _MovieLaneState extends State<MovieLane> {
               }
               return false;
             },
-            child: ListView.separated(
+            child: ListView.builder(
               controller: _scrollController,
-              padding: EdgeInsets.symmetric(horizontal: hPad),
+              padding: EdgeInsets.only(left: hPad, right: (hPad - gap).clamp(0.0, hPad)),
               scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
+              scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+              itemExtent: cardWidth + gap,
               itemCount: widget.movies.length + (widget.hasMore || widget.isLoadingMore ? 1 : 0),
-              separatorBuilder: (_, __) => SizedBox(width: gap),
               itemBuilder: (context, index) {
                 if (index >= widget.movies.length) {
-                  return const SizedBox(
-                    width: 56,
-                    child: Center(
+                  return Padding(
+                    padding: EdgeInsets.only(right: gap),
+                    child: const Center(
                       child: SizedBox(
                         width: 20,
                         height: 20,
@@ -173,11 +173,14 @@ class _MovieLaneState extends State<MovieLane> {
                 }
                 final movie = widget.movies[index];
                 final key = '${movie.mediaType}:${movie.tmdbId ?? movie.imdbId}';
-                return MovieCard(
-                  movie: movie,
-                  width: cardWidth,
-                  height: cardHeight,
-                  isWatched: widget.watchedKeys.contains(key),
+                return Padding(
+                  padding: EdgeInsets.only(right: gap),
+                  child: MovieCard(
+                    movie: movie,
+                    width: cardWidth,
+                    height: cardHeight,
+                    isWatched: widget.watchedKeys.contains(key),
+                  ),
                 );
               },
             ),

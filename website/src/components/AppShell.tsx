@@ -39,13 +39,18 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
 
   useEffect(() => {
     let cancelled = false;
-    storage.getLibraryCounts().then((c) => {
-      if (!cancelled) setCounts(c);
-    });
+    const refresh = () => {
+      storage.getLibraryCounts().then((c) => {
+        if (!cancelled) setCounts(c);
+      });
+    };
+    refresh();
+    const unsub = storage.subscribeLibraryChange(refresh);
     return () => {
       cancelled = true;
+      unsub();
     };
-  }, [location.pathname]);
+  }, []);
 
   function handleDashboardPick(id: DashboardId) {
     saveSettings({ activeDashboard: id });
@@ -112,7 +117,7 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
         className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain md:overflow-visible md:pl-[72px] lg:pl-[220px] flex flex-col min-w-0"
       >
         {isHome && (
-          <header className="sticky top-0 shrink-0 z-20 min-h-[58px] sm:min-h-[68px] pt-[env(safe-area-inset-top)] bg-[#07080B] md:bg-[#07080B]/95 md:backdrop-blur-sm border-b border-[#131418] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-7 flex items-center gap-2 sm:gap-4">
+          <header className="sticky top-0 shrink-0 z-20 min-h-[58px] sm:min-h-[68px] pt-[env(safe-area-inset-top)] bg-[#07080B] border-b border-[#131418] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-7 flex items-center gap-2 sm:gap-4">
             <button
               type="button"
               onClick={() => navigate('/')}

@@ -22,19 +22,46 @@ import { loadSettings, normalizeBaseUrl } from './settings';
 import { normalizeAndDedupeSubtitles } from './subtitles';
 
 let domainConfigPromise: Promise<DomainsConfigResponse> | null = null;
+const responseCache = new Map<string, { expiresAt: number; value: unknown }>();
+const inFlightCache = new Map<string, Promise<unknown>>();
+
+function cachedFetch<T>(key: string, ttlMs: number, loader: () => Promise<T>, bypass = false): Promise<T> {
+  if (!bypass) {
+    const hit = responseCache.get(key);
+    if (hit && hit.expiresAt > Date.now()) return Promise.resolve(hit.value as T);
+    const pending = inFlightCache.get(key);
+    if (pending) return pending as Promise<T>;
+  }
+  const req = loader()
+    .then((value) => {
+      responseCache.set(key, { expiresAt: Date.now() + ttlMs, value });
+      inFlightCache.delete(key);
+      return value;
+    })
+    .catch((err) => {
+      inFlightCache.delete(key);
+      throw err;
+    });
+  inFlightCache.set(key, req);
+  return req;
+}
 
 function baseUrl(): string {
   return loadSettings().apiBaseUrl;
 }
 
-async function getJson<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
+async function getJson<T>(
+  path: string,
+  params?: Record<string, string | number | undefined>,
+  signal?: AbortSignal,
+): Promise<T> {
   const url = new URL(`${baseUrl()}${path}`);
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== '') url.searchParams.set(k, String(v));
     }
   }
-  const res = await fetch(url.toString());
+  const res = await fetch(url.toString(), signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`API ${res.status}: ${path}`);
   return res.json() as Promise<T>;
 }
@@ -55,7 +82,12 @@ export const apiClient = {
   },
 
   getDashboard(id: DashboardId, refresh = false): Promise<DashboardResponse> {
-    return getJson<DashboardResponse>(`/api/v1/dashboard/${id}`, refresh ? { refresh: 'true' } : undefined);
+    return cachedFetch(
+      `dash:${baseUrl()}:${id}`,
+      2 * 60_000,
+      () => getJson<DashboardResponse>(`/api/v1/dashboard/${id}`, refresh ? { refresh: 'true' } : undefined),
+      refresh,
+    );
   },
 
   getLaneItems(
@@ -63,23 +95,32 @@ export const apiClient = {
     laneId: string,
     page = 1,
     filters: LaneFilters = {},
+    signal?: AbortSignal,
   ): Promise<PaginatedLaneResponse> {
-    return getJson<PaginatedLaneResponse>(`/api/v1/dashboard/${dashboardId}/lanes/${laneId}`, {
-      page,
-      type: filters.media_type && filters.media_type !== 'all' ? filters.media_type : undefined,
-      genre: filters.genre,
-      year: filters.year,
-      min_rating: filters.min_rating,
-      sort_by: filters.sort_by,
-    });
+    return getJson<PaginatedLaneResponse>(
+      `/api/v1/dashboard/${dashboardId}/lanes/${laneId}`,
+      {
+        page,
+        type: filters.media_type && filters.media_type !== 'all' ? filters.media_type : undefined,
+        genre: filters.genre,
+        year: filters.year,
+        min_rating: filters.min_rating,
+        sort_by: filters.sort_by,
+      },
+      signal,
+    );
   },
 
   getMovieDetails(mediaType: MediaType, tmdbId: number): Promise<AdditionalMovieDetails> {
-    return getJson<AdditionalMovieDetails>(`/api/v1/movies/${mediaType}/${tmdbId}`);
+    return cachedFetch(`details:${baseUrl()}:${mediaType}:${tmdbId}`, 3 * 60_000, () =>
+      getJson<AdditionalMovieDetails>(`/api/v1/movies/${mediaType}/${tmdbId}`),
+    );
   },
 
   getTvSeason(tmdbId: number, seasonNumber: number): Promise<TvSeasonResponse> {
-    return getJson<TvSeasonResponse>(`/api/v1/movies/tv/${tmdbId}/season/${seasonNumber}`);
+    return cachedFetch(`season:${baseUrl()}:${tmdbId}:${seasonNumber}`, 3 * 60_000, () =>
+      getJson<TvSeasonResponse>(`/api/v1/movies/tv/${tmdbId}/season/${seasonNumber}`),
+    );
   },
 
   async resolveMovies(
@@ -101,27 +142,38 @@ export const apiClient = {
     return data.items || [];
   },
 
-  searchCatalog(query: string, page = 1, filters: SearchFilters = {}): Promise<PaginatedResponse<MovieSummary>> {
-    return getJson<PaginatedResponse<MovieSummary>>('/api/v1/search', {
-      q: query.trim() || undefined,
-      page,
-      type: filters.media_type && filters.media_type !== 'all' ? filters.media_type : undefined,
-      genre: filters.genre,
-      year: filters.year,
-      min_rating: filters.min_rating,
-    });
+  searchCatalog(
+    query: string,
+    page = 1,
+    filters: SearchFilters = {},
+    signal?: AbortSignal,
+  ): Promise<PaginatedResponse<MovieSummary>> {
+    return getJson<PaginatedResponse<MovieSummary>>(
+      '/api/v1/search',
+      {
+        q: query.trim() || undefined,
+        page,
+        type: filters.media_type && filters.media_type !== 'all' ? filters.media_type : undefined,
+        genre: filters.genre,
+        year: filters.year,
+        min_rating: filters.min_rating,
+      },
+      signal,
+    );
   },
 
   getGenres(): Promise<Genre[]> {
-    return getJson<Genre[]>('/api/v1/genres');
+    return cachedFetch(`genres:${baseUrl()}`, 10 * 60_000, () => getJson<Genre[]>('/api/v1/genres'));
   },
 
   getCuratedActors(): Promise<ActorSummary[]> {
-    return getJson<ActorSummary[]>('/api/v1/actors');
+    return cachedFetch(`actors:${baseUrl()}`, 5 * 60_000, () => getJson<ActorSummary[]>('/api/v1/actors'));
   },
 
   getPersonDetails(tmdbId: number): Promise<PersonDetailsResponse> {
-    return getJson<PersonDetailsResponse>(`/api/v1/actors/${tmdbId}`);
+    return cachedFetch(`actor:${baseUrl()}:${tmdbId}`, 5 * 60_000, () =>
+      getJson<PersonDetailsResponse>(`/api/v1/actors/${tmdbId}`),
+    );
   },
 
   async getSubtitles(

@@ -52,10 +52,38 @@ class ApiClient {
   static const Duration cacheTtl = Duration(hours: 24);
   final Map<String, _CacheEntry<PaginatedResponse<MovieSummary>>> _searchCache = {};
   final Map<String, _CacheEntry<MovieSummary>> _movieCache = {};
+  final Map<String, _CacheEntry<dynamic>> _responseCache = {};
+  final Map<String, Future<dynamic>> _inFlight = {};
 
   void clearCache() {
     _searchCache.clear();
     _movieCache.clear();
+    _responseCache.clear();
+    _inFlight.clear();
+  }
+
+  Future<T> _cachedGet<T>(
+    String key,
+    Duration ttl,
+    Future<T> Function() loader, {
+    bool refresh = false,
+  }) {
+    if (!refresh) {
+      final hit = _responseCache[key];
+      if (hit != null && !hit.isExpired) return Future<T>.value(hit.data as T);
+      final pending = _inFlight[key];
+      if (pending != null) return pending.then((v) => v as T);
+    }
+    final req = loader().then((data) {
+      _responseCache[key] = _CacheEntry<dynamic>(data, ttl);
+      _inFlight.remove(key);
+      return data;
+    }).catchError((Object e, StackTrace st) {
+      _inFlight.remove(key);
+      Error.throwWithStackTrace(e, st);
+    });
+    _inFlight[key] = req;
+    return req;
   }
 
   ApiClient({
@@ -161,23 +189,34 @@ class ApiClient {
     return result;
   }
 
-  Future<List<Genre>> getGenres() async {
-    final data = await _get('/api/v1/genres');
-    final list = data as List? ?? [];
-    return list.map((item) => Genre.fromJson(item as Map<String, dynamic>)).toList();
+  Future<List<Genre>> getGenres() {
+    return _cachedGet('genres', const Duration(minutes: 10), () async {
+      final data = await _get('/api/v1/genres');
+      final list = data as List? ?? [];
+      return list.map((item) => Genre.fromJson(item as Map<String, dynamic>)).toList();
+    });
   }
 
-  Future<List<DashboardMeta>> getDashboards() async {
-    final data = await _get('/api/v1/dashboard');
-    final list = data as List? ?? [];
-    return list.map((item) => DashboardMeta.fromJson(item as Map<String, dynamic>)).toList();
+  Future<List<DashboardMeta>> getDashboards() {
+    return _cachedGet('dashboards', const Duration(minutes: 5), () async {
+      final data = await _get('/api/v1/dashboard');
+      final list = data as List? ?? [];
+      return list.map((item) => DashboardMeta.fromJson(item as Map<String, dynamic>)).toList();
+    });
   }
 
-  Future<Dashboard> getDashboard(String dashboardId, {bool refresh = false}) async {
-    final queryParams = <String, String>{};
-    if (refresh) queryParams['refresh'] = 'true';
-    final data = await _get('/api/v1/dashboard/$dashboardId', queryParams);
-    return Dashboard.fromJson(data as Map<String, dynamic>);
+  Future<Dashboard> getDashboard(String dashboardId, {bool refresh = false}) {
+    return _cachedGet(
+      'dashboard:$dashboardId',
+      const Duration(minutes: 2),
+      () async {
+        final queryParams = <String, String>{};
+        if (refresh) queryParams['refresh'] = 'true';
+        final data = await _get('/api/v1/dashboard/$dashboardId', queryParams);
+        return Dashboard.fromJson(data as Map<String, dynamic>);
+      },
+      refresh: refresh,
+    );
   }
 
   Future<DashboardLane> getLane(
@@ -208,29 +247,38 @@ class ApiClient {
     dynamic id, {
     MovieSummary? initialMovie,
     bool refresh = false,
-  }) async {
-    final queryParams = refresh ? <String, String>{'refresh': 'true'} : null;
-    dynamic targetId = id;
-    MovieSummary? resolvedSummary = initialMovie;
-    if (targetId is String && targetId.startsWith('tt')) {
-      final resolvedList = await resolveMovies([targetId], mediaType: mediaType);
-      if (resolvedList.isNotEmpty) {
-        resolvedSummary = resolvedList.first;
-        if (resolvedSummary.tmdbId != null && resolvedSummary.tmdbId! > 0) {
-          targetId = resolvedSummary.tmdbId;
+  }) {
+    return _cachedGet(
+      'details:$mediaType:$id',
+      const Duration(minutes: 3),
+      () async {
+        final queryParams = refresh ? <String, String>{'refresh': 'true'} : null;
+        dynamic targetId = id;
+        MovieSummary? resolvedSummary = initialMovie;
+        if (targetId is String && targetId.startsWith('tt')) {
+          final resolvedList = await resolveMovies([targetId], mediaType: mediaType);
+          if (resolvedList.isNotEmpty) {
+            resolvedSummary = resolvedList.first;
+            if (resolvedSummary.tmdbId != null && resolvedSummary.tmdbId! > 0) {
+              targetId = resolvedSummary.tmdbId;
+            }
+          }
         }
-      }
-    }
-    final data = await _get('/api/v1/movies/$mediaType/$targetId', queryParams);
-    return MovieDetails.fromAdditional(
-      data as Map<String, dynamic>,
-      summary: resolvedSummary,
+        final data = await _get('/api/v1/movies/$mediaType/$targetId', queryParams);
+        return MovieDetails.fromAdditional(
+          data as Map<String, dynamic>,
+          summary: resolvedSummary,
+        );
+      },
+      refresh: refresh,
     );
   }
 
-  Future<TvSeason> getTvSeason(int tmdbId, int seasonNumber) async {
-    final data = await _get('/api/v1/movies/tv/$tmdbId/season/$seasonNumber');
-    return TvSeason.fromJson(data as Map<String, dynamic>);
+  Future<TvSeason> getTvSeason(int tmdbId, int seasonNumber) {
+    return _cachedGet('season:$tmdbId:$seasonNumber', const Duration(minutes: 3), () async {
+      final data = await _get('/api/v1/movies/tv/$tmdbId/season/$seasonNumber');
+      return TvSeason.fromJson(data as Map<String, dynamic>);
+    });
   }
 
   Future<List<StreamSource>> getStreams(
@@ -395,15 +443,19 @@ class ApiClient {
         .toList();
   }
 
-  Future<List<ActorSummary>> getActors() async {
-    final data = await _get('/api/v1/actors');
-    final list = data as List? ?? [];
-    return list.map((item) => ActorSummary.fromJson(item as Map<String, dynamic>)).toList();
+  Future<List<ActorSummary>> getActors() {
+    return _cachedGet('actors', const Duration(minutes: 5), () async {
+      final data = await _get('/api/v1/actors');
+      final list = data as List? ?? [];
+      return list.map((item) => ActorSummary.fromJson(item as Map<String, dynamic>)).toList();
+    });
   }
 
-  Future<ActorProfile> getActorProfile(int tmdbId) async {
-    final data = await _get('/api/v1/actors/$tmdbId');
-    return ActorProfile.fromJson(data as Map<String, dynamic>);
+  Future<ActorProfile> getActorProfile(int tmdbId) {
+    return _cachedGet('actor:$tmdbId', const Duration(minutes: 5), () async {
+      final data = await _get('/api/v1/actors/$tmdbId');
+      return ActorProfile.fromJson(data as Map<String, dynamic>);
+    });
   }
 
   Future<PaginatedResponse<MovieSummary>> search(

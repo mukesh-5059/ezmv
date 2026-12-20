@@ -7,7 +7,7 @@ import type {
   TraktListSummary,
 } from '../types';
 import { apiClient } from './apiClient';
-import { isProfane } from './profanity';
+import { isProfane, warmupProfanity } from './profanity';
 
 const TRAKT_BASE_URL = 'https://api.trakt.tv';
 const TRAKT_CLIENT_ID = import.meta.env.VITE_TRAKT_CLIENT_ID || '';
@@ -88,9 +88,12 @@ function isSafeList(list: TraktListSummary): boolean {
 
 export const traktClient = {
   async getPopularLists(page = 1): Promise<PaginatedResponse<TraktListSummary>> {
-    const res = await fetch(`${TRAKT_BASE_URL}/lists/popular?page=${page}&limit=100`, {
-      headers: traktHeaders(),
-    });
+    const [, res] = await Promise.all([
+      warmupProfanity(),
+      fetch(`${TRAKT_BASE_URL}/lists/popular?page=${page}&limit=100`, {
+        headers: traktHeaders(),
+      }),
+    ]);
     if (!res.ok) throw new Error(`Trakt popular lists failed (${res.status})`);
     const raw = (await res.json()) as TraktListItemResponse[];
     const items = raw
@@ -108,6 +111,7 @@ export const traktClient = {
   },
 
   async searchLists(query: string, page = 1): Promise<PaginatedResponse<TraktListSummary>> {
+    await warmupProfanity();
     const clean = query.trim();
     if (!clean || isProfane(clean)) {
       return { items: [], page, total_pages: 0, total_items: 0, has_more: false, next_page: null };
@@ -163,6 +167,7 @@ export const traktClient = {
       mediaType: filters.media_type,
       minRating: filters.min_rating,
     });
+    await warmupProfanity();
     const safe = resolved.filter((m) => !isProfane(m.title) && !isProfane(m.overview));
     const filtered = filterListMovies(safe, filters);
     return {
