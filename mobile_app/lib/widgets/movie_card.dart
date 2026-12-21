@@ -8,6 +8,7 @@ class MovieCard extends StatelessWidget {
   final double width;
   final double height;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final double? progress;
   final String? episodeTag;
   final String? subtitle;
@@ -19,6 +20,7 @@ class MovieCard extends StatelessWidget {
     this.width = 140,
     this.height = 210,
     this.onTap,
+    this.onLongPress,
     this.progress,
     this.episodeTag,
     this.subtitle,
@@ -44,6 +46,7 @@ class MovieCard extends StatelessWidget {
         width: width,
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
+          onLongPress: onLongPress,
           onTap: onTap ??
               () {
                 Navigator.push(

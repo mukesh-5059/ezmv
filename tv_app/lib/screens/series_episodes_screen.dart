@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
+import '../widgets/resume_dialog.dart';
 import '../widgets/stream_selector.dart';
 import '../widgets/tv_focus_button.dart';
 import '../widgets/tv_shortcuts.dart';
@@ -208,6 +209,21 @@ class _SeriesEpisodesScreenState extends State<SeriesEpisodesScreen> {
       );
       if (epProg != null && !epProg.isCompleted && epProg.progress < 0.92 && epProg.positionMs >= 10000) {
         initialPosSec = epProg.positionMs ~/ 1000;
+      }
+      if (initialPosSec >= 15 && mounted) {
+        final resumeChoice = await ResumeDialog.show(
+          context: context,
+          savedSeconds: initialPosSec,
+          formatDuration: (secs) {
+            final h = secs ~/ 3600;
+            final m = (secs % 3600) ~/ 60;
+            final s = secs % 60;
+            String two(int n) => n.toString().padLeft(2, '0');
+            return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
+          },
+        );
+        if (resumeChoice == null) return;
+        if (resumeChoice == false) initialPosSec = 0;
       }
       if (!mounted) return;
 

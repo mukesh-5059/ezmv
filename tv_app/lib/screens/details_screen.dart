@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
 import '../widgets/cast_carousel.dart';
+import '../widgets/resume_dialog.dart';
 import '../widgets/stream_selector.dart';
 import '../widgets/tv_focus_button.dart';
 import 'player_screen.dart';
@@ -410,6 +411,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
       debugPrint('[DETAILS_DEBUG] _launchPlayer error reading continue watching: $e');
     }
 
+    if (initialPosSec >= 15 && mounted) {
+      final resumeChoice = await ResumeDialog.show(
+        context: context,
+        savedSeconds: initialPosSec,
+        formatDuration: _formatDuration,
+      );
+      if (resumeChoice == null) return;
+      if (resumeChoice == false) initialPosSec = 0;
+    }
+
     if (!mounted) {
       _isLaunchingPlayer = false;
       return;
@@ -453,6 +464,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
     } finally {
       _isLaunchingPlayer = false;
     }
+  }
+
+  String _formatDuration(int seconds) {
+    final h = seconds ~/ 3600;
+    final m = (seconds % 3600) ~/ 60;
+    final s = seconds % 60;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
   }
 
   @override
@@ -805,6 +824,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
                                       : Icons.check_circle_outline,
                                   onPressed: _toggleMediaWatched,
                                 ),
+                                if (_libraryItem != null && _libraryItem!.state != LibraryMediaState.none)
+                                  TvFocusButton(
+                                    label: 'Remove from History',
+                                    isPrimary: false,
+                                    icon: Icons.delete_outline_rounded,
+                                    onPressed: () async {
+                                      await StorageService.instance.removeHistoryItem(_libraryItem!.mediaKey);
+                                      await _refreshLocalState();
+                                    },
+                                  ),
                               ],
                             ),
                           ],

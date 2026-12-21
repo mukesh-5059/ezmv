@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/continue_watching_entry.dart';
@@ -37,6 +39,35 @@ class CachedStreamsRecord {
     required this.createdAt,
     required this.expiresAt,
   });
+}
+
+class AppStorageBreakdown {
+  final int databaseBytes;
+  final int historyLibraryBytes;
+  final int streamCacheBytes;
+  final int scraperScriptBytes;
+  final int prefsBytes;
+  final int tempCacheBytes;
+  final int appFilesBytes;
+  final int cachedStreamTitles;
+  final int cachedScriptCount;
+  final int historyCount;
+
+  const AppStorageBreakdown({
+    required this.databaseBytes,
+    required this.historyLibraryBytes,
+    required this.streamCacheBytes,
+    required this.scraperScriptBytes,
+    required this.prefsBytes,
+    required this.tempCacheBytes,
+    required this.appFilesBytes,
+    required this.cachedStreamTitles,
+    required this.cachedScriptCount,
+    required this.historyCount,
+  });
+
+  int get totalCacheBytes => streamCacheBytes + scraperScriptBytes + tempCacheBytes;
+  int get totalDiskBytes => databaseBytes + prefsBytes + tempCacheBytes + appFilesBytes;
 }
 
 class StorageService {
@@ -1282,9 +1313,9 @@ class StorageService {
     );
   }
 
-  Future<void> removeContinueWatching(String imdbId, {int? tmdbId}) async {
+  Future<void> removeContinueWatching(String imdbId, {int? tmdbId, String? mediaType}) async {
     final db = await _db;
-    final row = await _findMediaRow(db, imdbId: imdbId, tmdbId: tmdbId);
+    final row = await _findMediaRow(db, imdbId: imdbId, tmdbId: tmdbId, mediaType: mediaType);
     if (row == null) return;
     final key = row['media_key'] as String;
     if (row['library_state'] == 'watching') {
@@ -1298,6 +1329,16 @@ class StorageService {
         where: 'media_key = ?',
         whereArgs: [key],
       );
+      final s = row['active_season'];
+      final e = row['active_episode'];
+      if (s != null && e != null) {
+        await db.update(
+          'episode_progress',
+          {'position_ms': 0, 'duration_ms': 0},
+          where: 'media_key = ? AND season = ? AND episode = ? AND is_completed = 0',
+          whereArgs: [key, s, e],
+        );
+      }
     }
   }
 
@@ -1920,5 +1961,113 @@ class StorageService {
   Future<void> clearAllStreamCache() async {
     final db = await _db;
     await db.delete('stream_cache');
+  }
+
+  Future<int> _directoryBytes(Directory dir, {Set<String> excludeDirs = const {}}) async {
+    try {
+      if (!await dir.exists()) return 0;
+      int total = 0;
+      await for (final entity in dir.list(followLinks: false)) {
+        final name = p.basename(entity.path);
+        if (entity is Directory) {
+          if (excludeDirs.contains(name)) continue;
+          total += await _directoryBytes(entity, excludeDirs: excludeDirs);
+        } else if (entity is File) {
+          try {
+            total += await entity.length();
+          } catch (_) {}
+        }
+      }
+      return total;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<void> compactDatabase() async {
+    try {
+      final db = await _db;
+      await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      await db.execute('VACUUM');
+    } catch (_) {}
+  }
+
+  Future<void> clearAppTempCache() async {
+    try {
+      final dbDirPath = await getDatabasesPath();
+      final cacheDir = Directory(p.join(Directory(dbDirPath).parent.path, 'cache'));
+      if (!await cacheDir.exists()) return;
+      await for (final entity in cacheDir.list(followLinks: false)) {
+        try {
+          await entity.delete(recursive: true);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  Future<AppStorageBreakdown> getStorageBreakdown() async {
+    final db = await _db;
+    final prefs = await _prefs;
+    final dbDirPath = await getDatabasesPath();
+    final dbDir = Directory(dbDirPath);
+    final appRoot = dbDir.parent;
+
+    final sizeFutures = await Future.wait([
+      _directoryBytes(dbDir),
+      _directoryBytes(Directory(p.join(appRoot.path, 'shared_prefs'))),
+      _directoryBytes(Directory(p.join(appRoot.path, 'cache'))),
+      _directoryBytes(Directory(p.join(appRoot.path, 'app_flutter')), excludeDirs: const {'flutter_assets'}),
+      _directoryBytes(Directory(p.join(appRoot.path, 'files'))),
+    ]);
+
+    final databaseBytes = sizeFutures[0];
+    final prefsBytes = sizeFutures[1];
+    final tempCacheBytes = sizeFutures[2];
+    final appFilesBytes = sizeFutures[3] + sizeFutures[4];
+
+    int streamCacheBytes = 0;
+    int cachedStreamTitles = 0;
+    int historyCount = 0;
+    try {
+      final scRow = Sqflite.firstIntValue(
+        await db.rawQuery('SELECT COALESCE(SUM(LENGTH(CAST(streams_json AS BLOB)) + LENGTH(CAST(cache_key AS BLOB))), 0) FROM stream_cache'),
+      );
+      streamCacheBytes = (scRow ?? 0).clamp(0, databaseBytes);
+      cachedStreamTitles = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM stream_cache')) ?? 0;
+      historyCount = Sqflite.firstIntValue(
+            await db.rawQuery("SELECT COUNT(*) FROM media_library WHERE library_state != 'none'"),
+          ) ??
+          0;
+    } catch (_) {}
+
+    int scraperScriptBytes = 0;
+    int cachedScriptCount = 0;
+    if (prefs != null) {
+      for (final k in prefs.getKeys()) {
+        if (k.startsWith('cache_script_') || k == 'cache_sources_json' || k == 'cache_router_js') {
+          if (k.startsWith('cache_script_')) cachedScriptCount++;
+          final val = prefs.getString(k);
+          if (val != null) scraperScriptBytes += utf8.encode(val).length;
+        }
+      }
+    }
+    if (prefsBytes > 0 && scraperScriptBytes > prefsBytes) {
+      scraperScriptBytes = prefsBytes;
+    }
+
+    final historyLibraryBytes = (databaseBytes - streamCacheBytes).clamp(0, databaseBytes);
+
+    return AppStorageBreakdown(
+      databaseBytes: databaseBytes,
+      historyLibraryBytes: historyLibraryBytes,
+      streamCacheBytes: streamCacheBytes,
+      scraperScriptBytes: scraperScriptBytes,
+      prefsBytes: prefsBytes,
+      tempCacheBytes: tempCacheBytes,
+      appFilesBytes: appFilesBytes,
+      cachedStreamTitles: cachedStreamTitles,
+      cachedScriptCount: cachedScriptCount,
+      historyCount: historyCount,
+    );
   }
 }

@@ -272,6 +272,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
           year: movie.year.isNotEmpty ? movie.year : null,
           showTitleBelow: true,
           onTap: () => _openDetails(movie),
+          onLongPress: () => _showCardActions(
+            title: movie.title,
+            movie: movie,
+            removeLabel: 'Remove from Watchlist',
+            onRemove: () async {
+              await StorageService.instance.removeFromWatchlist(movie.imdbId, tmdbId: movie.tmdbId);
+              await _loadData();
+            },
+          ),
         );
       },
     );
@@ -311,8 +320,52 @@ class _LibraryScreenState extends State<LibraryScreen> {
           year: _historySubtitle(item),
           showTitleBelow: true,
           onTap: () => _openDetails(item.toMovieSummary()),
+          onLongPress: () => _showCardActions(
+            title: item.title,
+            movie: item.toMovieSummary(),
+            removeLabel: 'Remove from History',
+            onRemove: () async {
+              await StorageService.instance.removeHistoryItem(item.mediaKey);
+              await _loadData();
+            },
+          ),
         );
       },
+    );
+  }
+
+  Future<void> _showCardActions({
+    required String title,
+    required MovieSummary movie,
+    required String removeLabel,
+    required Future<void> Function() onRemove,
+  }) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: TVTheme.surfaceElevated,
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white)),
+        actions: [
+          TvFocusButton(
+            label: 'Open Details',
+            isPrimary: false,
+            autofocus: true,
+            onPressed: () {
+              Navigator.pop(ctx);
+              _openDetails(movie);
+            },
+          ),
+          TvFocusButton(
+            label: removeLabel,
+            isPrimary: false,
+            icon: Icons.delete_outline_rounded,
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await onRemove();
+            },
+          ),
+        ],
+      ),
     );
   }
 }

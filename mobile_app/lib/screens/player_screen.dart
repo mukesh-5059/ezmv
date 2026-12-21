@@ -8,6 +8,24 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../theme.dart';
 import '../widgets/player_drawers.dart';
 
+Future<void> applyAppPreferredOrientations({bool? isTablet}) {
+  bool? tablet = isTablet;
+  if (tablet == null) {
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    if (views.isEmpty || views.first.devicePixelRatio <= 0 || views.first.physicalSize == Size.zero) return Future.value();
+    tablet = (views.first.physicalSize / views.first.devicePixelRatio).shortestSide >= 600;
+  }
+  debugPrint('[ORIENTATION] applyAppPreferredOrientations isTablet=$tablet');
+  return SystemChrome.setPreferredOrientations(tablet
+      ? const [
+          DeviceOrientation.portraitUp,
+          DeviceOrientation.portraitDown,
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]
+      : const [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown]);
+}
+
 class PlayerScreen extends StatefulWidget {
   final String? streamUrl;
   final Map<String, String>? headers;
@@ -133,6 +151,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _subtitleFontSize = 22.0;
   double _subtitleDelaySeconds = 0.0;
   bool _isSpeedingUp = false;
+  bool _useSoftwareVideoFallback = false;
+  bool _triedSoftwareFallbackForCurrentUrl = false;
   final BoxFit _fitMode = BoxFit.contain;
   final double _playbackRate = 1.0;
 
@@ -234,10 +254,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (_) {}
   }
 
-  void _configureHardwareAndBuffer(Player? p) {
+  void _configureHardwareAndBuffer(Player? p, {bool useSoftwareFallback = false}) {
     try {
       final platform = p?.platform as dynamic;
       platform?.setProperty('audio-channels', 'auto-safe');
+      platform?.setProperty('framedrop', 'vo');
+      platform?.setProperty('video-sync', 'audio');
+      platform?.setProperty('vd-lavc-threads', '4');
       platform?.setProperty('network-timeout', '45');
       platform?.setProperty(
         'demuxer-lavf-o',
@@ -250,6 +273,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       platform?.setProperty('demuxer-readahead-secs', '30');
       platform?.setProperty('demuxer-max-bytes', '64MiB');
       platform?.setProperty('demuxer-max-back-bytes', '32MiB');
+      if (useSoftwareFallback) {
+        platform?.setProperty('scale', 'bilinear');
+        platform?.setProperty('cscale', 'bilinear');
+        platform?.setProperty('dscale', 'bilinear');
+        platform?.setProperty('sws-scaler', 'fast-bilinear');
+        platform?.setProperty('opengl-pbo', 'yes');
+        platform?.setProperty('vd-lavc-skiploopfilter', 'nonref');
+      }
     } catch (_) {}
   }
 
@@ -265,14 +296,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _createPlayerAndController() {
     _surfaceAttachedForCurrentPlayer = false;
     final expectedEpoch = _playerEpoch;
+    final useSw = _useSoftwareVideoFallback;
     final player = Player(
       configuration: const PlayerConfiguration(bufferSize: 32 * 1024 * 1024),
     );
-    _configureHardwareAndBuffer(player);
+    _configureHardwareAndBuffer(player, useSoftwareFallback: useSw);
     _player = player;
     final controller = VideoController(
       player,
-      configuration: const VideoControllerConfiguration(enableHardwareAcceleration: true),
+      configuration: useSw
+          ? const VideoControllerConfiguration(
+              enableHardwareAcceleration: false,
+              vo: 'gpu',
+              hwdec: 'no',
+            )
+          : const VideoControllerConfiguration(
+              enableHardwareAcceleration: true,
+              vo: 'mediacodec_embed',
+              hwdec: 'mediacodec',
+            ),
     );
     _videoController = controller;
     _waitForSurfaceAttachAndSyncResume(controller, expectedEpoch);
@@ -639,6 +681,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Timer? errorDebounceTimer;
     _subscriptions.add(activePlayer.stream.error.listen((error) {
       if (!mounted || activeEpoch != _playerEpoch || error.isEmpty || _isScrapingStreams || _isSwitchingStream) return;
+      if (!_triedSoftwareFallbackForCurrentUrl && _isCodecOrHwdecError(error)) {
+        _trySoftwareVideoFallback();
+        return;
+      }
       final posAtError = activePlayer.state.position;
       errorDebounceTimer?.cancel();
       errorDebounceTimer = Timer(const Duration(milliseconds: 1800), () {
@@ -715,6 +761,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (pos > Duration.zero) {
         _playbackWatchdogTimer?.cancel();
         _playbackWatchdogTimer = null;
+      }
+      if (!_useSoftwareVideoFallback &&
+          !_triedSoftwareFallbackForCurrentUrl &&
+          pos > const Duration(seconds: 3) &&
+          activePlayer.state.playing &&
+          activePlayer.state.duration > Duration.zero &&
+          activePlayer.state.width == null &&
+          activePlayer.state.videoParams.dw == null &&
+          activePlayer.state.tracks.video.any((v) => v.id != 'no' && v.id != 'auto')) {
+        _trySoftwareVideoFallback();
+        return;
       }
       final dur = activePlayer.state.duration;
       if (_pendingResumePosition != null && _surfaceAttachedForCurrentPlayer && dur > Duration.zero) {
@@ -868,8 +925,47 @@ class _PlayerScreenState extends State<PlayerScreen> {
         'HTTP 504',
       }.contains(badge);
 
+  bool _isCodecOrHwdecError(String err) {
+    final low = err.toLowerCase();
+    return low.contains('codec') ||
+        low.contains('hwdec') ||
+        low.contains('mediacodec') ||
+        low.contains('decoder') ||
+        low.contains('could not open');
+  }
+
+  Future<bool> _trySoftwareVideoFallback() async {
+    if (_triedSoftwareFallbackForCurrentUrl || _currentStreamUrl.isEmpty || _isSwitchingStream) {
+      return false;
+    }
+    _triedSoftwareFallbackForCurrentUrl = true;
+    _useSoftwareVideoFallback = true;
+    final currentSource = _availableStreams.value.cast<StreamSource?>().firstWhere(
+          (s) => s != null && s.url == _currentStreamUrl,
+          orElse: () => null,
+        ) ??
+        StreamSource(
+          url: _currentStreamUrl,
+          quality: _currentQuality,
+          provider: _currentProvider,
+          headers: _currentHeaders,
+          subtitles: _currentStreamSubtitles,
+        );
+    _failedStreamUrls.remove(_currentStreamUrl);
+    await _switchStream(
+      currentSource,
+      preserveExistingPosition: true,
+      resetSubtitles: false,
+      preserveDecodeMode: true,
+    );
+    return true;
+  }
+
   Future<void> _handlePlaybackFailure(String err) async {
     if (!mounted || _isSwitchingStream || _currentStreamUrl.isEmpty) return;
+    if (!_triedSoftwareFallbackForCurrentUrl && _isCodecOrHwdecError(err)) {
+      if (await _trySoftwareVideoFallback()) return;
+    }
     _cancelPlaybackWatchdog();
     _failedStreamUrls.add(_currentStreamUrl);
 
@@ -1005,6 +1101,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     StreamSource newStream, {
     bool preserveExistingPosition = true,
     bool resetSubtitles = true,
+    bool preserveDecodeMode = false,
   }) async {
     if (_isSwitchingStream) return;
     _isSwitchingStream = true;
@@ -1030,6 +1127,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!mounted) {
         _isSwitchingStream = false;
         return;
+      }
+
+      if (!preserveDecodeMode) {
+        _useSoftwareVideoFallback = false;
+        _triedSoftwareFallbackForCurrentUrl = false;
       }
 
       _createPlayerAndController();
@@ -1604,10 +1706,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     WakelockPlus.disable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.portraitUp,
-      DeviceOrientation.portraitDown,
-    ]);
+    applyAppPreferredOrientations();
 
     super.dispose();
   }

@@ -88,7 +88,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _resumeEntry(ContinueWatchingEntry entry) async {
+  Future<void> _resumeEntry(ContinueWatchingEntry entry, {bool fromStart = false}) async {
     final summary = entry.toMovieSummary();
     final epLabel = (entry.isTv && entry.season != null && entry.episode != null)
         ? ' S${entry.season}E${entry.episode}'
@@ -103,7 +103,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           mediaType: summary.mediaType,
           season: entry.season,
           episode: entry.episode,
-          initialPositionSeconds: entry.positionMs ~/ 1000,
+          initialPositionSeconds: fromStart ? 0 : entry.positionMs ~/ 1000,
           posterPath: summary.posterPath,
           backdropPath: summary.backdropPath,
           overview: summary.overview,
@@ -311,6 +311,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         progress: entry.progress,
                         subtitle: epTag,
                         onTap: () => _resumeEntry(entry),
+                        onLongPress: () => _showContinueActions(entry),
                       );
                     },
                     childCount: _continueItems.length,
@@ -331,6 +332,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             sliver: _adaptiveMovieGrid(
               items: _watchlist,
               isWatchedFn: (_) => false,
+              onLongPressFn: (idx) => _showWatchlistActions(_watchlist[idx]),
             ),
           ),
         ];
@@ -347,6 +349,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               isWatchedFn: (idx) =>
                   _historyItems[idx].state == LibraryMediaState.completed ||
                   _historyItems[idx].state == LibraryMediaState.caughtUp,
+              onLongPressFn: (idx) => _showHistoryActions(_historyItems[idx]),
             ),
           ),
         ];
@@ -394,7 +397,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? 'S${entry.season} E${entry.episode} · ${_formatRemaining(entry.positionMs, entry.durationMs)}'
         : _formatRemaining(entry.positionMs, entry.durationMs);
 
-    return Container(
+    return InkWell(
+      onLongPress: () => _showContinueActions(entry),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: MobileTheme.surface,
@@ -481,14 +487,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
               child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22),
             ),
           ),
+          IconButton(
+            icon: const Icon(Icons.more_vert_rounded, color: MobileTheme.textSecondary, size: 20),
+            onPressed: () => _showContinueActions(entry),
+          ),
         ],
       ),
+    ),
     );
   }
 
   Widget _adaptiveMovieGrid({
     required List<MovieSummary> items,
     required bool Function(int index) isWatchedFn,
+    void Function(int index)? onLongPressFn,
   }) {
     return SliverLayoutBuilder(
       builder: (context, constraints) {
@@ -505,6 +517,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               movie: items[index],
               width: double.infinity,
               isWatched: isWatchedFn(index),
+              onLongPress: onLongPressFn != null ? () => onLongPressFn(index) : null,
               onTap: () {
                 Navigator.push(
                   context,
@@ -519,8 +532,100 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  Future<void> _showContinueActions(ContinueWatchingEntry entry) async {
+    final movie = entry.toMovieSummary();
+    await _showActionSheet(
+      title: entry.title,
+      actions: [
+        _SheetAction(Icons.play_arrow_rounded, 'Resume', () => _resumeEntry(entry)),
+        _SheetAction(Icons.replay_rounded, 'Start Over', () => _resumeEntry(entry, fromStart: true)),
+        _SheetAction(Icons.visibility_off_outlined, 'Remove from Continue Watching', () async {
+          await StorageService.instance.removeContinueWatching(movie.imdbId, tmdbId: movie.tmdbId, mediaType: movie.mediaType);
+          await _loadData();
+        }),
+        _SheetAction(Icons.delete_outline_rounded, 'Remove from History', () async {
+          await StorageService.instance.removeCompletedByIds(movie.imdbId, tmdbId: movie.tmdbId, mediaType: movie.mediaType);
+          await _loadData();
+        }, isDestructive: true),
+      ],
+    );
+  }
+
+  Future<void> _showHistoryActions(LibraryHistoryItem item) async {
+    final movie = item.toMovieSummary();
+    await _showActionSheet(
+      title: item.title,
+      actions: [
+        _SheetAction(Icons.info_outline_rounded, 'Open Details', () {
+          Navigator.push(context, MaterialPageRoute(builder: (_) => DetailsScreen(movie: movie))).then((_) => _loadData());
+        }),
+        _SheetAction(Icons.delete_outline_rounded, 'Remove from History', () async {
+          await StorageService.instance.removeHistoryItem(item.mediaKey);
+          await _loadData();
+        }, isDestructive: true),
+      ],
+    );
+  }
+
+  Future<void> _showWatchlistActions(MovieSummary movie) async {
+    await _showActionSheet(
+      title: movie.title,
+      actions: [
+        _SheetAction(Icons.info_outline_rounded, 'Open Details', () {
+          Navigator.push(context, MaterialPageRoute(builder: (_) => DetailsScreen(movie: movie))).then((_) => _loadData());
+        }),
+        _SheetAction(Icons.bookmark_remove_outlined, 'Remove from Watchlist', () async {
+          await StorageService.instance.removeFromWatchlist(movie.imdbId, tmdbId: movie.tmdbId);
+          await _loadData();
+        }, isDestructive: true),
+      ],
+    );
+  }
+
+  Future<void> _showActionSheet({required String title, required List<_SheetAction> actions}) {
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: MobileTheme.surfaceElevated,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 6, 18, 8),
+                child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),
+              ),
+              for (final a in actions)
+                ListTile(
+                  leading: Icon(a.icon, color: a.isDestructive ? Colors.redAccent : Colors.white70, size: 21),
+                  title: Text(a.label, style: TextStyle(color: a.isDestructive ? Colors.redAccent : Colors.white, fontSize: 14)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    a.onTap();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _starredListCard(TraktList list) {
     return InkWell(
+      onLongPress: () => _showActionSheet(
+        title: list.name,
+        actions: [
+          _SheetAction(Icons.delete_outline_rounded, 'Remove Starred List', () async {
+            await StorageService.instance.removeStarredList(list.id);
+            await _loadData();
+          }, isDestructive: true),
+        ],
+      ),
       onTap: () {
         Navigator.push(
           context,
@@ -610,4 +715,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
   }
+}
+
+class _SheetAction {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool isDestructive;
+  const _SheetAction(this.icon, this.label, this.onTap, {this.isDestructive = false});
 }

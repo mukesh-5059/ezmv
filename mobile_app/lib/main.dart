@@ -120,10 +120,22 @@ class _MobileRootScreenState extends State<MobileRootScreen> {
   final ValueNotifier<({int watching, int completed, int watchlist})> _libraryCounts =
       ValueNotifier((watching: 0, completed: 0, watchlist: 0));
 
+  bool? _lastIsTablet;
+
   @override
   void initState() {
     super.initState();
     _refreshLibraryCounts();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final isTablet = MediaQuery.sizeOf(context).shortestSide >= 600;
+    if (_lastIsTablet != isTablet) {
+      _lastIsTablet = isTablet;
+      applyAppPreferredOrientations(isTablet: isTablet);
+    }
   }
 
   @override

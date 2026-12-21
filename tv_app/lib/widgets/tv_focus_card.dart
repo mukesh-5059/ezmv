@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../theme.dart';
 import 'tv_shortcuts.dart';
 
@@ -15,6 +16,7 @@ class TvFocusCard extends StatefulWidget {
   final String posterUrl;
   final String title;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final double? rating;
   final double? progress;
   final bool isTv;
@@ -35,6 +37,7 @@ class TvFocusCard extends StatefulWidget {
     required this.posterUrl,
     required this.title,
     required this.onTap,
+    this.onLongPress,
     this.rating,
     this.progress,
     this.isTv = false,
@@ -141,6 +144,13 @@ class _TvFocusCardState extends State<TvFocusCard> {
         widget.onFocusChanged?.call(focused);
       },
       onKeyEvent: (node, event) {
+        if (widget.onLongPress != null &&
+            event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.contextMenu ||
+                event.logicalKey == LogicalKeyboardKey.info)) {
+          widget.onLongPress!();
+          return KeyEventResult.handled;
+        }
         if (widget.onKeyEvent != null) {
           final res = widget.onKeyEvent!(node, event);
           if (res != KeyEventResult.ignored) return res;
@@ -153,6 +163,7 @@ class _TvFocusCardState extends State<TvFocusCard> {
       child: RepaintBoundary(
         child: GestureDetector(
           onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
           child: AnimatedScale(
           scale: _isFocused ? TVTheme.focusScale : 1.0,
           duration: TVTheme.focusDuration,

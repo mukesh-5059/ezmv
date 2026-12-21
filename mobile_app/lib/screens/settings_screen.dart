@@ -26,6 +26,10 @@ class SettingsScreenState extends State<SettingsScreen> {
   bool? _isServerConnected;
   bool _isLoading = true;
 
+  AppStorageBreakdown? _storage;
+  int _memoryImageBytes = 0;
+  bool _isLoadingStorage = false;
+
   @override
   void initState() {
     super.initState();
@@ -40,7 +44,33 @@ class SettingsScreenState extends State<SettingsScreen> {
   }
 
   void loadCacheInfo() {
-    _loadSettings();
+    _refreshStorageStats();
+  }
+
+  Future<void> _refreshStorageStats() async {
+    if (_isLoadingStorage) return;
+    if (mounted) setState(() => _isLoadingStorage = true);
+    try {
+      final breakdown = await StorageService.instance.getStorageBreakdown();
+      final memImgBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
+      if (mounted) {
+        setState(() {
+          _storage = breakdown;
+          _memoryImageBytes = memImgBytes;
+          _isLoadingStorage = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingStorage = false);
+    }
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 
   Future<void> _loadSettings() async {
@@ -71,6 +101,7 @@ class SettingsScreenState extends State<SettingsScreen> {
         _isLoading = false;
       });
       _testServerConnection();
+      _refreshStorageStats();
     }
   }
 
@@ -173,13 +204,211 @@ class SettingsScreenState extends State<SettingsScreen> {
     if (confirm == true) {
       await StorageService.instance.clearContinueWatching();
       await StorageService.instance.clearCompletedWatching();
+      await StorageService.instance.compactDatabase();
+      await _refreshStorageStats();
       _showToast('Watch history cleared');
     }
   }
 
   Future<void> _clearAppCache() async {
     await AppSettingsService.instance.clearScraperCache();
-    _showToast('Scraper and runtime cache cleared');
+    SourceOrchestrator.clearMemoryCache();
+    ApiClient.instance.clearCache();
+    await StorageService.instance.compactDatabase();
+    await _refreshStorageStats();
+    _showToast('Scraper and stream cache cleared');
+  }
+
+  Future<void> _clearTempAndImageCache() async {
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    await StorageService.instance.clearAppTempCache();
+    ApiClient.instance.clearCache();
+    await _refreshStorageStats();
+    _showToast('Image and temp cache cleared');
+  }
+
+  Widget _storageRow(String label, String detail, int bytes, Color dotColor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(color: Colors.white, fontSize: 13)),
+                if (detail.isNotEmpty)
+                  Text(detail, style: const TextStyle(color: MobileTheme.textSecondary, fontSize: 11)),
+              ],
+            ),
+          ),
+          Text(
+            _formatBytes(bytes),
+            style: const TextStyle(
+              color: MobileTheme.textBody,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDataAndStorageSection() {
+    final s = _storage;
+    final scraperAndStreamBytes = (s?.scraperScriptBytes ?? 0) + (s?.streamCacheBytes ?? 0);
+    final tempAndRamBytes = (s?.tempCacheBytes ?? 0) + _memoryImageBytes;
+    final historyBytes = s?.historyLibraryBytes ?? 0;
+    final totalUsedBytes = (s?.totalDiskBytes ?? 0) + _memoryImageBytes;
+    final otherBytes = totalUsedBytes - historyBytes - scraperAndStreamBytes - tempAndRamBytes;
+
+    return _buildCard(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Total Storage Used', style: TextStyle(color: MobileTheme.textSecondary, fontSize: 12)),
+                  const SizedBox(height: 2),
+                  Text(
+                    s == null ? 'Measuring…' : _formatBytes(totalUsedBytes),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: _isLoadingStorage
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: MobileTheme.accent))
+                  : const Icon(Icons.refresh_rounded, color: Colors.white70, size: 20),
+              tooltip: 'Recalculate Storage',
+              onPressed: _isLoadingStorage ? null : _refreshStorageStats,
+            ),
+          ],
+        ),
+        if (s != null && totalUsedBytes > 0) ...[
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: Container(
+              height: 6,
+              color: MobileTheme.surfaceElevated,
+              child: Row(
+                children: [
+                  if (historyBytes > 0)
+                    Expanded(
+                      flex: ((historyBytes * 1000) / totalUsedBytes).round().clamp(15, 1000),
+                      child: Container(color: const Color(0xFF3B82F6)),
+                    ),
+                  if (scraperAndStreamBytes > 0)
+                    Expanded(
+                      flex: ((scraperAndStreamBytes * 1000) / totalUsedBytes).round().clamp(15, 1000),
+                      child: Container(color: MobileTheme.accent),
+                    ),
+                  if (tempAndRamBytes > 0)
+                    Expanded(
+                      flex: ((tempAndRamBytes * 1000) / totalUsedBytes).round().clamp(15, 1000),
+                      child: Container(color: const Color(0xFFF59E0B)),
+                    ),
+                  if (otherBytes > 0)
+                    Expanded(
+                      flex: ((otherBytes * 1000) / totalUsedBytes).round().clamp(15, 1000),
+                      child: Container(color: const Color(0xFF64748B)),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        _storageRow(
+          'Watch History & Library',
+          s == null ? '' : '${s.historyCount} tracked titles · SQLite DB',
+          historyBytes,
+          const Color(0xFF3B82F6),
+        ),
+        _storageRow(
+          'Scraper & Stream Cache',
+          s == null ? '' : '${s.cachedScriptCount} scripts · ${s.cachedStreamTitles} cached titles',
+          scraperAndStreamBytes,
+          MobileTheme.accent,
+        ),
+        _storageRow(
+          'Images & Temp Cache',
+          'Disk temp (${_formatBytes(s?.tempCacheBytes ?? 0)}) · RAM (${_formatBytes(_memoryImageBytes)})',
+          tempAndRamBytes,
+          const Color(0xFFF59E0B),
+        ),
+        if (otherBytes > 0)
+          _storageRow(
+            'Preferences & App Files',
+            'Settings, search history & files',
+            otherBytes,
+            const Color(0xFF64748B),
+          ),
+        const Divider(color: Colors.white12, height: 22),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white70,
+              side: const BorderSide(color: Colors.white24),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+            icon: const Icon(Icons.history_rounded, size: 18),
+            label: const Text('Clear Watch History & Progress'),
+            onPressed: _clearHistory,
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: MobileTheme.accent,
+              side: BorderSide(color: MobileTheme.accent.withValues(alpha: 0.4)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            label: const Text('Clear Scraper & Stream Cache'),
+            onPressed: _clearAppCache,
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white70,
+              side: const BorderSide(color: Colors.white24),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+            icon: const Icon(Icons.cleaning_services_rounded, size: 17),
+            label: const Text('Clear Image & Temp Cache'),
+            onPressed: _clearTempAndImageCache,
+          ),
+        ),
+      ],
+    );
   }
 
   void _showToast(String message, {bool isError = false}) {
@@ -371,6 +600,10 @@ class SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
 
+          // DATA & STORAGE (above Sources)
+          _buildSectionHeader('DATA & STORAGE'),
+          _buildDataAndStorageSection(),
+
           // EXTENSION REPO & SOURCES
           _buildSectionHeader('SCRAPER SOURCES & REPO'),
           _buildCard(
@@ -525,42 +758,6 @@ class SettingsScreenState extends State<SettingsScreen> {
                   ),
                   onPressed: _resetServerUrl,
                   child: const Text('Reset Server to Default'),
-                ),
-              ),
-            ],
-          ),
-
-          // STORAGE & DATA CLEARING
-          _buildSectionHeader('DATA & RESET'),
-          _buildCard(
-            children: [
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white70,
-                    side: const BorderSide(color: Colors.white24),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  icon: const Icon(Icons.history_rounded, size: 18),
-                  label: const Text('Clear Watch History & Progress'),
-                  onPressed: _clearHistory,
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: MobileTheme.accent,
-                    side: BorderSide(color: MobileTheme.accent.withValues(alpha: 0.4)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                  label: const Text('Clear Scraper & Script Cache'),
-                  onPressed: _clearAppCache,
                 ),
               ),
             ],

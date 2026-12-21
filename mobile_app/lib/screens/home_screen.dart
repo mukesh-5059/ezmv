@@ -361,6 +361,14 @@ class HomeScreenState extends State<HomeScreen> {
                     episode: entry.episode,
                     initialSec: entry.positionMs ~/ 1000,
                   ),
+                  onRemove: () async {
+                    await StorageService.instance.removeContinueWatching(
+                      movie.imdbId,
+                      tmdbId: movie.tmdbId,
+                      mediaType: movie.mediaType,
+                    );
+                    await _refreshLocalLibrary();
+                  },
                   isResume: true,
                 ),
               );
@@ -388,6 +396,7 @@ class HomeScreenState extends State<HomeScreen> {
     required String subtitle,
     double? progress,
     required VoidCallback onPlay,
+    VoidCallback? onRemove,
     required bool isResume,
   }) {
     final thumb = movie.backdropUrlSized('w300').isNotEmpty ? movie.backdropUrlSized('w300') : movie.posterUrl;
@@ -473,6 +482,15 @@ class HomeScreenState extends State<HomeScreen> {
               child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 20),
             ),
           ),
+          if (onRemove != null) ...[
+            const SizedBox(width: 4),
+            IconButton(
+              icon: const Icon(Icons.close_rounded, color: MobileTheme.textSecondary, size: 18),
+              tooltip: 'Remove from Continue Watching',
+              visualDensity: VisualDensity.compact,
+              onPressed: onRemove,
+            ),
+          ],
         ],
       ),
     );

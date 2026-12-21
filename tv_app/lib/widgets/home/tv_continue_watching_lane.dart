@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_core/shared_core.dart';
 import '../../theme.dart';
+import '../tv_focus_button.dart';
 import '../tv_focus_card.dart';
 import '../tv_unified_header_strip.dart';
 
@@ -253,6 +254,7 @@ class TvContinueWatchingLaneState extends State<TvContinueWatchingLane> with Aut
                     },
                     onKeyEvent: (node, event) => _handleCardKeyEvent(event, index),
                     onTap: () => widget.onResume(entry),
+                    onLongPress: () => _showEntryActions(entry),
                   ),
                 );
               },
@@ -261,6 +263,48 @@ class TvContinueWatchingLaneState extends State<TvContinueWatchingLane> with Aut
         ),
         const SizedBox(height: 20),
       ],
+    );
+  }
+
+  Future<void> _showEntryActions(ContinueWatchingEntry entry) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: TVTheme.surfaceElevated,
+        title: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white)),
+        actions: [
+          TvFocusButton(
+            label: 'Open Details',
+            isPrimary: false,
+            autofocus: true,
+            onPressed: () {
+              Navigator.pop(ctx);
+              widget.onResume(entry);
+            },
+          ),
+          TvFocusButton(
+            label: 'Remove from Continue Watching',
+            isPrimary: false,
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await StorageService.instance.removeContinueWatching(entry.imdbId, tmdbId: entry.tmdbId, mediaType: entry.mediaType);
+              await refresh();
+              widget.onWatchHistoryCleared?.call();
+            },
+          ),
+          TvFocusButton(
+            label: 'Remove from History',
+            isPrimary: false,
+            icon: Icons.delete_outline_rounded,
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await StorageService.instance.removeCompletedByIds(entry.imdbId, tmdbId: entry.tmdbId, mediaType: entry.mediaType);
+              await refresh();
+              widget.onWatchHistoryCleared?.call();
+            },
+          ),
+        ],
+      ),
     );
   }
 }

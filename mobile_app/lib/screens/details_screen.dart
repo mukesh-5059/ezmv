@@ -225,6 +225,33 @@ class _DetailsScreenState extends State<DetailsScreen> {
       }
     }
 
+    if (initialSeconds >= 15 && mounted) {
+      final resumeChoice = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: MobileTheme.surfaceElevated,
+          title: const Text('Resume Playback?', style: TextStyle(color: Colors.white)),
+          content: Text(
+            'Continue watching from ${_formatPlaybackTime(initialSeconds)}?',
+            style: const TextStyle(color: MobileTheme.textBody),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Start Over', style: TextStyle(color: MobileTheme.textSecondary)),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: MobileTheme.accent),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Resume', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+      if (resumeChoice == null) return;
+      if (resumeChoice == false) initialSeconds = 0;
+    }
+
     if (!mounted) return;
     await Navigator.push(
       context,
@@ -1096,7 +1123,13 @@ class _DetailsScreenState extends State<DetailsScreen> {
       return Wrap(
         spacing: 10,
         runSpacing: 10,
-        children: [playButton, watchlistButton, watchedButton],
+        children: [
+          playButton,
+          watchlistButton,
+          watchedButton,
+          if (_libraryItem != null && _libraryItem!.state != LibraryMediaState.none)
+            _removeHistoryButton(),
+        ],
       );
     }
 
@@ -1110,9 +1143,45 @@ class _DetailsScreenState extends State<DetailsScreen> {
             Expanded(child: watchlistButton),
             const SizedBox(width: 10),
             Expanded(child: watchedButton),
+            if (_libraryItem != null && _libraryItem!.state != LibraryMediaState.none) ...[
+              const SizedBox(width: 8),
+              _removeHistoryButton(),
+            ],
           ],
         ),
       ],
+    );
+  }
+
+  String _formatPlaybackTime(int seconds) {
+    final h = seconds ~/ 3600;
+    final m = (seconds % 3600) ~/ 60;
+    final s = seconds % 60;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
+  }
+
+  Widget _removeHistoryButton() {
+    return SizedBox(
+      height: 46,
+      width: 46,
+      child: OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          backgroundColor: MobileTheme.surface.withValues(alpha: 0.9),
+          foregroundColor: MobileTheme.textSecondary,
+          side: const BorderSide(color: MobileTheme.borderSubtle),
+          padding: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        onPressed: () async {
+          await StorageService.instance.removeHistoryItem(_libraryItem!.mediaKey);
+          await _loadLocalState();
+        },
+        child: const Tooltip(
+          message: 'Remove from History',
+          child: Icon(Icons.delete_outline_rounded, size: 19),
+        ),
+      ),
     );
   }
 
