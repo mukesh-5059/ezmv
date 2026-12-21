@@ -286,6 +286,8 @@ class ApiClient {
     String imdbId, {
     int? season,
     int? episode,
+    int? tvdbSeason,
+    int? tvdbEpisode,
     String? originalLanguage,
     String? defaultLanguage,
     bool refresh = false,
@@ -293,6 +295,8 @@ class ApiClient {
     final queryParams = <String, String>{};
     if (season != null) queryParams['season'] = '$season';
     if (episode != null) queryParams['episode'] = '$episode';
+    if (tvdbSeason != null && tvdbSeason > 0) queryParams['tvdb_season'] = '$tvdbSeason';
+    if (tvdbEpisode != null && tvdbEpisode > 0) queryParams['tvdb_episode'] = '$tvdbEpisode';
     if (originalLanguage != null && originalLanguage.isNotEmpty) {
       queryParams['original_language'] = originalLanguage;
     }
@@ -312,6 +316,8 @@ class ApiClient {
     String imdbId, {
     int? season,
     int? episode,
+    int? tvdbSeason,
+    int? tvdbEpisode,
     String? originalLanguage,
     String? defaultLanguage,
     bool refresh = false,
@@ -319,6 +325,8 @@ class ApiClient {
     final queryParams = <String, String>{'sse': 'true'};
     if (season != null) queryParams['season'] = '$season';
     if (episode != null) queryParams['episode'] = '$episode';
+    if (tvdbSeason != null && tvdbSeason > 0) queryParams['tvdb_season'] = '$tvdbSeason';
+    if (tvdbEpisode != null && tvdbEpisode > 0) queryParams['tvdb_episode'] = '$tvdbEpisode';
     if (originalLanguage != null && originalLanguage.isNotEmpty) {
       queryParams['original_language'] = originalLanguage;
     }

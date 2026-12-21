@@ -1,3 +1,11 @@
+import { Context } from 'hono';
+
+export function deferCacheWrite(c: Context<any>, work: Promise<unknown>): void {
+  try {
+    c.executionCtx.waitUntil(work.catch(() => {}));
+  } catch {}
+}
+
 export class CacheService {
   private cache?: Cache;
 

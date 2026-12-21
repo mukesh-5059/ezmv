@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Loader2,
   Play,
   Plus,
   Star,
@@ -502,14 +503,33 @@ export function DetailsPage() {
               )}
 
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => launchPlayer(isTv ? activeTarget : undefined)}
-                  className="col-span-2 sm:col-span-1 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#E50914] px-6 py-3 text-sm sm:text-base font-bold text-white hover:bg-[#FF3B30] active:scale-[0.98] cursor-pointer"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>{primaryPlayLabel()}</span>
-                </button>
+                {(() => {
+                  const isPlayLocked = isTv && ((loading && !details) || loadingSeason);
+                  const playLabel = isPlayLocked
+                    ? loading && !details
+                      ? 'Loading seasons…'
+                      : 'Loading episodes…'
+                    : primaryPlayLabel();
+                  return (
+                    <button
+                      type="button"
+                      disabled={isPlayLocked}
+                      onClick={() => launchPlayer(isTv ? activeTarget : undefined)}
+                      className={`col-span-2 sm:col-span-1 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm sm:text-base font-bold text-white ${
+                        isPlayLocked
+                          ? 'bg-[#E50914]/50 text-white/80 cursor-wait'
+                          : 'bg-[#E50914] hover:bg-[#FF3B30] active:scale-[0.98] cursor-pointer'
+                      }`}
+                    >
+                      {isPlayLocked ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Play className="h-4 w-4 fill-current" />
+                      )}
+                      <span>{playLabel}</span>
+                    </button>
+                  );
+                })()}
 
                 <button
                   type="button"
@@ -538,6 +558,19 @@ export function DetailsPage() {
 
       {isTv && (
         <div className="px-3.5 sm:px-9 pt-6 sm:pt-8 space-y-8 sm:space-y-10">
+        {isTv && loading && !details && (
+          <section className="space-y-3.5 sm:space-y-4">
+            <div className="flex items-center gap-3">
+              <h2 className="text-lg sm:text-xl font-bold text-white">Episodes</h2>
+              <span className="text-xs font-medium text-[#9E9EA7]">Loading seasons…</span>
+            </div>
+            <div className="space-y-3 animate-pulse">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="h-20 sm:h-24 rounded-xl bg-[#131418]" />
+              ))}
+            </div>
+          </section>
+        )}
         {isTv && seasons.length > 0 && (
           <section className="space-y-3.5 sm:space-y-4">
             <div className="flex items-center justify-between gap-3">

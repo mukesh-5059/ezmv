@@ -9,9 +9,12 @@ class StreamSelector {
     required String title,
     List<StreamSource> streams = const [],
     String? imdbId,
+    int? tmdbId,
     String mediaType = 'movie',
     int? season,
     int? episode,
+    TvSeason? seasonData,
+    TvEpisode? episodeData,
     int? year,
     List<String> genres = const [],
     String? originalLanguage,
@@ -32,9 +35,12 @@ class StreamSelector {
           title: title,
           initialStreams: streams,
           imdbId: imdbId,
+          tmdbId: tmdbId,
           mediaType: mediaType,
           season: season,
           episode: episode,
+          seasonData: seasonData,
+          episodeData: episodeData,
           year: year,
           genres: genres,
           originalLanguage: originalLanguage,
@@ -55,9 +61,12 @@ class _StreamSelectorDialog extends StatefulWidget {
   final String title;
   final List<StreamSource> initialStreams;
   final String? imdbId;
+  final int? tmdbId;
   final String mediaType;
   final int? season;
   final int? episode;
+  final TvSeason? seasonData;
+  final TvEpisode? episodeData;
   final int? year;
   final List<String> genres;
   final String? originalLanguage;
@@ -73,9 +82,12 @@ class _StreamSelectorDialog extends StatefulWidget {
     required this.title,
     required this.initialStreams,
     this.imdbId,
+    this.tmdbId,
     required this.mediaType,
     this.season,
     this.episode,
+    this.seasonData,
+    this.episodeData,
     this.year,
     this.genres = const [],
     this.originalLanguage,
@@ -141,8 +153,9 @@ class _StreamSelectorDialogState extends State<_StreamSelectorDialog> {
       return;
     }
     _orchestrator = orchestrator;
-    final target = MediaScrapeTarget(
+    final target = await MediaScrapeTarget.resolve(
       imdbId: widget.imdbId ?? '',
+      tmdbId: widget.tmdbId,
       title: widget.title,
       mediaType: widget.mediaType,
       season: widget.season,
@@ -151,7 +164,13 @@ class _StreamSelectorDialogState extends State<_StreamSelectorDialog> {
       genres: widget.genres,
       originalLanguage: widget.originalLanguage,
       defaultLanguage: widget.defaultLanguage,
+      seasonData: widget.seasonData,
+      episodeData: widget.episodeData,
     );
+    if (!mounted) {
+      orchestrator.cancel();
+      return;
+    }
 
     try {
       final List<StreamSource> allStreams;

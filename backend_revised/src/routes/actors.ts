@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { Bindings, PersonDetailsResponse, Variables } from '../types';
 import { ActorsService } from '../services/actors';
-import { CacheService } from '../services/cache';
+import { CacheService, deferCacheWrite } from '../services/cache';
 
 export const actorsRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -18,8 +18,7 @@ actorsRouter.get('/:tmdb_id', async (c) => {
     return c.json({ error: 'Invalid actor/person id parameter.' }, 400);
   }
 
-  const origin = new URL(c.req.url).origin;
-  const cacheKey = `${origin}/api/v1/actors/${personId}`;
+  const cacheKey = `https://cache.internal/v2/actors/${personId}`;
   const cacheService = new CacheService();
 
   const trace = c.get('trace');
@@ -38,7 +37,7 @@ actorsRouter.get('/:tmdb_id', async (c) => {
 
   if (!personDetails) return c.json({ error: `Person ${personId} not found.` }, 404);
 
-  await cacheService.set(cacheKey, personDetails, 604800);
+  deferCacheWrite(c, cacheService.set(cacheKey, personDetails, 604800));
   c.header('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
 
   return c.json(personDetails);

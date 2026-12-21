@@ -194,6 +194,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     };
   }
 
+  Future<MediaScrapeTarget> _buildScrapeTarget() {
+    final summary = _mediaSummary;
+    final seasonData = (_drawerSeason != null && _drawerSeason!.seasonNumber == _currentSeason)
+        ? _drawerSeason
+        : null;
+    return MediaScrapeTarget.resolve(
+      imdbId: widget.imdbId,
+      tmdbId: widget.tmdbId,
+      title: summary.title,
+      mediaType: widget.mediaType,
+      season: _currentSeason,
+      episode: _currentEpisode,
+      year: int.tryParse(summary.releaseDate.split('-').first),
+      genres: summary.genres.map((g) => g.name).toList(),
+      originalLanguage: summary.originalLanguage,
+      seasonData: seasonData,
+    );
+  }
+
   MovieSummary get _mediaSummary => MovieSummary(
         imdbId: widget.imdbId,
         tmdbId: widget.tmdbId,
@@ -542,17 +561,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       final orchestrator = await SourceOrchestrator.createRemoteOrchestrator();
       _orchestrator = orchestrator;
-      final summary = _mediaSummary;
-      final target = MediaScrapeTarget(
-        imdbId: widget.imdbId,
-        title: summary.title,
-        mediaType: widget.mediaType,
-        season: _currentSeason,
-        episode: _currentEpisode,
-        year: int.tryParse(summary.releaseDate.split('-').first),
-        genres: summary.genres.map((g) => g.name).toList(),
-        originalLanguage: summary.originalLanguage,
-      );
+      final target = await _buildScrapeTarget();
 
       final plans = orchestrator.planBatches(target);
       final totalBatches = plans.isEmpty ? 1 : plans.length;
@@ -1508,17 +1517,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       final orchestrator = await SourceOrchestrator.createRemoteOrchestrator();
       _drawerRefreshOrchestrator = orchestrator;
-      final summary = _mediaSummary;
-      final target = MediaScrapeTarget(
-        imdbId: widget.imdbId,
-        title: summary.title,
-        mediaType: widget.mediaType,
-        season: _currentSeason,
-        episode: _currentEpisode,
-        year: int.tryParse(summary.releaseDate.split('-').first),
-        genres: summary.genres.map((g) => g.name).toList(),
-        originalLanguage: summary.originalLanguage,
-      );
+      final target = await _buildScrapeTarget();
 
       final plans = orchestrator.planBatches(target);
       final totalBatches = plans.isEmpty ? 1 : plans.length;
@@ -1599,17 +1598,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       final orchestrator = await SourceOrchestrator.createRemoteOrchestrator();
       _drawerRefreshOrchestrator = orchestrator;
-      final summary = _mediaSummary;
-      final target = MediaScrapeTarget(
-        imdbId: widget.imdbId,
-        title: summary.title,
-        mediaType: widget.mediaType,
-        season: _currentSeason,
-        episode: _currentEpisode,
-        year: int.tryParse(summary.releaseDate.split('-').first),
-        genres: summary.genres.map((g) => g.name).toList(),
-        originalLanguage: summary.originalLanguage,
-      );
+      final target = await _buildScrapeTarget();
 
       final res = await orchestrator.scrapeBatch(
         target: target,

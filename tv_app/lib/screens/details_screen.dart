@@ -54,6 +54,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
   // TV state
   int _selectedSeasonNumber = 1;
   TvSeason? _currentSeason;
+  bool _isLoadingSeason = false;
   LibraryHistoryItem? _libraryItem;
 
   String get _effectiveImdbId =>
@@ -124,6 +125,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
         setState(() {
           _details = details;
           _isLoading = false;
+          if (_isTv && details.seasons.isNotEmpty) _isLoadingSeason = true;
         });
 
         if (_isTv) {
@@ -154,9 +156,13 @@ class _DetailsScreenState extends State<DetailsScreen> {
   }
 
   Future<void> _loadSeason(int seasonNum, int tmdbId) async {
-    if (tmdbId <= 0) return;
+    if (tmdbId <= 0) {
+      if (mounted && _isLoadingSeason) setState(() => _isLoadingSeason = false);
+      return;
+    }
     setState(() {
       _selectedSeasonNumber = seasonNum;
+      _isLoadingSeason = true;
     });
 
     try {
@@ -164,13 +170,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
       if (mounted) {
         setState(() {
           _currentSeason = season;
+          _isLoadingSeason = false;
         });
         if (_details != null) {
           await StorageService.instance.syncSeriesMetadata(_details!, loadedSeason: season);
           await _refreshLocalState();
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingSeason = false);
+    }
   }
 
   Future<void> _toggleWatchlist() async {
@@ -276,9 +285,12 @@ class _DetailsScreenState extends State<DetailsScreen> {
       context: context,
       title: epTitle,
       imdbId: effectiveImdbId,
+      tmdbId: _details?.tmdbId ?? widget.tmdbId ?? widget.initialMovie?.tmdbId,
       mediaType: 'tv',
       season: target.season,
       episode: target.episode,
+      seasonData: _currentSeason,
+      episodeData: matchedEp,
       year: int.tryParse((_details?.releaseDate ?? widget.initialMovie?.releaseDate ?? '').split('-').first),
       genres: genreList,
       originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
@@ -786,20 +798,50 @@ class _DetailsScreenState extends State<DetailsScreen> {
                               spacing: 14,
                               runSpacing: 12,
                               children: [
-                                TvFocusButton(
-                                  focusNode: _playButtonFocusNode,
-                                  autofocus: true,
-                                  label: _primaryPlayLabel(),
-                                  isPrimary: true,
-                                  icon: Icons.play_arrow,
-                                  onPressed: () {
-                                    if (_isTv) {
-                                      _playActiveEpisode();
-                                    } else {
-                                      _playTopStream();
-                                    }
-                                  },
-                                ),
+                                (() {
+                                  final isPlayLocked = _isTv && ((_isLoading && _details == null) || _isLoadingSeason);
+                                  final playLabel = isPlayLocked
+                                      ? (_details == null ? 'Loading seasons...' : 'Loading episodes...')
+                                      : _primaryPlayLabel();
+                                  return TvFocusButton(
+                                    focusNode: _playButtonFocusNode,
+                                    autofocus: true,
+                                    label: playLabel,
+                                    isPrimary: !isPlayLocked,
+                                    color: isPlayLocked ? TVTheme.surfaceElevated : null,
+                                    icon: isPlayLocked ? Icons.hourglass_top_rounded : Icons.play_arrow,
+                                    onPressed: isPlayLocked
+                                        ? () {}
+                                        : () {
+                                            if (_isTv) {
+                                              _playActiveEpisode();
+                                            } else {
+                                              _playTopStream();
+                                            }
+                                          },
+                                  );
+                                })(),
+                                if (_isTv && _isLoading && _details == null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                    decoration: BoxDecoration(
+                                      color: TVTheme.surface,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: TVTheme.surfaceElevated),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(strokeWidth: 2, color: TVTheme.accent),
+                                        ),
+                                        SizedBox(width: 8),
+                                        Text('Loading seasons...', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                                      ],
+                                    ),
+                                  ),
                                 if (_isTv && _details?.seasons.isNotEmpty == true)
                                   TvFocusButton(
                                     focusNode: _episodesButtonFocusNode,

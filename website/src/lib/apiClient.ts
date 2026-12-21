@@ -234,6 +234,8 @@ export const apiClient = {
       mediaType: MediaType;
       season?: number;
       episode?: number;
+      tvdbSeason?: number;
+      tvdbEpisode?: number;
       originalLanguage?: string;
       defaultLanguage?: string;
       refresh?: boolean;
@@ -248,6 +250,8 @@ export const apiClient = {
     if (params.mediaType === 'tv' && params.season && params.episode) {
       url.searchParams.set('season', String(params.season));
       url.searchParams.set('episode', String(params.episode));
+      if (params.tvdbSeason && params.tvdbSeason > 0) url.searchParams.set('tvdb_season', String(params.tvdbSeason));
+      if (params.tvdbEpisode && params.tvdbEpisode > 0) url.searchParams.set('tvdb_episode', String(params.tvdbEpisode));
     }
     if (params.originalLanguage) url.searchParams.set('original_language', params.originalLanguage);
     if (params.defaultLanguage) url.searchParams.set('default_language', params.defaultLanguage);

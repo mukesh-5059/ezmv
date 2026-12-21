@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { Bindings, DashboardResponse, LaneFilters, PaginatedLaneResponse, Variables } from '../types';
 import { LanesService } from '../services/lanes';
-import { CacheService } from '../services/cache';
+import { CacheService, deferCacheWrite } from '../services/cache';
 import { DASHBOARDS, DASHBOARDS_LIST } from '../config/dashboards';
 
 export const dashboardRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -18,8 +18,7 @@ dashboardRouter.get('/:dashboard_id', async (c) => {
   const dashboard = DASHBOARDS[dashboardId];
   if (!dashboard) return c.notFound();
 
-  const origin = new URL(c.req.url).origin;
-  const cacheKey = `${origin}/api/v1/dashboard/${dashboard.id}`;
+  const cacheKey = `https://cache.internal/v2/dashboard/${dashboard.id}`;
   const cacheService = new CacheService();
 
   const trace = c.get('trace');
@@ -49,7 +48,7 @@ dashboardRouter.get('/:dashboard_id', async (c) => {
     billboard,
     lanes: lanesOutput,
   };
-  await cacheService.set(cacheKey, responsePayload, 43200);
+  deferCacheWrite(c, cacheService.set(cacheKey, responsePayload, 43200));
 
   return c.json(responsePayload, 200, {
     'Cache-Control': 'public, max-age=43200, stale-while-revalidate=86400',
@@ -85,9 +84,8 @@ dashboardRouter.get('/:dashboard_id/lanes/:lane_id', async (c) => {
     sort_by: sortBy,
   };
 
-  const origin = new URL(c.req.url).origin;
   const filterKeyPart = `&t=${media_type}&g=${genre || ''}&y=${year || ''}&min_r=${min_rating || ''}&sort=${sortBy || ''}`;
-  const cacheKey = `${origin}/api/v1/dashboard/${dashboard.id}/lanes/${laneId}?page=${page}${filterKeyPart}`;
+  const cacheKey = `https://cache.internal/v2/dashboard/${dashboard.id}/lanes/${laneId}?page=${page}${filterKeyPart}`;
   const cacheService = new CacheService();
 
   const trace = c.get('trace');
@@ -105,7 +103,7 @@ dashboardRouter.get('/:dashboard_id/lanes/:lane_id', async (c) => {
   const lanesService = new LanesService(c.env);
   const result = await lanesService.getLaneItems(lane, page, PAGE_SIZE, filters, trace);
 
-  if (result.items.length > 0) await cacheService.set(cacheKey, result, 43200);
+  if (result.items.length > 0) deferCacheWrite(c, cacheService.set(cacheKey, result, 43200));
 
   return c.json(result, 200, {
     'Cache-Control': 'public, max-age=43200, stale-while-revalidate=86400',

@@ -9,40 +9,37 @@ export class MdblistService {
     this.apiKey = apiKey || '';
   }
 
+  private async postChunksConcurrent(
+    provider: 'imdb' | 'tmdb',
+    type: 'movie' | 'show',
+    ids: Array<string | number>,
+  ): Promise<MdblistItem[]> {
+    if (ids.length === 0) return [];
+    const chunks: Array<Array<string | number>> = [];
+    for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100));
+    const batches = await Promise.all(chunks.map((c) => this.postBatch(provider, type, c)));
+    return batches.flat();
+  }
+
   async batchMovies(imdbIds: string[], mediaType: 'all' | 'movie' | 'tv' = 'all'): Promise<MdblistItem[]> {
     if (!this.apiKey || imdbIds.length === 0) return [];
 
+    if (mediaType === 'movie') return this.postChunksConcurrent('imdb', 'movie', imdbIds);
+    if (mediaType === 'tv') return this.postChunksConcurrent('imdb', 'show', imdbIds);
+
+    const [movieItems, showItems] = await Promise.all([
+      this.postChunksConcurrent('imdb', 'movie', imdbIds),
+      this.postChunksConcurrent('imdb', 'show', imdbIds),
+    ]);
+
+    const seen = new Set<string>();
     const results: MdblistItem[] = [];
-    const targetType = mediaType === 'tv' ? 'show' : (mediaType === 'movie' ? 'movie' : null);
-
-    if (targetType) {
-      for (let i = 0; i < imdbIds.length; i += 100) {
-        const chunk = imdbIds.slice(i, i + 100);
-        const res = await this.postBatch('imdb', targetType, chunk);
-        results.push(...res);
-      }
-    } else {
-      const resolved = new Set<string>();
-      for (let i = 0; i < imdbIds.length; i += 100) {
-        const chunk = imdbIds.slice(i, i + 100);
-        const res = await this.postBatch('imdb', 'movie', chunk);
-        for (const item of res) {
-          const id = item.ids?.imdb || item.imdbid;
-          if (id) resolved.add(id);
-        }
-        results.push(...res);
-      }
-
-      const remaining = imdbIds.filter((id) => !resolved.has(id));
-      if (remaining.length > 0) {
-        for (let i = 0; i < remaining.length; i += 100) {
-          const chunk = remaining.slice(i, i + 100);
-          const res = await this.postBatch('imdb', 'show', chunk);
-          results.push(...res);
-        }
-      }
+    for (const item of [...movieItems, ...showItems]) {
+      const id = item.ids?.imdb || item.imdbid;
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      results.push(item);
     }
-
     return results;
   }
 
@@ -54,21 +51,12 @@ export class MdblistService {
     const movieIds = Array.from(new Set(items.filter((i) => i.media_type === 'movie').map((i) => i.id)));
     const tvIds = Array.from(new Set(items.filter((i) => i.media_type === 'tv').map((i) => i.id)));
 
-    const results: MdblistItem[] = [];
+    const [movieItems, tvItems] = await Promise.all([
+      this.postChunksConcurrent('tmdb', 'movie', movieIds),
+      this.postChunksConcurrent('tmdb', 'show', tvIds),
+    ]);
 
-    for (let i = 0; i < movieIds.length; i += 100) {
-      const chunk = movieIds.slice(i, i + 100);
-      const res = await this.postBatch('tmdb', 'movie', chunk);
-      results.push(...res);
-    }
-
-    for (let i = 0; i < tvIds.length; i += 100) {
-      const chunk = tvIds.slice(i, i + 100);
-      const res = await this.postBatch('tmdb', 'show', chunk);
-      results.push(...res);
-    }
-
-    return results;
+    return [...movieItems, ...tvItems];
   }
 
   private async postBatch(

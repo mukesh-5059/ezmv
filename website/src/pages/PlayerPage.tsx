@@ -101,6 +101,7 @@ export function PlayerPage() {
   const [subSize, setSubSize] = useState<number>(() => loadSettings().subtitleFontSize);
   const [externalPlayer, setExternalPlayer] = useState<ExternalPlayerId>(() => loadSettings().preferredExternalPlayer);
   const [allowEmbedPopups, setAllowEmbedPopups] = useState(false);
+  const [tvdbRouting, setTvdbRouting] = useState<{ season?: number; episode?: number }>({});
 
   const [showUpNext, setShowUpNext] = useState(false);
 
@@ -198,12 +199,33 @@ export function PlayerPage() {
       const controller = new AbortController();
       streamAbortRef.current = controller;
       try {
+        let tvdbSeason: number | undefined;
+        let tvdbEpisode: number | undefined;
+        const genres = movie?.genres || [];
+        const isAnime =
+          genres.some((g) => g.name.toLowerCase() === 'anime' || g.slug.toLowerCase() === 'anime') ||
+          (genres.some((g) => g.name.toLowerCase() === 'animation' || g.slug.toLowerCase() === 'animation') &&
+            movie?.original_language?.toLowerCase() === 'ja');
+
+        if (mediaType === 'tv' && season && episode && movie?.tmdb_id && isAnime) {
+          try {
+            const seasonData = await apiClient.getTvSeason(movie.tmdb_id, season);
+            const matched = seasonData.episodes.find((ep) => ep.episode_number === episode);
+            if (matched?.tvdb_season && matched.tvdb_season > 0) tvdbSeason = matched.tvdb_season;
+            if (matched?.tvdb_episode && matched.tvdb_episode > 0) tvdbEpisode = matched.tvdb_episode;
+          } catch {}
+        }
+        if (streamAbortRef.current !== controller || controller.signal.aborted) return;
+        setTvdbRouting({ season: tvdbSeason, episode: tvdbEpisode });
+
         const res = await apiClient.fetchStreamsSSE(
           {
             imdbId: effectiveImdb,
             mediaType: mediaType as MediaType,
             season,
             episode,
+            tvdbSeason,
+            tvdbEpisode,
             originalLanguage: movie?.original_language,
             refresh,
           },
@@ -268,7 +290,7 @@ export function PlayerPage() {
         }
       }
     },
-    [effectiveImdb, mediaType, season, episode, movie?.original_language, movie?.runtime, navState.openManualPicker],
+    [effectiveImdb, mediaType, season, episode, movie?.tmdb_id, movie?.genres, movie?.original_language, movie?.runtime, navState.openManualPicker],
   );
 
   useEffect(() => {
@@ -711,11 +733,11 @@ export function PlayerPage() {
         imdbId: effectiveImdb,
         tmdbId: movie?.tmdb_id,
         mediaType: mediaType as MediaType,
-        season,
-        episode,
+        season: tvdbRouting.season ?? season,
+        episode: tvdbRouting.episode ?? episode,
         providers: embedProviders,
       }),
-    [effectiveImdb, movie?.tmdb_id, mediaType, season, episode, embedProviders],
+    [effectiveImdb, movie?.tmdb_id, mediaType, season, episode, tvdbRouting, embedProviders],
   );
 
   const canAutoHideHeader = Boolean(activeStream && activeStream.kind !== 'embed' && !loadingStreams && panel === 'none');

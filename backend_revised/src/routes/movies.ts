@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { Bindings, AdditionalMovieDetails, TvSeasonResponse, Variables } from '../types';
 import { CatalogService } from '../services/catalog';
-import { CacheService } from '../services/cache';
+import { CacheService, deferCacheWrite } from '../services/cache';
 import { isProfane } from '../services/profanity';
 
 export const moviesRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -35,8 +35,7 @@ moviesRouter.get('/tv/:tmdb_id/season/:season_number', async (c) => {
   if (isNaN(tmdbId) || tmdbId <= 0) return c.json({ error: 'Invalid tmdb_id parameter (must be numeric TMDb ID).' }, 400);
   if (isNaN(seasonNumber) || seasonNumber < 0) return c.json({ error: 'Invalid season_number parameter.' }, 400);
 
-  const origin = new URL(c.req.url).origin;
-  const cacheKey = `${origin}/api/v1/movies/tv/${tmdbId}/season/${seasonNumber}`;
+  const cacheKey = `https://cache.internal/v3/movies/tv/${tmdbId}/season/${seasonNumber}`;
   const cacheService = new CacheService();
 
   const trace = c.get('trace');
@@ -52,12 +51,15 @@ moviesRouter.get('/tv/:tmdb_id/season/:season_number', async (c) => {
 
   const tTmdb = Date.now();
   const catalog = new CatalogService(c.env);
-  const seasonDetails = await catalog.getTvSeason(tmdbId, seasonNumber);
-  if (trace) trace.add(`TMDB: ${Date.now() - tTmdb}ms`);
+  const seasonDetails = await catalog.getTvSeason(tmdbId, seasonNumber, trace);
+  if (trace) {
+    trace.add(`TMDB: ${Date.now() - tTmdb}ms`);
+    c.header('X-Worker-Trace', trace.steps.join(' -> '));
+  }
 
   if (!seasonDetails) return c.json({ error: `Season ${seasonNumber} not found for TMDb ID ${tmdbId}` }, 404);
 
-  await cacheService.set(cacheKey, seasonDetails, 86400);
+  deferCacheWrite(c, cacheService.set(cacheKey, seasonDetails, 86400));
   c.header('Cache-Control', 'public, max-age=86400, stale-while-revalidate=43200');
 
   return c.json(seasonDetails);
@@ -73,8 +75,7 @@ moviesRouter.get('/:media_type/:tmdb_id', async (c) => {
 
   if (isNaN(tmdbId) || tmdbId <= 0) return c.json({ error: 'Invalid tmdb_id parameter (must be numeric TMDb ID).' }, 400); 
 
-  const origin = new URL(c.req.url).origin;
-  const cacheKey = `${origin}/api/v1/movies/${mediaTypeParam}/${tmdbId}`;
+  const cacheKey = `https://cache.internal/v3/movies/${mediaTypeParam}/${tmdbId}`;
   const cacheService = new CacheService();
 
   const trace = c.get('trace');
@@ -89,12 +90,15 @@ moviesRouter.get('/:media_type/:tmdb_id', async (c) => {
   }
   const tTmdb = Date.now();
   const catalog = new CatalogService(c.env);
-  const movieDetails = await catalog.getSingleMovie(tmdbId, mediaTypeParam);
-  if (trace) trace.add(`TMDB: ${Date.now() - tTmdb}ms`);
+  const movieDetails = await catalog.getSingleMovie(tmdbId, mediaTypeParam, trace);
+  if (trace) {
+    trace.add(`TMDB: ${Date.now() - tTmdb}ms`);
+    c.header('X-Worker-Trace', trace.steps.join(' -> '));
+  }
 
   if (!movieDetails) return c.json({ error: 'Movie not found' }, 404);
 
-  await cacheService.set(cacheKey, movieDetails, 86400);
+  deferCacheWrite(c, cacheService.set(cacheKey, movieDetails, 86400));
   c.header('Cache-Control', 'public, max-age=86400, stale-while-revalidate=43200');
 
   return c.json(movieDetails);

@@ -8,12 +8,15 @@ import '../api/api_client.dart';
 import '../models/stream_progress_event.dart';
 import '../models/stream_source.dart';
 import '../models/subtitle_track.dart';
+import '../models/tv_episode.dart';
+import '../models/tv_season.dart';
 import 'settings_service.dart';
 import 'stream_priority.dart';
 import 'stream_ranker.dart';
 
 class MediaScrapeTarget {
   final String imdbId;
+  final int? tmdbId;
   final String title;
   final String mediaType;
   final int? season;
@@ -22,9 +25,15 @@ class MediaScrapeTarget {
   final String? originalLanguage;
   final String? defaultLanguage;
   final List<String> genres;
+  final String? scrapeTitle;
+  final int? tvdbSeason;
+  final int? tvdbEpisode;
+  final int? absoluteEpisode;
+  final bool isContinuous;
 
   const MediaScrapeTarget({
     required this.imdbId,
+    this.tmdbId,
     required this.title,
     this.mediaType = 'movie',
     this.season,
@@ -33,7 +42,78 @@ class MediaScrapeTarget {
     this.originalLanguage,
     this.defaultLanguage,
     this.genres = const [],
+    this.scrapeTitle,
+    this.tvdbSeason,
+    this.tvdbEpisode,
+    this.absoluteEpisode,
+    this.isContinuous = false,
   });
+
+  static bool isAnimeMetadata(List<String> genres, String? originalLanguage) {
+    final lower = genres.map((g) => g.toLowerCase()).toList();
+    if (lower.contains('anime')) return true;
+    final lang = originalLanguage?.toLowerCase();
+    return lower.contains('animation') && (lang == 'ja' || lang == null || lang.isEmpty);
+  }
+
+  /// Resolves anime routing metadata from a loaded [TvSeason]/[TvEpisode] or lazily from cached [ApiClient.getTvSeason].
+  static Future<MediaScrapeTarget> resolve({
+    required String imdbId,
+    int? tmdbId,
+    required String title,
+    String mediaType = 'movie',
+    int? season,
+    int? episode,
+    int? year,
+    String? originalLanguage,
+    String? defaultLanguage,
+    List<String> genres = const [],
+    TvSeason? seasonData,
+    TvEpisode? episodeData,
+  }) async {
+    TvSeason? resolvedSeason = seasonData;
+    TvEpisode? resolvedEp = episodeData;
+
+    if (mediaType == 'tv' && season != null && episode != null && season > 0 && episode > 0 && isAnimeMetadata(genres, originalLanguage)) {
+      if (resolvedEp == null && resolvedSeason != null && resolvedSeason.seasonNumber == season) {
+        for (final ep in resolvedSeason.episodes) {
+          if (ep.episodeNumber == episode) {
+            resolvedEp = ep;
+            break;
+          }
+        }
+      }
+      if (resolvedEp == null && tmdbId != null && tmdbId > 0) {
+        try {
+          resolvedSeason = await ApiClient.instance.getTvSeason(tmdbId, season);
+          for (final ep in resolvedSeason.episodes) {
+            if (ep.episodeNumber == episode) {
+              resolvedEp = ep;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    return MediaScrapeTarget(
+      imdbId: imdbId,
+      tmdbId: tmdbId,
+      title: title,
+      mediaType: mediaType,
+      season: season,
+      episode: episode,
+      year: year,
+      originalLanguage: originalLanguage,
+      defaultLanguage: defaultLanguage,
+      genres: genres,
+      scrapeTitle: resolvedEp?.searchTitle ?? resolvedSeason?.searchTitle,
+      tvdbSeason: resolvedEp?.tvdbSeason,
+      tvdbEpisode: resolvedEp?.tvdbEpisode,
+      absoluteEpisode: resolvedEp?.absoluteEpisode,
+      isContinuous: resolvedSeason?.isContinuous ?? false,
+    );
+  }
 
   String get searchTitle {
     if (mediaType == 'tv') {
@@ -46,18 +126,36 @@ class MediaScrapeTarget {
     return title;
   }
 
-  Map<String, dynamic> toJson() => {
-    'imdbId': imdbId,
-    'title': searchTitle,
-    'displayTitle': title,
-    'mediaType': mediaType,
-    'season': season ?? 1,
-    'episode': episode ?? 1,
-    'year': year,
-    'originalLanguage': originalLanguage,
-    'defaultLanguage': defaultLanguage,
-    'genres': genres,
-  };
+  int? get stremioSeason => tvdbSeason ?? season;
+  int? get stremioEpisode => tvdbEpisode ?? episode;
+
+  Map<String, dynamic> toJson({bool forAnimeExtractor = false}) {
+    final effectiveTitle = (forAnimeExtractor && scrapeTitle != null && scrapeTitle!.trim().isNotEmpty)
+        ? scrapeTitle!.trim()
+        : searchTitle;
+    final effectiveSeason = forAnimeExtractor
+        ? (isContinuous ? 1 : (tvdbSeason ?? season ?? 1))
+        : (tvdbSeason ?? season ?? 1);
+    final effectiveEpisode = forAnimeExtractor
+        ? (isContinuous ? (absoluteEpisode ?? episode ?? 1) : (episode ?? 1))
+        : (tvdbEpisode ?? episode ?? 1);
+
+    return {
+      'imdbId': imdbId,
+      'title': effectiveTitle,
+      'displayTitle': title,
+      'mediaType': mediaType,
+      'season': effectiveSeason,
+      'episode': effectiveEpisode,
+      'year': year,
+      'originalLanguage': originalLanguage,
+      'defaultLanguage': defaultLanguage,
+      'genres': genres,
+      if (tvdbSeason != null) 'tvdbSeason': tvdbSeason,
+      if (tvdbEpisode != null) 'tvdbEpisode': tvdbEpisode,
+      if (absoluteEpisode != null) 'absoluteEpisode': absoluteEpisode,
+    };
+  }
 }
 
 class BatchPlan {
@@ -441,7 +539,8 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
   bool get isCancelled => _isCancelled;
 
   List<BatchPlan> planBatches(MediaScrapeTarget target) {
-    final cacheKey = '${target.mediaType}:${target.originalLanguage ?? ''}:${target.defaultLanguage ?? ''}';
+    final isAnime = MediaScrapeTarget.isAnimeMetadata(target.genres, target.originalLanguage);
+    final cacheKey = '${target.mediaType}:${target.originalLanguage ?? ''}:${target.defaultLanguage ?? ''}:$isAnime';
     if (_planCache.containsKey(cacheKey)) {
       return _planCache[cacheKey]!;
     }
@@ -528,13 +627,7 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
     if (source['enabled'] == false) return false;
     final m = source['match'] as Map<String, dynamic>? ?? {};
 
-    final isAnime = target.genres.any((g) {
-      final s = g.toLowerCase();
-      return s == 'anime' || s == 'animation';
-    }) && (target.originalLanguage?.toLowerCase() == 'ja' ||
-           target.genres.any((g) => g.toLowerCase() == 'anime') ||
-           target.originalLanguage == null ||
-           target.originalLanguage!.isEmpty);
+    final isAnime = MediaScrapeTarget.isAnimeMetadata(target.genres, target.originalLanguage);
 
     final mediaTypes = (m['media_types'] as List?)?.map((e) => e.toString().toLowerCase()).toList();
     if (mediaTypes != null && mediaTypes.isNotEmpty) {
@@ -585,8 +678,10 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
     if (manifestUrl.isEmpty) return [];
 
     final baseUrl = manifestUrl.replaceAll(RegExp(r'/manifest\.json/?$'), '');
-    final streamPath = (target.mediaType == 'tv' && target.season != null && target.episode != null)
-        ? '/stream/series/${target.imdbId}:${target.season}:${target.episode}.json'
+    final stremioSeason = target.stremioSeason;
+    final stremioEpisode = target.stremioEpisode;
+    final streamPath = (target.mediaType == 'tv' && stremioSeason != null && stremioEpisode != null)
+        ? '/stream/series/${target.imdbId}:$stremioSeason:$stremioEpisode.json'
         : '/stream/movie/${target.imdbId}.json';
 
     final uri = Uri.parse('$baseUrl$streamPath');
@@ -778,8 +873,15 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
         return [];
       }
 
-      final targetJson = json.encode(target.toJson());
-      debugPrint('[JS_EXECUTOR:RUN] "$extractorId" calling scrape() for "${target.title}"');
+      final matchGenres = (extractor['match']?['genres'] as List?)
+              ?.map((e) => e.toString().toLowerCase())
+              .toList() ??
+          const [];
+      final isAnimeExtractor = matchGenres.contains('anime') ||
+          const {'hianime', 'gogo', 'anikoto', 'animecube'}.contains(extractorId);
+      final targetMap = target.toJson(forAnimeExtractor: isAnimeExtractor);
+      final targetJson = json.encode(targetMap);
+      debugPrint('[JS_EXECUTOR:RUN] "$extractorId" calling scrape() for "${targetMap['title']}" (s=${targetMap['season']}, ep=${targetMap['episode']})');
       final evalResult = runtime.evaluate('globalThis.__ezmv_run_scrape(${json.encode(targetJson)})');
       if (evalResult.isError) {
         debugPrint('[JS_EXECUTOR:RUN_ERR] "$extractorId": ${evalResult.stringResult}');
@@ -1058,6 +1160,8 @@ globalThis.__ezmv_run_scrape = function(targetJsonStr) {
         target.imdbId,
         season: target.season,
         episode: target.episode,
+        tvdbSeason: target.tvdbSeason,
+        tvdbEpisode: target.tvdbEpisode,
         originalLanguage: target.originalLanguage,
         defaultLanguage: target.defaultLanguage,
       );

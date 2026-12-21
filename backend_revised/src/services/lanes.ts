@@ -1,5 +1,5 @@
 import { Bindings, Genre, LaneConfig, LaneFilters, MovieSummary, PaginatedLaneResponse, RequestTrace } from '../types/api';
-import { CatalogService, rowToMovieSummary } from './catalog';
+import { CatalogService, MOVIE_SUMMARY_COLS_M, rowToMovieSummary } from './catalog';
 
 export class LanesService {
   private db: D1Database;
@@ -64,7 +64,7 @@ export class LanesService {
     }
 
     // Filtered / custom-sorted path: JOIN lane_entries with v_movies directly in D1 SQL
-    const conditions: string[] = ['l.lane_id = ?'];
+    const conditions: string[] = ['l.lane_id = ?', "m.title != '[UNAVAILABLE]'"];
     const params: any[] = [lane.id];
 
     if (filters.media_type && filters.media_type !== 'all') {
@@ -100,7 +100,7 @@ export class LanesService {
 
     const tD1 = Date.now();
     const querySql = `
-      SELECT m.* 
+      SELECT ${MOVIE_SUMMARY_COLS_M}
       FROM lane_entries l
       JOIN v_movies m ON l.imdb_id = m.imdb_id
       WHERE ${conditions.join(' AND ')}

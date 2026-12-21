@@ -32,6 +32,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
   MovieDetails? _details;
   MovieSummary? _fallbackMovie;
   bool _isLoading = true;
+  bool _isFetchingDetails = false;
   String? _errorMessage;
   bool _synopsisExpanded = false;
 
@@ -98,6 +99,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
   Future<void> _fetchDetails() async {
     setState(() {
       _isLoading = _movie == null;
+      _isFetchingDetails = true;
       _errorMessage = null;
     });
 
@@ -115,6 +117,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
       setState(() {
         _details = details;
         _isLoading = false;
+        _isFetchingDetails = false;
+        if (_isTv && details.seasons.isNotEmpty) _isLoadingSeason = true;
       });
 
       if (_isTv) {
@@ -131,6 +135,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
+        _isFetchingDetails = false;
+        _isLoadingSeason = false;
         if (_movie == null) _errorMessage = 'Could not load details: $e';
       });
     }
@@ -138,7 +144,10 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
   Future<void> _loadSeason(int seasonNum) async {
     final tmdb = _effectiveTmdbId;
-    if (tmdb == null || tmdb <= 0) return;
+    if (tmdb == null || tmdb <= 0) {
+      if (mounted && _isLoadingSeason) setState(() => _isLoadingSeason = false);
+      return;
+    }
 
     setState(() {
       _selectedSeasonNumber = seasonNum;
@@ -475,6 +484,40 @@ class _DetailsScreenState extends State<DetailsScreen> {
               sidePad: sidePad,
             ),
           ),
+          if (_isTv && _isFetchingDetails && _details == null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(sidePad, isTablet ? 28 : 22, sidePad, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Episodes',
+                      style: TextStyle(
+                        fontSize: isTablet ? 20 : 17,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Row(
+                      children: [
+                        SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: MobileTheme.accent),
+                        ),
+                        SizedBox(width: 10),
+                        Text(
+                          'Loading seasons...',
+                          style: TextStyle(fontSize: 13, color: MobileTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (_isTv && seasons.isNotEmpty) ...[
             SliverToBoxAdapter(
               child: Padding(
@@ -1048,24 +1091,38 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
   Widget _buildActionRow({required bool isTablet}) {
     final activeTarget = _isTv ? _resolveActiveTvTarget() : null;
+    final isPlayLocked = _isTv && ((_isFetchingDetails && _details == null) || _isLoadingSeason);
+    final playLabel = isPlayLocked
+        ? (_details == null ? 'Loading seasons...' : 'Loading episodes...')
+        : _primaryPlayLabel();
     final playButton = SizedBox(
       height: 46,
       child: FilledButton.icon(
         style: FilledButton.styleFrom(
           backgroundColor: MobileTheme.accent,
+          disabledBackgroundColor: MobileTheme.accent.withValues(alpha: 0.45),
           foregroundColor: Colors.white,
+          disabledForegroundColor: Colors.white70,
           padding: const EdgeInsets.symmetric(horizontal: 20),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
-        icon: const Icon(Icons.play_arrow_rounded, size: 22),
+        icon: isPlayLocked
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
+              )
+            : const Icon(Icons.play_arrow_rounded, size: 22),
         label: Text(
-          _primaryPlayLabel(),
+          playLabel,
           style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
         ),
-        onPressed: () => _launchPlayback(
-          season: activeTarget?.season,
-          episode: activeTarget?.episode,
-        ),
+        onPressed: isPlayLocked
+            ? null
+            : () => _launchPlayback(
+                  season: activeTarget?.season,
+                  episode: activeTarget?.episode,
+                ),
       ),
     );
 

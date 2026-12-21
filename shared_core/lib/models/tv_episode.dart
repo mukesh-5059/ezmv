@@ -6,6 +6,10 @@ class TvEpisode {
   final String? airDate;
   final int? runtime;
   final bool isReleased;
+  final String? searchTitle;
+  final int? tvdbSeason;
+  final int? tvdbEpisode;
+  final int? absoluteEpisode;
 
   const TvEpisode({
     required this.episodeNumber,
@@ -15,6 +19,10 @@ class TvEpisode {
     this.airDate,
     this.runtime,
     this.isReleased = true,
+    this.searchTitle,
+    this.tvdbSeason,
+    this.tvdbEpisode,
+    this.absoluteEpisode,
   });
 
   static const _months = [
@@ -66,6 +74,10 @@ class TvEpisode {
     airDate: json['air_date'] as String?,
     runtime: (json['runtime'] as num?)?.toInt(),
     isReleased: json['is_released'] as bool? ?? true,
+    searchTitle: json['search_title'] as String?,
+    tvdbSeason: (json['tvdb_season'] as num?)?.toInt(),
+    tvdbEpisode: (json['tvdb_episode'] as num?)?.toInt(),
+    absoluteEpisode: (json['absolute_episode'] as num?)?.toInt(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -76,5 +88,9 @@ class TvEpisode {
     'air_date': airDate,
     'runtime': runtime,
     'is_released': isReleased,
+    if (searchTitle != null) 'search_title': searchTitle,
+    if (tvdbSeason != null) 'tvdb_season': tvdbSeason,
+    if (tvdbEpisode != null) 'tvdb_episode': tvdbEpisode,
+    if (absoluteEpisode != null) 'absolute_episode': absoluteEpisode,
   };
 }

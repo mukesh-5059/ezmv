@@ -1,6 +1,6 @@
 import { Context, Hono } from 'hono';
 import { Bindings, SubtitleTrack, Variables } from '../types';
-import { CacheService } from '../services/cache';
+import { CacheService, deferCacheWrite } from '../services/cache';
 
 export const subtitlesRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -31,8 +31,7 @@ async function handleSubtitles(
 
   const langFilter = langFilterParam?.trim().toLowerCase();
 
-  const origin = new URL(c.req.url).origin;
-  const cacheKey = `${origin}/api/v1/subtitles/${mediaType}/${imdbId}/${season || 0}/${episode || 0}`;
+  const cacheKey = `https://cache.internal/v2/subtitles/${mediaType}/${imdbId}/${season || 0}/${episode || 0}`;
   const cacheService = new CacheService();
 
   const trace = c.get('trace');
@@ -95,7 +94,7 @@ async function handleSubtitles(
 
   tracks.sort((a, b) => b.popularity - a.popularity);
   if (trace) trace.add(`subtitles: ${tracks.length} items ${Date.now() - tSub}ms`);
-  if(tracks.length > 0) await cacheService.set(cacheKey, tracks, 86400);
+  deferCacheWrite(c, cacheService.set(cacheKey, tracks, tracks.length > 0 ? 86400 : 1800));
 
   let responseData = tracks;
   if (langFilter) {

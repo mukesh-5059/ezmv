@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { Bindings, StreamsResponse, Variables } from '../types';
 import { StreamsService } from '../services/streams';
-import { CacheService } from '../services/cache';
+import { CacheService, deferCacheWrite } from '../services/cache';
 
 export const streamsRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -22,10 +22,14 @@ streamsRouter.get('/:media_type/:imdb_id', async (c) => {
   const query = c.req.query();
   const season = query.season ? Number(query.season) : undefined;
   const episode = query.episode ? Number(query.episode) : undefined;
-  const defaultLanguage = query.default_language?.trim();
+  const rawTvdbS = query.tvdb_season ? Number(query.tvdb_season) : undefined;
+  const rawTvdbE = query.tvdb_episode ? Number(query.tvdb_episode) : undefined;
+  const targetSeason = rawTvdbS && !isNaN(rawTvdbS) && rawTvdbS > 0 ? rawTvdbS : season;
+  const targetEpisode = rawTvdbE && !isNaN(rawTvdbE) && rawTvdbE > 0 ? rawTvdbE : episode;
+  const defaultLanguage = query.default_language?.trim().toLowerCase();
   const originalLanguage = (query.original_language || query.orig_lang)?.trim().toLowerCase();
 
-  if (mediaType === 'tv' && (!season || !episode || isNaN(season) || isNaN(episode))) {
+  if (mediaType === 'tv' && (!targetSeason || !targetEpisode || isNaN(targetSeason) || isNaN(targetEpisode))) {
     return c.json(
       { error: 'For tv media_type, both "season" and "episode" query parameters are required.' },
       400
@@ -36,8 +40,7 @@ streamsRouter.get('/:media_type/:imdb_id', async (c) => {
     c.req.query('sse') === 'true' ||
     (c.req.header('Accept')?.includes('text/event-stream') ?? false);
 
-  const origin = new URL(c.req.url).origin;
-  const cacheKey = `${origin}/api/v1/streams/${mediaType}/${imdbId}/${season || 0}/${episode || 0}/${defaultLanguage || ''}/${originalLanguage || ''}`;
+  const cacheKey = `https://cache.internal/v2/streams/${mediaType}/${imdbId}/${targetSeason || 0}/${targetEpisode || 0}/${defaultLanguage || ''}/${originalLanguage || ''}`;
   const cacheService = new CacheService();
 
   const trace = c.get('trace');
@@ -61,8 +64,8 @@ streamsRouter.get('/:media_type/:imdb_id', async (c) => {
         const data = await streamsService.getStreams({
           imdbId,
           mediaType,
-          season,
-          episode,
+          season: targetSeason,
+          episode: targetEpisode,
           defaultLanguage,
           originalLanguage,
           onProgress: async (progress) => {
@@ -74,7 +77,7 @@ streamsRouter.get('/:media_type/:imdb_id', async (c) => {
         });
 
         if (trace) trace.add(`streams: ${data.streams.length} links ${Date.now() - tFetch}ms`);
-        if (data.streams.length > 0) await cacheService.set(cacheKey, data, 900);
+        if (data.streams.length > 0) deferCacheWrite(c, cacheService.set(cacheKey, data, 900));
 
         await stream.writeSSE({
           event: 'done',
@@ -100,14 +103,14 @@ streamsRouter.get('/:media_type/:imdb_id', async (c) => {
   const data = await streamsService.getStreams({
     imdbId,
     mediaType,
-    season,
-    episode,
+    season: targetSeason,
+    episode: targetEpisode,
     defaultLanguage,
     originalLanguage,
   });
   if (trace) trace.add(`streams: ${data.streams.length} links ${Date.now() - tFetch}ms`);
 
-  if (data.streams.length > 0) await cacheService.set(cacheKey, data, 900);
+  if (data.streams.length > 0) deferCacheWrite(c, cacheService.set(cacheKey, data, 900));
 
   return c.json(data);
 });

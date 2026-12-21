@@ -31,6 +31,7 @@ export class ConfigService {
       }
     }
 
+    await this.cache.set(cacheUrl, defaultVal, Math.min(ttlSeconds, 300));
     return defaultVal;
   }
 

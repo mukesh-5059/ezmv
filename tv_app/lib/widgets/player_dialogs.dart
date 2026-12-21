@@ -168,9 +168,12 @@ class SourcesPickerDialog extends StatefulWidget {
   final String currentStreamUrl;
   final String mediaType;
   final String imdbId;
+  final int? tmdbId;
   final String? title;
   final int? season;
   final int? episode;
+  final TvSeason? seasonData;
+  final TvEpisode? episodeData;
   final int? year;
   final List<String>? genres;
   final String? originalLanguage;
@@ -185,9 +188,12 @@ class SourcesPickerDialog extends StatefulWidget {
     required this.currentStreamUrl,
     required this.mediaType,
     required this.imdbId,
+    this.tmdbId,
     this.title,
     this.season,
     this.episode,
+    this.seasonData,
+    this.episodeData,
     this.year,
     this.genres,
     this.originalLanguage,
@@ -203,9 +209,12 @@ class SourcesPickerDialog extends StatefulWidget {
     required String currentStreamUrl,
     required String mediaType,
     required String imdbId,
+    int? tmdbId,
     String? title,
     int? season,
     int? episode,
+    TvSeason? seasonData,
+    TvEpisode? episodeData,
     int? year,
     List<String>? genres,
     String? originalLanguage,
@@ -223,9 +232,12 @@ class SourcesPickerDialog extends StatefulWidget {
         currentStreamUrl: currentStreamUrl,
         mediaType: mediaType,
         imdbId: imdbId,
+        tmdbId: tmdbId,
         title: title,
         season: season,
         episode: episode,
+        seasonData: seasonData,
+        episodeData: episodeData,
         year: year,
         genres: genres,
         originalLanguage: originalLanguage,
@@ -251,7 +263,7 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
   int _totalBatches = 1;
   String _sseMessage = 'Connecting to scrapers...';
   SourceOrchestrator? _orchestrator;
-  late final MediaScrapeTarget _target;
+  MediaScrapeTarget? _target;
 
   final FocusNode _autoSwitchFocusNode = FocusNode();
   final FocusNode _streamsTabFocusNode = FocusNode();
@@ -273,17 +285,6 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
     super.initState();
     _availableStreams = List.of(widget.streams);
     _autoSwitchEnabled = widget.autoSwitchEnabled;
-    _target = MediaScrapeTarget(
-      imdbId: widget.imdbId,
-      title: widget.title ?? widget.imdbId,
-      mediaType: widget.mediaType,
-      season: widget.season,
-      episode: widget.episode,
-      year: widget.year,
-      genres: widget.genres ?? const [],
-      originalLanguage: widget.originalLanguage,
-      defaultLanguage: widget.defaultLanguage,
-    );
 
     final maxExisting = _availableStreams
         .map((s) => s.batchNumber ?? 1)
@@ -297,11 +298,29 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
     }
   }
 
+  Future<MediaScrapeTarget> _resolveTarget() async {
+    return _target ??= await MediaScrapeTarget.resolve(
+      imdbId: widget.imdbId,
+      tmdbId: widget.tmdbId,
+      title: widget.title ?? widget.imdbId,
+      mediaType: widget.mediaType,
+      season: widget.season,
+      episode: widget.episode,
+      year: widget.year,
+      genres: widget.genres ?? const [],
+      originalLanguage: widget.originalLanguage,
+      defaultLanguage: widget.defaultLanguage,
+      seasonData: widget.seasonData,
+      episodeData: widget.episodeData,
+    );
+  }
+
   void _initOrchestrator() async {
     final orch = await SourceOrchestrator.createRemoteOrchestrator();
+    final target = await _resolveTarget();
     if (!mounted) return;
     _orchestrator = orch;
-    final plans = orch.planBatches(_target);
+    final plans = orch.planBatches(target);
     if (mounted) {
       setState(() {
         _totalBatches = plans.isEmpty ? 1 : plans.length;
@@ -319,14 +338,15 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
     try {
       final orch = _orchestrator ?? await SourceOrchestrator.createRemoteOrchestrator();
       _orchestrator = orch;
+      final target = await _resolveTarget();
       final streams = await orch.scrapeWithBackendFallback(
-        target: _target,
+        target: target,
         onProgress: (msg) {
           if (mounted) setState(() => _sseMessage = msg);
         },
       );
       if (!mounted) return;
-      final plans = orch.planBatches(_target);
+      final plans = orch.planBatches(target);
       setState(() {
         _availableStreams = streams;
         _totalBatches = plans.isEmpty ? 1 : plans.length;
@@ -351,9 +371,12 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
       context: context,
       title: widget.title ?? widget.imdbId,
       imdbId: widget.imdbId,
+      tmdbId: widget.tmdbId,
       mediaType: widget.mediaType,
       season: widget.season,
       episode: widget.episode,
+      seasonData: widget.seasonData,
+      episodeData: widget.episodeData,
       year: widget.year,
       genres: widget.genres ?? const [],
       originalLanguage: widget.originalLanguage,

@@ -56,12 +56,21 @@ export interface TvEpisodeSummary {
   air_date: string | null;
   runtime: number | null;
   is_released: boolean;
+  search_title?: string;
+  tvdb_season?: number;
+  tvdb_episode?: number;
+  absolute_episode?: number;
 }
 
 export interface TvSeasonSummary {
   season_number: number;
   name: string;
   episode_count: number;
+  search_title?: string;
+  anilist_id?: number;
+  mal_id?: number | null;
+  kitsu_id?: number | null;
+  is_continuous?: boolean;
 }
 
 export interface TvSeasonResponse extends TvSeasonSummary{

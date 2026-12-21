@@ -6,23 +6,43 @@ class SeasonSummary {
   final int seasonNumber;
   final String name;
   final int episodeCount;
+  final String? searchTitle;
+  final int? anilistId;
+  final int? malId;
+  final int? kitsuId;
+  final bool isContinuous;
 
   const SeasonSummary({
     required this.seasonNumber,
     required this.name,
     required this.episodeCount,
+    this.searchTitle,
+    this.anilistId,
+    this.malId,
+    this.kitsuId,
+    this.isContinuous = false,
   });
 
   factory SeasonSummary.fromJson(Map<String, dynamic> json) => SeasonSummary(
     seasonNumber: (json['season_number'] as num?)?.toInt() ?? 0,
     name: json['name'] as String? ?? '',
     episodeCount: (json['episode_count'] as num?)?.toInt() ?? 0,
+    searchTitle: json['search_title'] as String?,
+    anilistId: (json['anilist_id'] as num?)?.toInt(),
+    malId: (json['mal_id'] as num?)?.toInt(),
+    kitsuId: (json['kitsu_id'] as num?)?.toInt(),
+    isContinuous: json['is_continuous'] as bool? ?? false,
   );
 
   Map<String, dynamic> toJson() => {
     'season_number': seasonNumber,
     'name': name,
     'episode_count': episodeCount,
+    if (searchTitle != null) 'search_title': searchTitle,
+    if (anilistId != null) 'anilist_id': anilistId,
+    if (malId != null) 'mal_id': malId,
+    if (kitsuId != null) 'kitsu_id': kitsuId,
+    if (isContinuous) 'is_continuous': true,
   };
 }
 

@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { Bindings, PaginatedMoviesResponse, SearchFilters, Variables } from '../types';
 import { TmdbSearchService } from '../services/tmdbsearch';
-import { CacheService } from '../services/cache';
-import { rowToMovieSummary } from '../services/catalog';
+import { CacheService, deferCacheWrite } from '../services/cache';
+import { MOVIE_SUMMARY_COLS, rowToMovieSummary } from '../services/catalog';
 
 export const searchRouter = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -23,9 +23,8 @@ searchRouter.get('/', async (c) => {
 
   const filters: SearchFilters = { media_type, genre, year, min_rating };
 
-  const origin = new URL(c.req.url).origin;
   const filterKeyPart = `&t=${media_type}&g=${genre || ''}&y=${year || ''}&min_r=${min_rating || ''}`;
-  const cacheKey = `${origin}/api/v1/search?q=${encodeURIComponent(query)}&page=${page}${filterKeyPart}`;
+  const cacheKey = `https://cache.internal/v2/search?q=${encodeURIComponent(query.toLowerCase())}&page=${page}${filterKeyPart}`;
   const cacheService = new CacheService();
 
   const trace = c.get('trace');
@@ -42,7 +41,7 @@ searchRouter.get('/', async (c) => {
 
   // When query is empty, serve popular catalog movies from D1
   if (!query) {
-    const conditions: string[] = ['1=1'];
+    const conditions: string[] = ["title != '[UNAVAILABLE]'"];
     const params: any[] = [];
 
     if (filters.media_type && filters.media_type !== 'all') {
@@ -71,19 +70,21 @@ searchRouter.get('/', async (c) => {
 
     const offset = (page - 1) * PAGE_SIZE;
     const tD1 = Date.now();
+    const whereClause = conditions.join(' AND ');
 
-    const countRow = await c.env.DB
-      .prepare(`SELECT COUNT(*) as total FROM v_movies WHERE ${conditions.join(' AND ')}`)
-      .bind(...params)
-      .first<{ total: number }>();
+    const [countRow, rows] = await Promise.all([
+      c.env.DB
+        .prepare(`SELECT COUNT(*) as total FROM v_movies WHERE ${whereClause}`)
+        .bind(...params)
+        .first<{ total: number }>(),
+      c.env.DB
+        .prepare(`SELECT ${MOVIE_SUMMARY_COLS} FROM v_movies WHERE ${whereClause} ORDER BY votes DESC, rating_score DESC LIMIT ? OFFSET ?`)
+        .bind(...params, PAGE_SIZE, offset)
+        .all<any>(),
+    ]);
 
     const totalItems = countRow?.total || 0;
     const totalPages = Math.ceil(totalItems / PAGE_SIZE) || 1;
-
-    const rows = await c.env.DB
-      .prepare(`SELECT * FROM v_movies WHERE ${conditions.join(' AND ')} ORDER BY votes DESC, rating_score DESC LIMIT ? OFFSET ?`)
-      .bind(...params, PAGE_SIZE, offset)
-      .all<any>();
 
     if (trace) trace.add(`d1: POPULAR_CATALOG (${rows.results?.length || 0} items) in ${Date.now() - tD1}ms`);
 
@@ -100,7 +101,7 @@ searchRouter.get('/', async (c) => {
     };
 
     if (items.length > 0) {
-      await cacheService.set(cacheKey, result, 43200);
+      deferCacheWrite(c, cacheService.set(cacheKey, result, 43200));
       return c.json(result, 200, {
         'Cache-Control': 'public, max-age=43200, stale-while-revalidate=86400',
       });
@@ -115,7 +116,7 @@ searchRouter.get('/', async (c) => {
   const result = await tmdbSearch.search(query, page, filters, trace);
 
   if (result.items.length > 0) {
-    await cacheService.set(cacheKey, result, 43200);
+    deferCacheWrite(c, cacheService.set(cacheKey, result, 43200));
     return c.json(result, 200, {
       'Cache-Control': 'public, max-age=43200, stale-while-revalidate=86400',
     });
