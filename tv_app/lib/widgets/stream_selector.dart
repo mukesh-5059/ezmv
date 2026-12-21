@@ -12,6 +12,7 @@ class StreamSelector {
     String mediaType = 'movie',
     int? season,
     int? episode,
+    int? year,
     List<String> genres = const [],
     String? originalLanguage,
     String? defaultLanguage,
@@ -34,6 +35,7 @@ class StreamSelector {
           mediaType: mediaType,
           season: season,
           episode: episode,
+          year: year,
           genres: genres,
           originalLanguage: originalLanguage,
           defaultLanguage: defaultLanguage,
@@ -56,6 +58,7 @@ class _StreamSelectorDialog extends StatefulWidget {
   final String mediaType;
   final int? season;
   final int? episode;
+  final int? year;
   final List<String> genres;
   final String? originalLanguage;
   final String? defaultLanguage;
@@ -73,6 +76,7 @@ class _StreamSelectorDialog extends StatefulWidget {
     required this.mediaType,
     this.season,
     this.episode,
+    this.year,
     this.genres = const [],
     this.originalLanguage,
     this.defaultLanguage,
@@ -143,6 +147,7 @@ class _StreamSelectorDialogState extends State<_StreamSelectorDialog> {
       mediaType: widget.mediaType,
       season: widget.season,
       episode: widget.episode,
+      year: widget.year,
       genres: widget.genres,
       originalLanguage: widget.originalLanguage,
       defaultLanguage: widget.defaultLanguage,

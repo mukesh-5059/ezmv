@@ -1441,6 +1441,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       mediaType: 'tv',
       season: seasonNum,
       episode: epNum,
+      year: int.tryParse((widget.releaseDate ?? '').split('-').first),
       genres: widget.genres ?? const [],
       originalLanguage: widget.originalLanguage,
       autoPlay: true,

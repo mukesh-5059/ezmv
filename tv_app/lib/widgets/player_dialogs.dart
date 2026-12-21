@@ -354,6 +354,7 @@ class _SourcesPickerDialogState extends State<SourcesPickerDialog> {
       mediaType: widget.mediaType,
       season: widget.season,
       episode: widget.episode,
+      year: widget.year,
       genres: widget.genres ?? const [],
       originalLanguage: widget.originalLanguage,
       defaultLanguage: widget.defaultLanguage,

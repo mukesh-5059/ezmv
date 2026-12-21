@@ -178,6 +178,7 @@ class _SeriesEpisodesScreenState extends State<SeriesEpisodesScreen> {
       mediaType: 'tv',
       season: _selectedSeasonNumber,
       episode: episode.episodeNumber,
+      year: int.tryParse(widget.details.releaseDate.split('-').first),
       genres: genreList,
       originalLanguage: widget.details.originalLanguage,
       runtimeMinutes: episode.runtime,

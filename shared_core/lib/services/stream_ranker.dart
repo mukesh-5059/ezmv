@@ -111,9 +111,13 @@ class StreamRanker {
     if (lowPrefix.startsWith('<!doctype') || lowPrefix.startsWith('<html')) return 'HTML Challenge';
     if (lowPrefix.startsWith('{') || lowPrefix.startsWith('[')) return 'Error Payload';
 
-    if (isManifest) {
+    final looksHls = lowPrefix.startsWith('#extm3u');
+    final looksDash = lowPrefix.contains('<mpd');
+    final detectedManifest = isManifest || looksHls || looksDash;
+
+    if (detectedManifest) {
       final lowUrl = stream.url.toLowerCase();
-      final isHls = lowUrl.contains('.m3u8') || contentType.contains('mpegurl') || !lowUrl.contains('.mpd');
+      final isHls = looksHls || lowUrl.contains('.m3u8') || contentType.contains('mpegurl') || (!lowUrl.contains('.mpd') && !looksDash);
       if (isHls) {
         if (!lowPrefix.contains('#extm3u')) return 'Invalid Playlist';
         if (reachedEof) {
@@ -129,6 +133,12 @@ class StreamRanker {
       } else if (!lowPrefix.contains('<mpd')) {
         return 'Invalid Manifest';
       }
+    } else {
+      if (reachedEof && bytes.length < 512) return 'Invalid Media';
+      final isPlainText = bytes.take(256).every(
+            (b) => (b >= 0x20 && b <= 0x7E) || b == 0x09 || b == 0x0A || b == 0x0D,
+          );
+      if (isPlainText) return 'Invalid Media';
     }
     return null;
   }

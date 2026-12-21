@@ -507,6 +507,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         mediaType: widget.mediaType,
         season: _currentSeason,
         episode: _currentEpisode,
+        year: int.tryParse(summary.releaseDate.split('-').first),
         genres: summary.genres.map((g) => g.name).toList(),
         originalLanguage: summary.originalLanguage,
       );
@@ -845,6 +846,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (low.contains('html challenge')) return 'HTML Challenge';
     if (low.contains('invalid playlist') || low.contains('empty playlist')) return 'Invalid Playlist';
+    if (low.contains('recognize file format') || low.contains('invalid data') || low.contains('demuxer')) {
+      return 'Invalid Media';
+    }
     if (low.contains('ssl') || low.contains('handshake') || low.contains('certificate')) return 'SSL Error';
     if (low.contains('codec') || low.contains('decode')) return 'Decode Error';
     if (low.contains('timeout') || low.contains('timed out') || low.contains('stalled')) return 'Timed Out';
@@ -1409,6 +1413,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         mediaType: widget.mediaType,
         season: _currentSeason,
         episode: _currentEpisode,
+        year: int.tryParse(summary.releaseDate.split('-').first),
         genres: summary.genres.map((g) => g.name).toList(),
         originalLanguage: summary.originalLanguage,
       );
@@ -1499,6 +1504,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         mediaType: widget.mediaType,
         season: _currentSeason,
         episode: _currentEpisode,
+        year: int.tryParse(summary.releaseDate.split('-').first),
         genres: summary.genres.map((g) => g.name).toList(),
         originalLanguage: summary.originalLanguage,
       );

@@ -201,12 +201,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
         ? _details!.imdbId
         : widget.imdbId;
     final genreList = (_details?.genres ?? widget.initialMovie?.genres ?? []).map((g) => g.name).toList();
+    final releaseYear = int.tryParse((_details?.releaseDate ?? widget.initialMovie?.releaseDate ?? '').split('-').first);
     final selected = await StreamSelector.showModal(
       context: context,
       title: _details?.title ?? widget.initialMovie?.title ?? 'Playback',
       streams: _streams,
       imdbId: effectiveImdbId,
       mediaType: widget.mediaType,
+      year: releaseYear,
       genres: genreList,
       originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
       runtimeMinutes: _details?.runtime,
@@ -276,6 +278,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
       mediaType: 'tv',
       season: target.season,
       episode: target.episode,
+      year: int.tryParse((_details?.releaseDate ?? widget.initialMovie?.releaseDate ?? '').split('-').first),
       genres: genreList,
       originalLanguage: _details?.originalLanguage ?? widget.initialMovie?.originalLanguage,
       runtimeMinutes: matchedEp?.runtime,
