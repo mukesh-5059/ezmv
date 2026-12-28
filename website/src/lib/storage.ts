@@ -187,6 +187,7 @@ export const storage = {
       seasons?: TvSeasonSummary[];
       seriesStatus?: string | null;
       isOngoing?: boolean;
+      lastEmbedProviderId?: string | null;
     },
   ): Promise<string> {
     const db = await getDb();
@@ -208,12 +209,27 @@ export const storage = {
       activeDurationMs: existing?.activeDurationMs ?? 0,
       lastWatchedSeason: existing?.lastWatchedSeason ?? null,
       lastWatchedEpisode: existing?.lastWatchedEpisode ?? null,
+      lastEmbedProviderId: opts?.lastEmbedProviderId ?? existing?.lastEmbedProviderId ?? null,
       updatedAt: now,
     };
 
     await db.put('media_items', item);
     if (!existing || existing.libraryState !== item.libraryState) emitLibraryChange();
     return key;
+  },
+
+  async saveLastEmbedProvider(
+    movie: MovieSummary,
+    providerId: string,
+    opts?: {
+      season?: number;
+      episode?: number;
+      seasons?: TvSeasonSummary[];
+      seriesStatus?: string | null;
+      isOngoing?: boolean;
+    },
+  ): Promise<void> {
+    await this.ensureMediaItem(movie, { ...opts, lastEmbedProviderId: providerId });
   },
 
   async saveContinueWatching(update: PlaybackProgressInput): Promise<void> {
@@ -500,6 +516,7 @@ export const storage = {
       activeDurationMs: 0,
       lastWatchedSeason: lastS,
       lastWatchedEpisode: lastE,
+      lastEmbedProviderId: existing?.lastEmbedProviderId ?? null,
       updatedAt: now,
     });
     await tx.done;

@@ -410,6 +410,7 @@ export function buildEmbedStreams(params: {
         kind: 'embed',
         browserCompatible: true,
         sandboxCompatible: p.sandboxCompatible,
+        embedProviderId: p.id,
         embedTier: p.tier,
         embedBias: p.bias,
         embedDescription: p.description,

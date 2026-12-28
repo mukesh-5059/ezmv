@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, ExternalLink, Loader2, Minus, Play, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Loader2, Minus, Play, Plus, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import type {
   EpisodeProgressRecord,
   EvaluatedStream,
@@ -63,12 +63,60 @@ export function ExternalPlayerTrigger({
   );
 }
 
+function getUBlockInstallLink(): { label: string; href: string } {
+  if (typeof navigator === 'undefined') {
+    return { label: 'Install uBlock Origin Lite', href: 'https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh' };
+  }
+  const ua = navigator.userAgent;
+  if (/Firefox\//i.test(ua)) return { label: 'Install uBlock Origin', href: 'https://addons.mozilla.org/addon/ublock-origin/' };
+  if (/Edg\//i.test(ua)) return { label: 'Install uBlock Origin Lite', href: 'https://microsoftedge.microsoft.com/addons/detail/ublock-origin-lite/cimighlppcgcoapaliogpjjdehbnofhn' };
+  if (/Safari\//i.test(ua) && !/Chrome|Chromium|CriOS/i.test(ua)) {
+    return { label: 'Install uBlock Origin Lite', href: 'https://apps.apple.com/app/ublock-origin-lite/id6745342698' };
+  }
+  return { label: 'Install uBlock Origin Lite', href: 'https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh' };
+}
+
+export function EmbedAdBlockTip() {
+  const { label, href } = getUBlockInstallLink();
+  return (
+    <div className="rounded-xl bg-[#1C1D24]/80 border border-[#252730] p-3 text-left flex items-start gap-2.5">
+      <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="text-xs font-semibold text-white">Block ads &amp; popups in embedded players</div>
+        <p className="text-[11px] text-[#9E9EA7] leading-relaxed">
+          Embedded players run their own ads. Download uBlock Origin to block popups and overlays automatically.
+        </p>
+        <div className="flex flex-wrap items-center gap-3 pt-0.5">
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 rounded-lg bg-[#252730] hover:bg-[#30323E] px-2.5 py-1.5 text-[11px] font-semibold text-white"
+          >
+            <span>{label}</span>
+            <ExternalLink className="h-3 w-3" />
+          </a>
+          <a
+            href="https://github.com/gorhill/uBlock#ublock-origin-ubo"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[11px] font-medium text-[#9E9EA7] hover:text-white underline underline-offset-2"
+          >
+            All browsers
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 interface PlayerDrawersProps {
   panel: PlayerPanel;
   renderedPanel: Exclude<PlayerPanel, 'none'>;
   onClose: () => void;
   ranked: RankedStreamsResult | null;
   embedStreams?: EvaluatedStream[];
+  lastUsedEmbedId?: string | null;
   activeStream: EvaluatedStream | null;
   copiedUrl: string | null;
   mediaTitle?: string;
@@ -121,6 +169,7 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
     onClose,
     ranked,
     embedStreams = [],
+    lastUsedEmbedId = null,
     activeStream,
     copiedUrl,
     mediaTitle,
@@ -331,9 +380,11 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                 <div className="text-sm font-semibold text-[#9E9EA7]">
                   Web Embeds ({embedStreams.length})
                 </div>
+                <EmbedAdBlockTip />
                 <div className="space-y-2">
                   {embedStreams.map((s) => {
                     const isCurrent = activeStream?.url === s.url;
+                    const isLastUsed = Boolean(lastUsedEmbedId && s.embedProviderId === lastUsedEmbedId);
                     const tierLabel = s.embedTier === 'extras' ? 'Extras' : 'Core';
                     const biasLabel = s.embedBias === 'asian-friendly' ? 'Asian-friendly' : s.embedBias === 'anime' ? 'Anime' : null;
                     const fallbackDesc = s.sandboxCompatible === false ? 'Needs Popups Allowed · Direct iframe' : `${tierLabel} mirror · In-page embed player`;
@@ -352,6 +403,11 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-bold text-white">{s.provider}</span>
+                            {isLastUsed && (
+                              <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                                Last used
+                              </span>
+                            )}
                             {biasLabel && (
                               <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[11px] font-medium text-[#E0E0E6]">
                                 {biasLabel}

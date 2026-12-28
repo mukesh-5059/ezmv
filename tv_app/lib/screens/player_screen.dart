@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -193,6 +194,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late String _currentProvider;
   Map<String, String>? _currentHeaders;
   List<StreamSource> _availableStreams = [];
+  final ValueNotifier<List<StreamSource>> _streamsNotifier = ValueNotifier(const []);
+  bool _useSoftwareVideoFallback = false;
+  bool _triedSoftwareFallbackForCurrentUrl = false;
   Duration? _pendingResumePosition;
   bool _isResumeSeekDispatched = false;
   bool _surfaceAttachedForCurrentPlayer = false;
@@ -216,6 +220,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _currentProvider = widget.provider;
     _currentHeaders = widget.headers;
     _availableStreams = widget.availableStreams != null ? List<StreamSource>.from(widget.availableStreams!) : [];
+    _streamsNotifier.value = List.unmodifiable(_availableStreams);
     _currentStreamSubtitles = _resolveInitialStreamSubtitles();
     _currentSeason = widget.mediaType == 'tv' ? (widget.season ?? 1) : widget.season;
     _currentEpisode = widget.mediaType == 'tv' ? (widget.episode ?? 1) : widget.episode;
@@ -246,20 +251,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _createPlayerAndController() {
     _surfaceAttachedForCurrentPlayer = false;
     final expectedEpoch = _playerEpoch;
+    final useSw = _useSoftwareVideoFallback;
+    final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     final player = Player(
       configuration: const PlayerConfiguration(
         bufferSize: 16 * 1024 * 1024,
       ),
     );
-    _configureHardwareAndBuffer(player);
+    _configureHardwareAndBuffer(player, useSoftwareFallback: useSw);
     _player = player;
     final controller = VideoController(
       player,
-      configuration: VideoControllerConfiguration(
-        enableHardwareAcceleration: true,
-        vo: PlayerScreen.isEmulator ? 'mediacodec_embed' : null,
-        hwdec: PlayerScreen.isEmulator ? 'mediacodec' : null,
-      ),
+      configuration: isAndroid
+          ? (useSw
+              ? const VideoControllerConfiguration(
+                  enableHardwareAcceleration: false,
+                  vo: 'gpu',
+                  hwdec: 'no',
+                )
+              : const VideoControllerConfiguration(
+                  enableHardwareAcceleration: true,
+                  vo: 'mediacodec_embed',
+                  hwdec: 'mediacodec',
+                ))
+          : VideoControllerConfiguration(
+              enableHardwareAcceleration: !useSw,
+            ),
     );
     _videoController = controller;
     _waitForSurfaceAttachAndSyncResume(controller, expectedEpoch);
@@ -311,10 +328,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (_) {}
   }
 
-  void _configureHardwareAndBuffer(Player player) {
+  void _configureHardwareAndBuffer(Player player, {bool useSoftwareFallback = false}) {
     final p = player.platform as dynamic;
     if (p == null) return;
-    _setPlayerPropertySafe(p, 'vd-lavc-threads', '2');
+    _setPlayerPropertySafe(p, 'vd-lavc-threads', '4');
+    _setPlayerPropertySafe(p, 'framedrop', 'vo');
+    _setPlayerPropertySafe(p, 'video-sync', 'audio');
     _setPlayerPropertySafe(p, 'demuxer-readahead-secs', '30');
     _setPlayerPropertySafe(p, 'demuxer-max-bytes', '${32 * 1024 * 1024}');
     _setPlayerPropertySafe(p, 'demuxer-max-back-bytes', '${8 * 1024 * 1024}');
@@ -330,6 +349,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'stream-lavf-o',
       'reconnect=1,reconnect_on_network_error=1,reconnect_delay_max=10',
     );
+    if (useSoftwareFallback) {
+      _setPlayerPropertySafe(p, 'scale', 'bilinear');
+      _setPlayerPropertySafe(p, 'cscale', 'bilinear');
+      _setPlayerPropertySafe(p, 'dscale', 'bilinear');
+      _setPlayerPropertySafe(p, 'sws-scaler', 'fast-bilinear');
+      _setPlayerPropertySafe(p, 'opengl-pbo', 'yes');
+      _setPlayerPropertySafe(p, 'vd-lavc-skiploopfilter', 'nonref');
+    }
   }
 
   void _startPlaybackWatchdog() {
@@ -467,6 +494,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (pos > Duration.zero) {
           _cancelPlaybackWatchdog();
         }
+        if (!_useSoftwareVideoFallback &&
+            !_triedSoftwareFallbackForCurrentUrl &&
+            pos > const Duration(seconds: 3) &&
+            activePlayer.state.playing &&
+            dur > Duration.zero &&
+            activePlayer.state.width == null &&
+            activePlayer.state.videoParams.dw == null &&
+            activePlayer.state.tracks.video.any((v) => v.id != 'no' && v.id != 'auto')) {
+          _trySoftwareVideoFallback();
+          return;
+        }
         if (dur > Duration.zero) {
           if (_isBuffering && !activePlayer.state.buffering && _pendingResumePosition == null) {
             setState(() => _isBuffering = false);
@@ -578,8 +616,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
     _subscriptions.add(
       activePlayer.stream.error.listen((err) {
-        if (!mounted || activeEpoch != _playerEpoch || err.isEmpty) return;
+        if (!mounted || activeEpoch != _playerEpoch || err.isEmpty || _isSwitchingStream) return;
         debugPrint('[PLAYER_DEBUG] Player error: $err');
+        if (!_triedSoftwareFallbackForCurrentUrl && _isCodecOrHwdecError(err)) {
+          _trySoftwareVideoFallback();
+          return;
+        }
         _errorDebounceTimer?.cancel();
         _errorDebounceTimer = Timer(const Duration(milliseconds: 3500), () {
           if (!mounted || activeEpoch != _playerEpoch || _isSwitchingStream) return;
@@ -1143,12 +1185,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  void _setAvailableStreams(List<StreamSource> streams) {
+    _availableStreams = streams;
+    _streamsNotifier.value = List.unmodifiable(streams);
+  }
+
   void _showSourcesDialog() async {
     _hideOsdControls();
     _probeUnprobedAvailableStreams();
+    final runtimeMins = _player.state.duration > Duration.zero ? _player.state.duration.inMinutes : null;
     final selected = await SourcesPickerDialog.show(
       context: context,
       streams: _availableStreams,
+      streamsListenable: _streamsNotifier,
       currentStreamUrl: _currentStreamUrl,
       mediaType: widget.mediaType,
       imdbId: widget.imdbId,
@@ -1156,22 +1205,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
       title: widget.movieTitle,
       season: _currentSeason,
       episode: _currentEpisode,
-      seasonData: _currentDrawerSeason,
+      seasonData: _currentDrawerSeason?.seasonNumber == _currentSeason ? _currentDrawerSeason : null,
       genres: widget.genres,
       originalLanguage: widget.originalLanguage,
+      runtimeMinutes: runtimeMins,
+      failedStreamUrls: _failedStreamUrls,
       autoSwitchEnabled: _autoSwitchEnabled,
       onAutoSwitchChanged: (val) {
         if (mounted) setState(() => _autoSwitchEnabled = val);
       },
       onStreamsDiscovered: (streams) {
-        if (mounted) {
-          setState(() => _availableStreams = streams);
-        }
+        if (mounted) setState(() => _setAvailableStreams(streams));
       },
     );
 
     if (selected != null && mounted) {
-      setState(() => _autoSwitchEnabled = false);
       if (selected.url != _currentStreamUrl) {
         _switchStream(selected, preservePosition: true);
       }
@@ -1211,18 +1259,58 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  bool _isCodecOrHwdecError(String err) {
+    final low = err.toLowerCase();
+    return low.contains('codec') ||
+        low.contains('hwdec') ||
+        low.contains('mediacodec') ||
+        low.contains('decoder') ||
+        low.contains('could not open');
+  }
+
+  Future<bool> _trySoftwareVideoFallback() async {
+    if (_triedSoftwareFallbackForCurrentUrl || _currentStreamUrl.isEmpty || _isSwitchingStream) {
+      return false;
+    }
+    _triedSoftwareFallbackForCurrentUrl = true;
+    _useSoftwareVideoFallback = true;
+    final currentSource = _availableStreams.cast<StreamSource?>().firstWhere(
+          (s) => s != null && s.url == _currentStreamUrl,
+          orElse: () => null,
+        ) ??
+        StreamSource(
+          url: _currentStreamUrl,
+          quality: _currentQuality,
+          provider: _currentProvider,
+          headers: _currentHeaders,
+          subtitles: _currentStreamSubtitles,
+        );
+    _failedStreamUrls.remove(_currentStreamUrl);
+    _hudController.triggerInfo('Switching to CPU video decoder...');
+    await _switchStream(
+      currentSource,
+      preservePosition: true,
+      preserveDecodeMode: true,
+    );
+    return true;
+  }
+
   Future<void> _handlePlaybackFailure(String err) async {
     if (!mounted || _isSwitchingStream) return;
+    if (!_triedSoftwareFallbackForCurrentUrl && _isCodecOrHwdecError(err)) {
+      if (await _trySoftwareVideoFallback()) return;
+    }
     _cancelPlaybackWatchdog();
     _failedStreamUrls.add(_currentStreamUrl);
 
     final isTimeout = err.toLowerCase().contains('timeout') ||
         err.toLowerCase().contains('12 seconds') ||
+        err.toLowerCase().contains('20 seconds') ||
         err.toLowerCase().contains('stalled');
 
     final currentIdx = _availableStreams.indexWhere((s) => s.url == _currentStreamUrl);
-    if (currentIdx != -1 && !isTimeout) {
-      String badge = 'Error';
+    if (currentIdx != -1) {
+      String badge = isTimeout ? 'Timeout' : 'Error';
       if (err.contains('403')) {
         badge = 'HTTP 403';
       } else if (err.contains('404')) {
@@ -1235,10 +1323,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         badge = 'Network Error';
       }
 
-      _availableStreams[currentIdx] = _availableStreams[currentIdx].copyWith(
+      final updated = List<StreamSource>.from(_availableStreams);
+      updated[currentIdx] = updated[currentIdx].copyWith(
         isFailed: true,
         failureReason: badge,
       );
+      _setAvailableStreams(updated);
     }
 
     // Auto-stream fallback: Find next stream that has not failed
@@ -1316,14 +1406,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
             updated[idx] = stream.copyWith(headroomRatio: headroom);
             final active = updated.where((s) => !s.isFailed).toList()..sort(StreamRanker.compareBySpeed);
             final failed = updated.where((s) => s.isFailed).toList();
-            _availableStreams = [...active, ...failed];
+            _setAvailableStreams([...active, ...failed]);
           }
         });
       }
     });
   }
 
-  Future<void> _switchStream(StreamSource stream, {bool preservePosition = true}) async {
+  Future<void> _switchStream(
+    StreamSource stream, {
+    bool preservePosition = true,
+    bool preserveDecodeMode = false,
+  }) async {
     if (_isSwitchingStream) return;
     _isSwitchingStream = true;
     final pos = preservePosition ? _player.state.position : Duration.zero;
@@ -1358,6 +1452,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
 
     try {
+      if (!preserveDecodeMode) {
+        _useSoftwareVideoFallback = false;
+        _triedSoftwareFallbackForCurrentUrl = false;
+      }
       _createPlayerAndController();
 
       setState(() {
@@ -1388,7 +1486,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       await _initPlayerListenersAndOpen();
       if (mounted) {
-        _hudController.triggerInfo('Playing: ${stream.quality} (${stream.provider})');
+        _hudController.triggerInfo(
+          preserveDecodeMode
+              ? 'CPU decoder: ${stream.quality} (${stream.provider})'
+              : 'Playing: ${stream.quality} (${stream.provider})',
+        );
       }
     } finally {
       _isSwitchingStream = false;
@@ -1475,7 +1577,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _currentSeason = seasonNum;
       _currentEpisode = epNum;
       _pendingResumePosition = null;
-      _availableStreams = newStreams.isNotEmpty ? newStreams : [nextStream];
+      _setAvailableStreams(newStreams.isNotEmpty ? newStreams : [nextStream]);
       _failedStreamUrls.clear();
       _hudController.triggerInfo('Playing S${seasonNum}E$epNum: ${episode.name}');
       await _switchStream(nextStream, preservePosition: false);
@@ -1522,6 +1624,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _player.dispose().catchError((_) {});
 
     _backButtonFocus.dispose();
+    _streamsNotifier.dispose();
     _mainFocusNode.dispose();
     _playPauseButtonFocus.dispose();
     _subtitlesButtonFocus.dispose();

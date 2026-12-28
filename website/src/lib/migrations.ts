@@ -97,6 +97,7 @@ export function migrateLibraryItem(raw: LegacyMovieFields & Partial<MediaLibrary
     activeDurationMs: raw.activeDurationMs ?? 0,
     lastWatchedSeason: raw.lastWatchedSeason ?? null,
     lastWatchedEpisode: raw.lastWatchedEpisode ?? null,
+    lastEmbedProviderId: raw.lastEmbedProviderId ?? null,
     updatedAt: raw.updatedAt ?? Date.now(),
   };
 }

@@ -49,6 +49,7 @@ export function loadSettings(): AppSettings {
       preferredSubtitleLang: parsed.preferredSubtitleLang || 'English',
       subtitleFontSize: normalizeSubtitleFontSize(parsed.subtitleFontSize),
       subtitleDelaySeconds: typeof parsed.subtitleDelaySeconds === 'number' ? parsed.subtitleDelaySeconds : 0,
+      lastEmbedProviderId: typeof parsed.lastEmbedProviderId === 'string' && parsed.lastEmbedProviderId ? parsed.lastEmbedProviderId : undefined,
     };
     cachedRawSettings = raw;
     cachedSettings = normalized;

@@ -1,7 +1,415 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_core/shared_core.dart';
 import '../theme.dart';
+import 'tv_focus_button.dart';
+
+class TvScrapeProgressView extends StatelessWidget {
+  final int stage;
+  final bool isLoading;
+  final int stage1Current;
+  final int stage1Total;
+  final int stage1Healthy;
+  final int stage2Current;
+  final int stage2Total;
+  final int stage2Qualified;
+  final bool isBackendFallback;
+  final String? backendFallbackReason;
+  final String statusMessage;
+  final String? fatalError;
+  final Map<String, ({StreamProgressStatus status, int count})> providerStatuses;
+  final VoidCallback? onCancel;
+  final VoidCallback? onRetry;
+  final FocusNode? retryFocusNode;
+  final FocusNode? cancelFocusNode;
+  final VoidCallback? onUp;
+  final bool autofocusCancel;
+  final bool compact;
+
+  const TvScrapeProgressView({
+    super.key,
+    required this.stage,
+    required this.isLoading,
+    required this.stage1Current,
+    required this.stage1Total,
+    required this.stage1Healthy,
+    required this.stage2Current,
+    required this.stage2Total,
+    required this.stage2Qualified,
+    this.isBackendFallback = false,
+    this.backendFallbackReason,
+    required this.statusMessage,
+    this.fatalError,
+    required this.providerStatuses,
+    this.onCancel,
+    this.onRetry,
+    this.retryFocusNode,
+    this.cancelFocusNode,
+    this.onUp,
+    this.autofocusCancel = true,
+    this.compact = false,
+  });
+
+  Widget _buildStagePill({
+    required String title,
+    required String stats,
+    required bool isActive,
+    required bool isDone,
+  }) {
+    Color bg = Colors.white10;
+    Color border = Colors.white12;
+    Color textColor = TVTheme.textMuted;
+    Color statsColor = TVTheme.textMuted;
+    Widget icon = const SizedBox.shrink();
+
+    if (isDone) {
+      bg = Colors.white.withValues(alpha: 0.08);
+      border = Colors.white24;
+      textColor = Colors.white;
+      statsColor = Colors.white70;
+      icon = const Padding(
+        padding: EdgeInsets.only(right: 6),
+        child: Icon(Icons.check, size: 13, color: Colors.white),
+      );
+    } else if (isActive) {
+      bg = TVTheme.primary.withValues(alpha: 0.18);
+      border = TVTheme.primary;
+      textColor = Colors.white;
+      statsColor = TVTheme.accentGlow;
+      icon = const Padding(
+        padding: EdgeInsets.only(right: 6),
+        child: SizedBox(
+          width: 10,
+          height: 10,
+          child: CircularProgressIndicator(strokeWidth: 2, color: TVTheme.primary),
+        ),
+      );
+    }
+
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          children: [
+            icon,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: isActive || isDone ? FontWeight.bold : FontWeight.w600,
+                      color: textColor,
+                    ),
+                  ),
+                  Text(
+                    stats,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+                      color: statsColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  KeyEventResult _handleActionKey(
+    KeyEvent event, {
+    VoidCallback? onLeft,
+    VoidCallback? onRight,
+  }) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+      onLeft?.call();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+      onRight?.call();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+      onUp?.call();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown) return KeyEventResult.handled;
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totalFound = providerStatuses.values
+        .where((s) => s.status == StreamProgressStatus.resolved)
+        .fold<int>(0, (sum, item) => sum + item.count);
+
+    double? progressValue;
+    if (stage == 1 && stage1Total > 0) {
+      progressValue = (stage1Current / stage1Total) * 0.5;
+    } else if (stage == 2 && stage2Total > 0) {
+      progressValue = 0.5 + (stage2Current / stage2Total) * 0.5;
+    }
+
+    final stage1Stats = stage1Total > 0
+        ? '$stage1Current/$stage1Total verified ($stage1Healthy ok)'
+        : (stage == 0 ? 'Pending' : 'Starting...');
+
+    final stage2Stats = stage2Total > 0
+        ? '$stage2Current/$stage2Total tested ($stage2Qualified qual)'
+        : (stage < 2 ? 'Pending' : 'Testing...');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (compact && totalFound > 0) ...[
+          Row(
+            children: [
+              const Icon(Icons.stream, color: TVTheme.primary, size: 16),
+              const SizedBox(width: 8),
+              const Text(
+                'Scraping & Probing',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: TVTheme.primary.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: TVTheme.primary.withValues(alpha: 0.6)),
+                ),
+                child: Text(
+                  '$totalFound found',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+        ],
+        Row(
+          children: [
+            _buildStagePill(
+              title: '1. Health Gate',
+              stats: stage1Stats,
+              isActive: stage == 1,
+              isDone: stage > 1,
+            ),
+            const SizedBox(width: 8),
+            _buildStagePill(
+              title: '2. Speed Probing',
+              stats: stage2Stats,
+              isActive: stage == 2,
+              isDone: !isLoading && fatalError == null,
+            ),
+          ],
+        ),
+        if (isBackendFallback) ...[
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: TVTheme.primary.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: TVTheme.primary.withValues(alpha: 0.6), width: 1.5),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.cloud_sync, size: 20, color: TVTheme.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'FALLING BACK TO BACKEND SERVER',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.8,
+                          color: TVTheme.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        backendFallbackReason != null
+                            ? '$backendFallbackReason. Querying server-side scrapers...'
+                            : 'No client streams found. Querying server-side scrapers...',
+                        style: const TextStyle(fontSize: 12, color: Colors.white70),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+        if (fatalError != null) ...[
+          Text(
+            fatalError!,
+            style: const TextStyle(fontSize: 13, color: Colors.redAccent),
+          ),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (onCancel != null)
+                TvFocusButton(
+                  label: 'Cancel',
+                  isPrimary: false,
+                  focusNode: cancelFocusNode,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                  fontSize: 13,
+                  onPressed: onCancel!,
+                  onKeyEvent: (_, event) => _handleActionKey(
+                    event,
+                    onRight: () => retryFocusNode?.requestFocus(),
+                  ),
+                ),
+              if (onCancel != null && onRetry != null) const SizedBox(width: 12),
+              if (onRetry != null)
+                TvFocusButton(
+                  label: 'Retry',
+                  icon: Icons.refresh_rounded,
+                  isPrimary: true,
+                  focusNode: retryFocusNode,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                  fontSize: 13,
+                  onPressed: onRetry!,
+                  onKeyEvent: (_, event) => _handleActionKey(
+                    event,
+                    onLeft: () => cancelFocusNode?.requestFocus(),
+                  ),
+                ),
+            ],
+          ),
+        ] else ...[
+          Text(
+            statusMessage,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: TVTheme.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          LinearProgressIndicator(
+            value: progressValue?.clamp(0.0, 1.0),
+            color: TVTheme.primary,
+            backgroundColor: Colors.white12,
+          ),
+          if (providerStatuses.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: providerStatuses.entries.map((entry) {
+                final isResolved = entry.value.status == StreamProgressStatus.resolved;
+                final isSearching = entry.value.status == StreamProgressStatus.searching;
+                final count = entry.value.count;
+                return Container(
+                  padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10, vertical: compact ? 5 : 6),
+                  decoration: BoxDecoration(
+                    color: isResolved
+                        ? (count > 0 ? TVTheme.primary.withValues(alpha: 0.15) : Colors.white10)
+                        : isSearching
+                            ? Colors.white10
+                            : Colors.white.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: isResolved
+                          ? (count > 0 ? TVTheme.primary.withValues(alpha: 0.5) : Colors.white24)
+                          : isSearching
+                              ? Colors.white38
+                              : Colors.white12,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isSearching)
+                        const Padding(
+                          padding: EdgeInsets.only(right: 6),
+                          child: SizedBox(
+                            width: 10,
+                            height: 10,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: TVTheme.primary),
+                          ),
+                        ),
+                      Text(
+                        entry.key,
+                        style: TextStyle(
+                          fontSize: compact ? 11 : 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: isResolved && count > 0 ? TVTheme.primary : Colors.white12,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          isResolved
+                              ? '$count'
+                              : isSearching
+                                  ? '...'
+                                  : '0',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: isResolved && count > 0 ? Colors.white : TVTheme.textMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+          if (onCancel != null) ...[
+            const SizedBox(height: 14),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TvFocusButton(
+                label: 'Cancel',
+                isPrimary: false,
+                focusNode: cancelFocusNode,
+                autofocus: autofocusCancel,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                fontSize: 13,
+                onPressed: onCancel!,
+                onKeyEvent: (_, event) => _handleActionKey(event),
+              ),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+}
 
 class StreamSelector {
   static Future<StreamSource?> showModal({
@@ -302,103 +710,11 @@ class _StreamSelectorDialogState extends State<_StreamSelectorDialog> {
     super.dispose();
   }
 
-  Widget _buildStagePill({
-    required String title,
-    required String stats,
-    required bool isActive,
-    required bool isDone,
-  }) {
-    Color bg = Colors.white10;
-    Color border = Colors.white12;
-    Color textColor = TVTheme.textMuted;
-    Color statsColor = TVTheme.textMuted;
-    Widget icon = const SizedBox.shrink();
-
-    if (isDone) {
-      bg = Colors.white.withValues(alpha: 0.08);
-      border = Colors.white24;
-      textColor = Colors.white;
-      statsColor = Colors.white70;
-      icon = const Padding(
-        padding: EdgeInsets.only(right: 6),
-        child: Icon(Icons.check, size: 13, color: Colors.white),
-      );
-    } else if (isActive) {
-      bg = TVTheme.primary.withValues(alpha: 0.18);
-      border = TVTheme.primary;
-      textColor = Colors.white;
-      statsColor = TVTheme.accentGlow;
-      icon = const Padding(
-        padding: EdgeInsets.only(right: 6),
-        child: SizedBox(
-          width: 10,
-          height: 10,
-          child: CircularProgressIndicator(strokeWidth: 2, color: TVTheme.primary),
-        ),
-      );
-    }
-
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: border),
-        ),
-        child: Row(
-          children: [
-            icon,
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: isActive || isDone ? FontWeight.bold : FontWeight.w600,
-                      color: textColor,
-                    ),
-                  ),
-                  Text(
-                    stats,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-                      color: statsColor,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final totalFound = _providerStatuses.values
         .where((s) => s.status == StreamProgressStatus.resolved)
         .fold<int>(0, (sum, item) => sum + item.count);
-
-    double? progressValue;
-    if (_stage == 1 && _stage1Total > 0) {
-      progressValue = (_stage1Current / _stage1Total) * 0.5;
-    } else if (_stage == 2 && _stage2Total > 0) {
-      progressValue = 0.5 + (_stage2Current / _stage2Total) * 0.5;
-    }
-
-    final stage1Stats = _stage1Total > 0
-        ? '$_stage1Current/$_stage1Total verified ($_stage1Healthy ok)'
-        : (_stage == 0 ? 'Pending' : 'Starting...');
-
-    final stage2Stats = _stage2Total > 0
-        ? '$_stage2Current/$_stage2Total tested ($_stage2Qualified qual)'
-        : (_stage < 2 ? 'Pending' : 'Testing...');
 
     return Dialog(
       backgroundColor: TVTheme.surface,
@@ -446,193 +762,25 @@ class _StreamSelectorDialogState extends State<_StreamSelectorDialog> {
               ],
             ),
             const SizedBox(height: 18),
-            Row(
-              children: [
-                _buildStagePill(
-                  title: '1. Health Gate',
-                  stats: stage1Stats,
-                  isActive: _stage == 1,
-                  isDone: _stage > 1,
-                ),
-                const SizedBox(width: 8),
-                _buildStagePill(
-                  title: '2. Speed Probing',
-                  stats: stage2Stats,
-                  isActive: _stage == 2,
-                  isDone: !_isLoading && _fatalError == null,
-                ),
-              ],
+            TvScrapeProgressView(
+              stage: _stage,
+              isLoading: _isLoading,
+              stage1Current: _stage1Current,
+              stage1Total: _stage1Total,
+              stage1Healthy: _stage1Healthy,
+              stage2Current: _stage2Current,
+              stage2Total: _stage2Total,
+              stage2Qualified: _stage2Qualified,
+              isBackendFallback: _isBackendFallback,
+              backendFallbackReason: _backendFallbackReason,
+              statusMessage: _statusMessage,
+              fatalError: _fatalError,
+              providerStatuses: _providerStatuses,
+              cancelFocusNode: _cancelFocus,
+              retryFocusNode: _retryFocus,
+              onCancel: () => Navigator.of(context).pop(null),
+              onRetry: () => _startFetching(isRetry: true),
             ),
-            if (_isBackendFallback) ...[
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: TVTheme.primary.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: TVTheme.primary.withValues(alpha: 0.6), width: 1.5),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.cloud_sync, size: 20, color: TVTheme.primary),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text(
-                            'FALLING BACK TO BACKEND SERVER',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0.8,
-                              color: TVTheme.primary,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _backendFallbackReason != null
-                                ? '$_backendFallbackReason. Querying server-side scrapers...'
-                                : 'No client streams found. Querying server-side scrapers...',
-                            style: const TextStyle(fontSize: 12, color: Colors.white70),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            if (_fatalError != null) ...[
-              Text(
-                _fatalError!,
-                style: const TextStyle(fontSize: 13, color: Colors.redAccent),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    focusNode: _cancelFocus,
-                    onPressed: () => Navigator.of(context).pop(null),
-                    child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
-                  ),
-                  const SizedBox(width: 12),
-                  ElevatedButton.icon(
-                    focusNode: _retryFocus,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: TVTheme.primary,
-                      foregroundColor: Colors.black,
-                    ),
-                    onPressed: () => _startFetching(isRetry: true),
-                    icon: const Icon(Icons.refresh, size: 16),
-                    label: const Text('Retry'),
-                  ),
-                ],
-              ),
-            ] else ...[
-              Text(
-                _statusMessage,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, color: TVTheme.textSecondary),
-              ),
-              const SizedBox(height: 14),
-              LinearProgressIndicator(
-                value: progressValue?.clamp(0.0, 1.0),
-                color: TVTheme.primary,
-                backgroundColor: Colors.white12,
-              ),
-              if (_providerStatuses.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: _providerStatuses.entries.map((entry) {
-                    final isResolved = entry.value.status == StreamProgressStatus.resolved;
-                    final isSearching = entry.value.status == StreamProgressStatus.searching;
-                    final count = entry.value.count;
-                    return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: isResolved
-                            ? (count > 0 ? TVTheme.primary.withValues(alpha: 0.15) : Colors.white10)
-                            : isSearching
-                                ? Colors.white10
-                                : Colors.white.withValues(alpha: 0.05),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: isResolved
-                              ? (count > 0 ? TVTheme.primary.withValues(alpha: 0.5) : Colors.white24)
-                              : isSearching
-                                  ? Colors.white38
-                                  : Colors.white12,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (isSearching)
-                            const Padding(
-                              padding: EdgeInsets.only(right: 6),
-                              child: SizedBox(
-                                width: 10,
-                                height: 10,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: TVTheme.primary),
-                              ),
-                            ),
-                          Text(
-                            entry.key,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                            decoration: BoxDecoration(
-                              color: isResolved && count > 0
-                                  ? TVTheme.primary
-                                  : Colors.white12,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              isResolved
-                                  ? '$count'
-                                  : isSearching
-                                      ? '...'
-                                      : '0',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: isResolved && count > 0
-                                    ? Colors.white
-                                    : TVTheme.textMuted,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
-              const SizedBox(height: 16),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  focusNode: _cancelFocus,
-                  autofocus: true,
-                  onPressed: () => Navigator.of(context).pop(null),
-                  child: const Text('Cancel', style: TextStyle(color: TVTheme.textMuted)),
-                ),
-              ),
-            ],
           ],
         ),
       ),

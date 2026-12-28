@@ -42,9 +42,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final FocusNode _resetOverridesButtonFocus = FocusNode();
   final Map<String, FocusNode> _sourceFocusNodes = {};
 
+  final FocusNode _refreshStorageFocusNode = FocusNode();
   final FocusNode _clearHistoryFocusNode = FocusNode();
   final FocusNode _clearCacheFocusNode = FocusNode();
+  final FocusNode _clearImageCacheFocusNode = FocusNode();
   final FocusNode _resetAllFocusNode = FocusNode();
+
+  AppStorageBreakdown? _storage;
+  int _memoryImageBytes = 0;
+  bool _isLoadingStorage = false;
 
   final FocusNode _serverEndpointTileFocus = FocusNode();
   final FocusNode _resetServerButtonFocus = FocusNode();
@@ -129,6 +135,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _installedSources = sources;
         _isLoading = false;
       });
+      _refreshStorageStats();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _categoryFocusNodes[0].requestFocus();
       });
@@ -149,8 +156,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _syncRepoButtonFocus.dispose();
     _resetRepoButtonFocus.dispose();
     _resetOverridesButtonFocus.dispose();
+    _refreshStorageFocusNode.dispose();
     _clearHistoryFocusNode.dispose();
     _clearCacheFocusNode.dispose();
+    _clearImageCacheFocusNode.dispose();
     _resetAllFocusNode.dispose();
     _serverEndpointTileFocus.dispose();
     _resetServerButtonFocus.dispose();
@@ -179,7 +188,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         target = _repoUrlTileFocus;
         break;
       case 3:
-        target = _clearHistoryFocusNode;
+        _refreshStorageStats();
+        target = _refreshStorageFocusNode;
         break;
       case 4:
       default:
@@ -192,6 +202,181 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _enterCurrentCategory() {
     _focusFirstContentItem(_selectedCategory);
+  }
+
+  Future<void> _refreshStorageStats() async {
+    if (_isLoadingStorage) return;
+    if (mounted) setState(() => _isLoadingStorage = true);
+    try {
+      final breakdown = await StorageService.instance.getStorageBreakdown();
+      final memImgBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
+      if (mounted) {
+        setState(() {
+          _storage = breakdown;
+          _memoryImageBytes = memImgBytes;
+          _isLoadingStorage = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingStorage = false);
+    }
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  Widget _storageRow(String label, String detail, int bytes, Color dotColor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w500)),
+                if (detail.isNotEmpty)
+                  Text(detail, style: const TextStyle(color: TVTheme.textSecondary, fontSize: 11.5)),
+              ],
+            ),
+          ),
+          Text(
+            _formatBytes(bytes),
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStorageBreakdownCard() {
+    final s = _storage;
+    final scraperAndStreamBytes = (s?.scraperScriptBytes ?? 0) + (s?.streamCacheBytes ?? 0);
+    final tempAndRamBytes = (s?.tempCacheBytes ?? 0) + _memoryImageBytes;
+    final historyBytes = s?.historyLibraryBytes ?? 0;
+    final totalUsedBytes = (s?.totalDiskBytes ?? 0) + _memoryImageBytes;
+    final otherBytes = totalUsedBytes - historyBytes - scraperAndStreamBytes - tempAndRamBytes;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: TVTheme.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Total Storage Used', style: TextStyle(color: TVTheme.textSecondary, fontSize: 12)),
+                    const SizedBox(height: 2),
+                    Text(
+                      s == null ? 'Measuring…' : _formatBytes(totalUsedBytes),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _buildMiniActionButton(
+                focusNode: _refreshStorageFocusNode,
+                icon: Icons.refresh_rounded,
+                label: _isLoadingStorage ? 'Measuring...' : 'Recalculate',
+                escapeToCategoryOnLeft: true,
+                downFocusNode: _clearHistoryFocusNode,
+                onPressed: _isLoadingStorage ? () {} : _refreshStorageStats,
+              ),
+            ],
+          ),
+          if (s != null && totalUsedBytes > 0) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: Container(
+                height: 7,
+                color: TVTheme.surfaceElevated,
+                child: Row(
+                  children: [
+                    if (historyBytes > 0)
+                      Expanded(
+                        flex: ((historyBytes * 1000) / totalUsedBytes).round().clamp(15, 1000),
+                        child: Container(color: const Color(0xFF3B82F6)),
+                      ),
+                    if (scraperAndStreamBytes > 0)
+                      Expanded(
+                        flex: ((scraperAndStreamBytes * 1000) / totalUsedBytes).round().clamp(15, 1000),
+                        child: Container(color: TVTheme.primary),
+                      ),
+                    if (tempAndRamBytes > 0)
+                      Expanded(
+                        flex: ((tempAndRamBytes * 1000) / totalUsedBytes).round().clamp(15, 1000),
+                        child: Container(color: const Color(0xFFF59E0B)),
+                      ),
+                    if (otherBytes > 0)
+                      Expanded(
+                        flex: ((otherBytes * 1000) / totalUsedBytes).round().clamp(15, 1000),
+                        child: Container(color: const Color(0xFF64748B)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          _storageRow(
+            'Watch History & Library',
+            s == null ? '' : '${s.historyCount} tracked titles · SQLite DB',
+            historyBytes,
+            const Color(0xFF3B82F6),
+          ),
+          _storageRow(
+            'Scraper & Stream Cache',
+            s == null ? '' : '${s.cachedScriptCount} scripts · ${s.cachedStreamTitles} cached titles',
+            scraperAndStreamBytes,
+            TVTheme.primary,
+          ),
+          _storageRow(
+            'Images & Temp Cache',
+            'Disk temp (${_formatBytes(s?.tempCacheBytes ?? 0)}) · RAM (${_formatBytes(_memoryImageBytes)})',
+            tempAndRamBytes,
+            const Color(0xFFF59E0B),
+          ),
+          if (otherBytes > 0)
+            _storageRow(
+              'Preferences & App Files',
+              'Settings, search history & files',
+              otherBytes,
+              const Color(0xFF64748B),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _saveRepoUrl() async {
@@ -418,6 +603,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (event is KeyDownEvent && TvShortcuts.isActivateKey(event.logicalKey)) {
                   debugPrint('[TV-NAV][Settings] Select category: ${category.title}');
                   setState(() => _selectedCategory = index);
+                  if (index == 3) _refreshStorageStats();
                   return KeyEventResult.handled;
                 }
                 if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
@@ -441,6 +627,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: GestureDetector(
               onTap: () {
                 setState(() => _selectedCategory = index);
+                if (index == 3) _refreshStorageStats();
               },
               child: Builder(
                 builder: (innerCtx) {
@@ -1464,38 +1651,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
         content = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _buildStorageBreakdownCard(),
             _buildActionTile(
               focusNode: _clearHistoryFocusNode,
+              upFocusNode: _refreshStorageFocusNode,
               downFocusNode: _clearCacheFocusNode,
-              title: 'Clear Continue Watching',
-              subtitle: 'Resets all active playback progress and resume points.',
+              title: 'Clear Watch History & Progress',
+              subtitle: 'Resets all active continue watching and completed titles.',
               buttonLabel: 'Clear History',
               icon: Icons.history,
               isDestructive: true,
               onAction: () async {
                 debugPrint('[TV-CACHE] Clearing continue watching history');
-                await AppSettingsService.instance.clearWatchHistory();
+                await StorageService.instance.clearContinueWatching();
+                await StorageService.instance.clearCompletedWatching();
+                await StorageService.instance.compactDatabase();
+                await _refreshStorageStats();
                 _showFeedback('Watch history cleared successfully.');
               },
             ),
             _buildActionTile(
               focusNode: _clearCacheFocusNode,
               upFocusNode: _clearHistoryFocusNode,
-              downFocusNode: _resetAllFocusNode,
-              title: 'Clear Scraper Scripts Cache',
-              subtitle: 'Removes local cache of JS extractors and forces fresh remote pull.',
+              downFocusNode: _clearImageCacheFocusNode,
+              title: 'Clear Scraper & Stream Cache',
+              subtitle: 'Removes cached JS extractors, resolved streams, and compacts SQLite cache.',
               buttonLabel: 'Purge Cache',
-              icon: Icons.cached,
+              icon: Icons.delete_outline_rounded,
+              isDestructive: true,
               onAction: () async {
-                debugPrint('[TV-CACHE] Purging scraper cache');
+                debugPrint('[TV-CACHE] Purging scraper and stream cache');
                 await AppSettingsService.instance.clearScraperCache();
                 SourceOrchestrator.clearMemoryCache();
-                _showFeedback('Scraper cache purged. Next search will fetch latest scrapers.');
+                ApiClient.instance.clearCache();
+                await StorageService.instance.compactDatabase();
+                await _refreshStorageStats();
+                _showFeedback('Scraper and stream cache purged.');
+              },
+            ),
+            _buildActionTile(
+              focusNode: _clearImageCacheFocusNode,
+              upFocusNode: _clearCacheFocusNode,
+              downFocusNode: _resetAllFocusNode,
+              title: 'Clear Image & Temp Cache',
+              subtitle: 'Clears decoded RAM image buffers and temporary disk files.',
+              buttonLabel: 'Clear Images',
+              icon: Icons.cleaning_services_rounded,
+              onAction: () async {
+                debugPrint('[TV-CACHE] Clearing image & temp cache');
+                PaintingBinding.instance.imageCache.clear();
+                PaintingBinding.instance.imageCache.clearLiveImages();
+                await StorageService.instance.clearAppTempCache();
+                ApiClient.instance.clearCache();
+                await _refreshStorageStats();
+                _showFeedback('Image and temp cache cleared.');
               },
             ),
             _buildActionTile(
               focusNode: _resetAllFocusNode,
-              upFocusNode: _clearCacheFocusNode,
+              upFocusNode: _clearImageCacheFocusNode,
               title: 'Reset Settings to Default',
               subtitle: 'Restores all audio, quality, endpoint, repo, and source preferences.',
               buttonLabel: 'Reset All',

@@ -18,6 +18,7 @@ export interface EvaluatedStream extends StreamSource {
   browserCompatible: boolean;
   incompatibilityReason?: string;
   sandboxCompatible?: boolean;
+  embedProviderId?: string;
   embedTier?: 'core' | 'extras';
   embedBias?: 'global' | 'asian-friendly' | 'anime';
   embedDescription?: string;
@@ -56,6 +57,7 @@ export interface MediaLibraryItem {
   activeDurationMs: number;
   lastWatchedSeason: number | null;
   lastWatchedEpisode: number | null;
+  lastEmbedProviderId?: string | null;
   updatedAt: number;
 }
 
@@ -87,6 +89,7 @@ export interface AppSettings {
   preferredSubtitleLang: string;
   subtitleFontSize: number;
   subtitleDelaySeconds: number;
+  lastEmbedProviderId?: string;
 }
 
 export interface OpenSubtitlesV3Entry {

@@ -38,6 +38,7 @@ import { storage, toMovieSummary } from '../lib/storage';
 import { buildEmbedStreams, rankStreamsForBrowser } from '../lib/streamRanker';
 import { fetchSubtitleAsVttUrl, normalizeSubtitleLanguage } from '../lib/subtitles';
 import {
+  EmbedAdBlockTip,
   ExternalPlayerSelect,
   ExternalPlayerTrigger,
   PlayerDrawers,
@@ -52,6 +53,7 @@ interface PlayerLocationState {
   episode?: number;
   initialPositionSec?: number;
   openManualPicker?: boolean;
+  preferEmbedProviderId?: string;
   seasons?: TvSeasonSummary[];
   seriesStatus?: string | null;
   isOngoing?: boolean;
@@ -101,6 +103,9 @@ export function PlayerPage() {
   const [subSize, setSubSize] = useState<number>(() => loadSettings().subtitleFontSize);
   const [externalPlayer, setExternalPlayer] = useState<ExternalPlayerId>(() => loadSettings().preferredExternalPlayer);
   const [allowEmbedPopups, setAllowEmbedPopups] = useState(false);
+  const [titleLastEmbedId, setTitleLastEmbedId] = useState<string | null>(null);
+  const [titleLastEmbedLoaded, setTitleLastEmbedLoaded] = useState(false);
+  const [globalLastEmbedId, setGlobalLastEmbedId] = useState<string | undefined>(() => loadSettings().lastEmbedProviderId);
   const [tvdbRouting, setTvdbRouting] = useState<{ season?: number; episode?: number }>({});
 
   const [showUpNext, setShowUpNext] = useState(false);
@@ -118,6 +123,7 @@ export function PlayerPage() {
   const didInitialSeekRef = useRef(false);
   const lastSaveTimeRef = useRef(0);
   const triedUrlsRef = useRef<Set<string>>(new Set());
+  const didAutoSelectEmbedRef = useRef<string | null>(null);
   const ensuredMediaRef = useRef<{ sessionKey: string; mediaKey: string } | null>(null);
   const seriesMetaRef = useRef({
     seasons: navState.seasons,
@@ -154,13 +160,15 @@ export function PlayerPage() {
   }, [season, episode, navState.initialPositionSec]);
 
   useEffect(() => {
-    if (movie && navState.initialPositionSec !== undefined) return;
     let active = true;
+    setTitleLastEmbedLoaded(false);
     const imdbKey = movie?.imdb_id || (id.startsWith('tt') ? id : '');
     const tmdbKey = movie?.tmdb_id || (id.startsWith('tt') ? null : Number(id) || null);
     storage.getLibraryItem(imdbKey, tmdbKey, mediaType as MediaType).then(async (lib) => {
       if (!active) return;
       if (!movie && lib) setMovie(toMovieSummary(lib));
+      setTitleLastEmbedId(lib?.lastEmbedProviderId ?? null);
+      setTitleLastEmbedLoaded(true);
       if (navState.initialPositionSec !== undefined || didInitialSeekRef.current || resumeSecRef.current > 5) return;
       if (mediaType === 'tv' && season && episode) {
         const epRec = await storage.getEpisodeProgress(imdbKey || lib?.movie.imdb_id || '', season, episode, tmdbKey);
@@ -260,20 +268,19 @@ export function PlayerPage() {
         if (streamAbortRef.current !== controller || controller.signal.aborted) return;
         setRanked(result);
 
-        if (result.topStream && !navState.openManualPicker) {
-          triedUrlsRef.current.add(result.topStream.url);
-          setActiveStream(result.topStream);
-        } else if (result.topStream) {
+        if (result.topStream && !navState.preferEmbedProviderId) {
           triedUrlsRef.current.add(result.topStream.url);
           setActiveStream(result.topStream);
         } else {
           setActiveStream(null);
-          const hasFallback = result.externalOnlyStreams.length > 0;
-          setStreamError(
-            hasFallback
-              ? 'Only external-player streams are available for this title.'
-              : 'No browser-playable streams are available for this title.',
-          );
+          if (!navState.preferEmbedProviderId) {
+            const hasFallback = result.externalOnlyStreams.length > 0;
+            setStreamError(
+              hasFallback
+                ? 'Only external-player streams are available for this title.'
+                : 'No browser-playable streams are available for this title.',
+            );
+          }
         }
       } catch (err) {
         if (
@@ -290,7 +297,7 @@ export function PlayerPage() {
         }
       }
     },
-    [effectiveImdb, mediaType, season, episode, movie?.tmdb_id, movie?.genres, movie?.original_language, movie?.runtime, navState.openManualPicker],
+    [effectiveImdb, mediaType, season, episode, movie?.tmdb_id, movie?.genres, movie?.original_language, movie?.runtime, navState.preferEmbedProviderId],
   );
 
   useEffect(() => {
@@ -641,6 +648,20 @@ export function PlayerPage() {
     }
     if (videoRef.current?.currentTime) resumeSecRef.current = videoRef.current.currentTime;
     if (activeStream && activeStream.kind !== 'embed' && stream.kind === 'embed') persistProgress(false);
+    if (stream.kind === 'embed' && stream.embedProviderId) {
+      saveSettings({ lastEmbedProviderId: stream.embedProviderId });
+      setGlobalLastEmbedId(stream.embedProviderId);
+      setTitleLastEmbedId(stream.embedProviderId);
+      if (movie) {
+        void storage.saveLastEmbedProvider(movie, stream.embedProviderId, {
+          season,
+          episode,
+          seasons: seriesMetaRef.current.seasons,
+          seriesStatus: seriesMetaRef.current.seriesStatus,
+          isOngoing: seriesMetaRef.current.isOngoing,
+        });
+      }
+    }
     didInitialSeekRef.current = false;
     triedUrlsRef.current.add(stream.url);
     setStreamError(null);
@@ -682,6 +703,7 @@ export function PlayerPage() {
         season: targetSeason,
         episode: targetEpisode,
         initialPositionSec,
+        preferEmbedProviderId: activeStream?.kind === 'embed' ? activeStream.embedProviderId : undefined,
       },
     });
   }
@@ -727,18 +749,42 @@ export function PlayerPage() {
     ...(ranked?.playableStreams.filter((s) => s.kind === 'mkv') || []),
   ];
 
-  const embedStreams = useMemo(
-    () =>
-      buildEmbedStreams({
-        imdbId: effectiveImdb,
-        tmdbId: movie?.tmdb_id,
-        mediaType: mediaType as MediaType,
-        season: tvdbRouting.season ?? season,
-        episode: tvdbRouting.episode ?? episode,
-        providers: embedProviders,
-      }),
-    [effectiveImdb, movie?.tmdb_id, mediaType, season, episode, tvdbRouting, embedProviders],
-  );
+  const preferredEmbedId = navState.preferEmbedProviderId || titleLastEmbedId || globalLastEmbedId || null;
+
+  const embedStreams = useMemo(() => {
+    const built = buildEmbedStreams({
+      imdbId: effectiveImdb,
+      tmdbId: movie?.tmdb_id,
+      mediaType: mediaType as MediaType,
+      season: tvdbRouting.season ?? season,
+      episode: tvdbRouting.episode ?? episode,
+      providers: embedProviders,
+    });
+    if (!preferredEmbedId) return built;
+    const idx = built.findIndex((s) => s.embedProviderId === preferredEmbedId);
+    if (idx <= 0) return built;
+    return [built[idx], ...built.slice(0, idx), ...built.slice(idx + 1)];
+  }, [effectiveImdb, movie?.tmdb_id, mediaType, season, episode, tvdbRouting, embedProviders, preferredEmbedId]);
+
+  useEffect(() => {
+    if (loadingStreams || activeStream) return;
+    const targetId = navState.preferEmbedProviderId || (titleLastEmbedLoaded ? titleLastEmbedId : null);
+    if (!targetId || didAutoSelectEmbedRef.current === playbackSessionKey) return;
+    const match = embedStreams.find((s) => s.embedProviderId === targetId);
+    if (!match) return;
+    didAutoSelectEmbedRef.current = playbackSessionKey;
+    setStreamError(null);
+    setNotice(`Resumed with ${match.provider}`);
+    setActiveStream(match);
+  }, [
+    loadingStreams,
+    activeStream,
+    embedStreams,
+    titleLastEmbedLoaded,
+    titleLastEmbedId,
+    navState.preferEmbedProviderId,
+    playbackSessionKey,
+  ]);
 
   const canAutoHideHeader = Boolean(activeStream && activeStream.kind !== 'embed' && !loadingStreams && panel === 'none');
 
@@ -1008,20 +1054,33 @@ export function PlayerPage() {
               {streamError || 'No browser-playable streams are available for this title.'}
             </p>
             {embedStreams.length > 0 && (
-              <div className="space-y-2.5 text-left">
-                <div className="text-xs font-semibold text-[#9E9EA7]">Web Embeds · VidSrc (English Audio)</div>
+              <div className="space-y-3 text-left">
+                <div className="text-xs font-semibold text-[#9E9EA7]">Web Embeds</div>
+                <EmbedAdBlockTip />
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {embedStreams.map((s) => (
-                    <button
-                      key={s.url}
-                      type="button"
-                      onClick={() => selectManualStream(s)}
-                      className="inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-1.5 rounded-xl bg-[#E50914] hover:bg-[#FF3B30] active:scale-[0.97] px-3 py-2.5 text-xs font-bold text-white cursor-pointer"
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                      <span>{s.provider}</span>
-                    </button>
-                  ))}
+                  {embedStreams.map((s) => {
+                    const isLastUsed = Boolean(preferredEmbedId && s.embedProviderId === preferredEmbedId);
+                    return (
+                      <button
+                        key={s.url}
+                        type="button"
+                        onClick={() => selectManualStream(s)}
+                        className={`inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-bold text-white active:scale-[0.97] cursor-pointer ${
+                          isLastUsed
+                            ? 'bg-[#E50914] ring-1 ring-emerald-400/70 hover:bg-[#FF3B30]'
+                            : 'bg-[#E50914] hover:bg-[#FF3B30]'
+                        }`}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current shrink-0" />
+                        <span className="truncate">{s.provider}</span>
+                        {isLastUsed && (
+                          <span className="rounded bg-black/30 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
+                            Last
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1087,6 +1146,7 @@ export function PlayerPage() {
           onClose={() => setPanel('none')}
           ranked={ranked}
           embedStreams={embedStreams}
+          lastUsedEmbedId={preferredEmbedId}
           activeStream={activeStream}
           copiedUrl={copiedUrl}
           mediaTitle={headingTitle}
