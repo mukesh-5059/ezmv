@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Heart, User } from 'lucide-react';
+import { ArrowLeft, User } from 'lucide-react';
 import type { ActorSummary, PersonDetailsResponse } from '../types';
 import { apiClient } from '../lib/apiClient';
-import { storage } from '../lib/storage';
 import { MediaCard } from '../components/MediaCard';
 
 export function ActorPage() {
@@ -14,7 +13,6 @@ export function ActorPage() {
   const initialActor = (location.state as { actor?: ActorSummary } | null)?.actor;
 
   const [person, setPerson] = useState<PersonDetailsResponse | null>(null);
-  const [isFavorite, setIsFavorite] = useState(false);
   const [tab, setTab] = useState<'popular' | 'recent'>('popular');
   const [loading, setLoading] = useState(true);
 
@@ -23,13 +21,9 @@ export function ActorPage() {
     async function load() {
       setLoading(true);
       try {
-        const [details, fav] = await Promise.all([
-          apiClient.getPersonDetails(tmdbId),
-          storage.isActorFavorite(tmdbId),
-        ]);
+        const details = await apiClient.getPersonDetails(tmdbId);
         if (!active) return;
         setPerson(details);
-        setIsFavorite(fav);
       } finally {
         if (active) setLoading(false);
       }
@@ -44,11 +38,6 @@ export function ActorPage() {
   const profile = person?.profile_path || initialActor?.profile_path;
   const bio = person?.biography || initialActor?.biography || '';
   const list = tab === 'popular' ? person?.popular || [] : person?.recent || [];
-
-  async function toggleFavorite() {
-    const next = await storage.toggleFavoriteActor(tmdbId, name, profile);
-    setIsFavorite(next);
-  }
 
   return (
     <div className="px-3.5 sm:px-7 py-4 sm:py-6 space-y-5 sm:space-y-8">
@@ -78,45 +67,21 @@ export function ActorPage() {
               <User className="h-8 w-8 sm:h-12 sm:w-12 text-[#6E717E]" />
             )}
           </div>
-          <div className="sm:hidden min-w-0 flex-1 space-y-2">
+          <div className="sm:hidden min-w-0 flex-1">
             <h1 className="text-xl font-extrabold text-white line-clamp-2">{name}</h1>
-            <button
-              type="button"
-              onClick={toggleFavorite}
-              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold border active:scale-[0.97] cursor-pointer ${
-                isFavorite
-                  ? 'bg-[#E50914]/15 border-[#E50914] text-[#E50914]'
-                  : 'bg-[#131418] border-[#252730] text-[#E0E0E6]'
-              }`}
-            >
-              <Heart className={`h-3.5 w-3.5 ${isFavorite ? 'fill-current' : ''}`} />
-              <span>{isFavorite ? 'Favorited' : 'Favorite'}</span>
-            </button>
           </div>
         </div>
 
         <div className="space-y-3 max-w-2xl">
-          <div className="hidden sm:flex flex-wrap items-center gap-3">
+          <div className="hidden sm:block">
             <h1 className="text-3xl font-extrabold text-white">{name}</h1>
-            <button
-              type="button"
-              onClick={toggleFavorite}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold border active:scale-[0.97] cursor-pointer ${
-                isFavorite
-                  ? 'bg-[#E50914]/15 border-[#E50914] text-[#E50914]'
-                  : 'bg-[#131418] border-[#252730] text-[#E0E0E6]'
-              }`}
-            >
-              <Heart className={`h-3.5 w-3.5 ${isFavorite ? 'fill-current' : ''}`} />
-              <span>{isFavorite ? 'Favorited' : 'Favorite'}</span>
-            </button>
           </div>
           {bio && <p className="text-[13px] sm:text-sm text-[#9E9EA7] leading-relaxed line-clamp-3 sm:line-clamp-4">{bio}</p>}
         </div>
       </div>
 
       <div className="space-y-4">
-        <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg bg-[#131418] border border-[#1C1D24] p-1 gap-1">
+        <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg bg-[#131418] ring-1 ring-inset ring-[#1C1D24] p-1 gap-1">
           <button
             type="button"
             onClick={() => setTab('popular')}

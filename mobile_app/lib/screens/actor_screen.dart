@@ -24,7 +24,6 @@ class _ActorScreenState extends State<ActorScreen> {
   String? _errorMessage;
   ActorProfile? _profile;
   bool _isBioExpanded = false;
-  bool _isFavorite = false;
   bool _showPopular = true;
 
   @override
@@ -38,9 +37,6 @@ class _ActorScreenState extends State<ActorScreen> {
       _isLoading = true;
       _errorMessage = null;
     });
-
-    final isFav = await StorageService.instance.isActorFavorite(widget.tmdbId);
-    if (mounted) setState(() => _isFavorite = isFav);
 
     try {
       final profile = await ApiClient.instance.getActorProfile(widget.tmdbId);
@@ -57,19 +53,6 @@ class _ActorScreenState extends State<ActorScreen> {
           _errorMessage = 'Failed to load details: $e';
         });
       }
-    }
-  }
-
-  Future<void> _toggleFavorite() async {
-    final next = await StorageService.instance.toggleFavoriteActor(widget.tmdbId);
-    if (mounted) {
-      setState(() => _isFavorite = next);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(next ? 'Added to favorite actors' : 'Removed from favorite actors'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
     }
   }
 
@@ -156,55 +139,13 @@ class _ActorScreenState extends State<ActorScreen> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Wrap(
-                                        spacing: 10,
-                                        runSpacing: 8,
-                                        crossAxisAlignment: WrapCrossAlignment.center,
-                                        children: [
-                                          Text(
-                                            actorName,
-                                            style: TextStyle(
-                                              fontSize: isTablet ? 26 : 20,
-                                              fontWeight: FontWeight.w800,
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                          InkWell(
-                                            onTap: _toggleFavorite,
-                                            borderRadius: BorderRadius.circular(8),
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                              decoration: BoxDecoration(
-                                                color: _isFavorite
-                                                    ? MobileTheme.accent.withValues(alpha: 0.15)
-                                                    : MobileTheme.surface,
-                                                borderRadius: BorderRadius.circular(8),
-                                                border: Border.all(
-                                                  color: _isFavorite ? MobileTheme.accent : MobileTheme.borderStrong,
-                                                ),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Icon(
-                                                    _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                                    size: 14,
-                                                    color: _isFavorite ? MobileTheme.accent : MobileTheme.textBody,
-                                                  ),
-                                                  const SizedBox(width: 5),
-                                                  Text(
-                                                    _isFavorite ? 'Favorited' : 'Favorite',
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      fontWeight: FontWeight.w600,
-                                                      color: _isFavorite ? MobileTheme.accent : MobileTheme.textBody,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ],
+                                      Text(
+                                        actorName,
+                                        style: TextStyle(
+                                          fontSize: isTablet ? 26 : 20,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                        ),
                                       ),
                                       if (isTablet && (_profile?.biography.isNotEmpty ?? false)) ...[
                                         const SizedBox(height: 10),

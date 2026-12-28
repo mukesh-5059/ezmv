@@ -6,6 +6,7 @@ import { apiClient } from '../lib/apiClient';
 import { cacheMovieSummary } from '../lib/movieCache';
 import { isMovieSummaryWatched, storage, toMovieSummary, formatRemaining } from '../lib/storage';
 import { tmdbSize, tmdbSrcSet } from '../lib/tmdbImage';
+import { LaneScrollArrows } from '../components/LaneScrollArrows';
 import { MediaCard } from '../components/MediaCard';
 
 interface HeroBillboardProps {
@@ -104,6 +105,7 @@ const HeroBillboard = memo(function HeroBillboard({ heroPool, onPlay, onDetails 
           height={720}
           fetchPriority="high"
           decoding="async"
+          data-silk-protect=""
           className="absolute inset-0 h-full w-full object-cover object-center"
         />
       )}
@@ -220,6 +222,7 @@ interface HomePageProps {
 
 export function HomePage({ dashboardId }: HomePageProps) {
   const navigate = useNavigate();
+  const actorsScrollerRef = useRef<HTMLDivElement>(null);
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [actors, setActors] = useState<ActorSummary[]>([]);
   const [continueItems, setContinueItems] = useState<MediaLibraryItem[]>([]);
@@ -395,6 +398,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
                   return (
                     <div
                       key={item.mediaKey}
+                      data-silk-platform=""
                       className="group grid grid-cols-[84px_minmax(0,1fr)_auto] sm:grid-cols-[112px_minmax(0,1fr)_auto] items-center gap-2.5 sm:gap-3 rounded-xl bg-[#1C1D24] border border-transparent p-2.5 transition-colors hover:border-[#30323E]"
                     >
                       <button
@@ -456,6 +460,7 @@ export function HomePage({ dashboardId }: HomePageProps) {
               : fallbackPicks.map((movie) => (
                   <div
                     key={`${movie.media_type}:${movie.tmdb_id || movie.imdb_id}`}
+                    data-silk-platform=""
                     className="group grid grid-cols-[84px_minmax(0,1fr)_auto] sm:grid-cols-[112px_minmax(0,1fr)_auto] items-center gap-2.5 sm:gap-3 rounded-xl bg-[#1C1D24] border border-transparent p-2.5 transition-colors hover:border-[#30323E]"
                   >
                     <button
@@ -515,8 +520,17 @@ export function HomePage({ dashboardId }: HomePageProps) {
 
       {actors.length > 0 && (
         <section className="space-y-2.5 sm:space-y-3 lane-cv">
-          <h2 className="text-base sm:text-lg font-bold text-white">Popular Stars</h2>
-          <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 hide-scrollbar snap-x snap-mandatory">
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-base sm:text-lg font-bold text-white">Popular Stars</h2>
+            <div className="flex items-center gap-2">
+              <LaneScrollArrows scrollerRef={actorsScrollerRef} label="Popular Stars" />
+            </div>
+          </div>
+          <div
+            ref={actorsScrollerRef}
+            data-silk-platform=""
+            className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 hide-scrollbar snap-x snap-mandatory"
+          >
             {actors.map((actor) => (
               <button
                 key={actor.tmdb_id}
@@ -573,33 +587,12 @@ const HorizontalLane = memo(function HorizontalLane({
   const scrollerRef = useRef<HTMLDivElement>(null);
   if (!items.length) return null;
 
-  function scrollByDir(dir: -1 | 1) {
-    const el = scrollerRef.current;
-    if (!el) return;
-    el.scrollBy({ left: dir * Math.max(400, el.clientWidth * 0.78), behavior: 'smooth' });
-  }
-
   return (
     <section className="space-y-2.5 sm:space-y-3 lane-cv">
       <div className="flex items-center justify-between gap-4">
         <h2 className="text-base sm:text-lg font-bold text-white">{title}</h2>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            aria-label={`Scroll ${title} left`}
-            onClick={() => scrollByDir(-1)}
-            className="hidden md:flex h-9 w-9 lg:h-7 lg:w-7 items-center justify-center rounded-md bg-[#131418] border border-[#1C1D24] text-[#9E9EA7] hover:text-white active:scale-[0.95] cursor-pointer"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label={`Scroll ${title} right`}
-            onClick={() => scrollByDir(1)}
-            className="hidden md:flex h-9 w-9 lg:h-7 lg:w-7 items-center justify-center rounded-md bg-[#131418] border border-[#1C1D24] text-[#9E9EA7] hover:text-white active:scale-[0.95] cursor-pointer"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
+          <LaneScrollArrows scrollerRef={scrollerRef} label={title} />
           <button
             type="button"
             onClick={() => onSeeAll(dashboardId, laneId, title)}
@@ -612,6 +605,7 @@ const HorizontalLane = memo(function HorizontalLane({
 
       <div
         ref={scrollerRef}
+        data-silk-platform=""
         className="grid grid-flow-col auto-cols-[41%] sm:auto-cols-[188px] gap-3 sm:gap-5 overflow-x-auto pb-2 hide-scrollbar snap-x snap-mandatory"
       >
         {items.slice(0, 24).map((movie) => (

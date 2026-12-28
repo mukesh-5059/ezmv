@@ -90,6 +90,7 @@ export interface AppSettings {
   subtitleFontSize: number;
   subtitleDelaySeconds: number;
   lastEmbedProviderId?: string;
+  hornetEnabled?: boolean;
 }
 
 export interface OpenSubtitlesV3Entry {

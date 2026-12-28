@@ -122,21 +122,10 @@ class TvActorsLaneState extends State<TvActorsLane> {
   Future<void> _loadActors() async {
     try {
       final allActors = await ApiClient.instance.getActors();
-      final favIds = await StorageService.instance.getFavoriteActorIds();
-
-      List<ActorSummary> displayActors;
-      if (favIds.isNotEmpty) {
-        // Prioritize favorite actors, then append the rest
-        final favs = allActors.where((a) => favIds.contains(a.tmdbId)).toList();
-        final others = allActors.where((a) => !favIds.contains(a.tmdbId)).toList();
-        displayActors = [...favs, ...others];
-      } else {
-        displayActors = allActors;
-      }
 
       if (mounted) {
         setState(() {
-          _actors = displayActors;
+          _actors = allActors;
           _isLoading = false;
         });
       }

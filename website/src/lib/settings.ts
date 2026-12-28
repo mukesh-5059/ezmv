@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   preferredSubtitleLang: 'English',
   subtitleFontSize: DEFAULT_SUBTITLE_FONT_SIZE,
   subtitleDelaySeconds: 0,
+  hornetEnabled: true,
 };
 
 function normalizeSubtitleFontSize(val: unknown): number {
@@ -50,6 +51,7 @@ export function loadSettings(): AppSettings {
       subtitleFontSize: normalizeSubtitleFontSize(parsed.subtitleFontSize),
       subtitleDelaySeconds: typeof parsed.subtitleDelaySeconds === 'number' ? parsed.subtitleDelaySeconds : 0,
       lastEmbedProviderId: typeof parsed.lastEmbedProviderId === 'string' && parsed.lastEmbedProviderId ? parsed.lastEmbedProviderId : undefined,
+      hornetEnabled: parsed.hornetEnabled !== false,
     };
     cachedRawSettings = raw;
     cachedSettings = normalized;

@@ -69,12 +69,14 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
   const hasProgress = progressRatio !== undefined && progressRatio > 0;
 
   return (
-    <button
-      type="button"
-      onClick={handleClick}
-      className="group text-left flex flex-col gap-1.5 sm:gap-2 w-full cursor-pointer focus:outline-none active:scale-[0.98] transition-transform duration-150"
-    >
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#131418] border border-[#1C1D24] transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-hover:border-[#30323E] group-focus-visible:border-white">
+    <div className="group text-left flex flex-col gap-1.5 sm:gap-2 w-full">
+      <button
+        type="button"
+        onClick={handleClick}
+        aria-label={primaryTitle}
+        data-silk-platform=""
+        className="relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#131418] border border-[#1C1D24] transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-hover:border-[#30323E] focus-visible:outline-none focus-visible:border-white cursor-pointer active:scale-[0.98]"
+      >
         {movie.poster_path && !imgFailed ? (
           <img
             src={posterSrc}
@@ -130,9 +132,9 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
             />
           </div>
         )}
-      </div>
+      </button>
 
-      <div className="min-w-0 px-0.5">
+      <div onClick={handleClick} className="min-w-0 px-0.5 cursor-pointer">
         <div className="line-clamp-2 md:truncate text-[13px] md:text-sm font-semibold leading-snug text-white group-hover:text-[#E0E0E6]">
           {primaryTitle}
         </div>
@@ -140,6 +142,6 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
           {subtitle || defaultSub}
         </div>
       </div>
-    </button>
+    </div>
   );
 });

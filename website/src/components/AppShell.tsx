@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Bookmark, Film, Home, Search, Settings } from 'lucide-react';
+import { Bookmark, Film, Home, Search, Settings, Swords } from 'lucide-react';
 import type { DashboardId } from '../types';
 import { loadSettings, saveSettings } from '../lib/settings';
 import { storage } from '../lib/storage';
+import { HornetCompanion, useIsDesktopPointer } from './HornetCompanion';
 
 const DASHBOARDS: { id: DashboardId; label: string }[] = [
   { id: 'tamil', label: 'Tamil' },
@@ -31,7 +32,15 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
   const location = useLocation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [counts, setCounts] = useState({ watching: 0, completed: 0, watchlist: 0 });
+  const [hornetEnabled, setHornetEnabled] = useState<boolean>(() => loadSettings().hornetEnabled !== false);
+  const isDesktopPointer = useIsDesktopPointer();
   const isHome = location.pathname === '/';
+
+  function toggleHornet() {
+    const next = !hornetEnabled;
+    saveSettings({ hornetEnabled: next });
+    setHornetEnabled(next);
+  }
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
@@ -84,6 +93,7 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
                 end={end}
                 title={label}
                 aria-label={label}
+                data-silk-protect=""
                 className={({ isActive }) =>
                   `flex items-center justify-center lg:justify-start gap-3 rounded-lg min-h-[44px] lg:min-h-0 px-2 lg:px-3 py-2.5 text-sm font-medium transition-colors active:scale-[0.98] ${
                     isActive
@@ -103,21 +113,53 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
           </nav>
         </div>
 
-        <div className="hidden lg:block rounded-xl bg-[#131418] border border-[#1C1D24] px-3.5 py-3 text-xs text-[#9E9EA7] tabular-nums">
-          <div className="font-semibold text-[#E0E0E6] mb-1">Local Library</div>
-          <div>
-            {counts.watching} active · {counts.watchlist} saved
+        <div className="space-y-2.5">
+          {isDesktopPointer && (
+            <button
+              type="button"
+              onClick={toggleHornet}
+              aria-pressed={hornetEnabled}
+              title={hornetEnabled ? 'Turn Hornet Off' : 'Turn Hornet On'}
+              data-hornet-ignore=""
+              data-silk-protect=""
+              className={`flex items-center justify-center lg:justify-between gap-2 rounded-xl border w-full min-h-[40px] px-2 lg:px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer active:scale-[0.98] ${
+                hornetEnabled
+                  ? 'bg-[#131418] border-[#30323E] text-white hover:border-[#E50914]/60'
+                  : 'bg-[#131418]/60 border-[#1C1D24] text-[#9E9EA7] hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Swords className={`h-4 w-4 shrink-0 ${hornetEnabled ? 'text-[#E50914]' : 'text-[#6E717E]'}`} />
+                <span className="hidden lg:inline truncate">Hornet</span>
+              </span>
+              <span
+                className={`hidden lg:inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  hornetEnabled ? 'bg-[#E50914]/20 text-[#FF5A5F]' : 'bg-[#1C1D24] text-[#6E717E]'
+                }`}
+              >
+                {hornetEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
+          )}
+
+          <div className="hidden lg:block rounded-xl bg-[#131418] border border-[#1C1D24] px-3.5 py-3 text-xs text-[#9E9EA7] tabular-nums">
+            <div className="font-semibold text-[#E0E0E6] mb-1">Local Library</div>
+            <div>
+              {counts.watching} active · {counts.watchlist} saved
+            </div>
+            <div className="text-[#6E717E] mt-0.5">{counts.completed} watched</div>
           </div>
-          <div className="text-[#6E717E] mt-0.5">{counts.completed} watched</div>
         </div>
       </aside>
+
+      <HornetCompanion enabled={hornetEnabled} />
 
       <div
         ref={scrollRef}
         className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain md:overflow-visible md:pl-[72px] lg:pl-[220px] flex flex-col min-w-0"
       >
         {isHome && (
-          <header className="sticky top-0 shrink-0 z-20 min-h-[58px] sm:min-h-[68px] pt-[env(safe-area-inset-top)] bg-[#07080B] border-b border-[#131418] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-7 flex items-center gap-2 sm:gap-4">
+          <header className="sticky top-0 shrink-0 z-20 min-h-[58px] sm:min-h-[68px] pt-[env(safe-area-inset-top)] bg-[#07080B] shadow-[inset_0_-1px_0_#131418] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-7 flex items-center gap-2 sm:gap-4">
             <button
               type="button"
               onClick={() => navigate('/')}
@@ -132,7 +174,7 @@ export function AppShell({ activeDashboard, onDashboardChange, children }: AppSh
             <div
               role="tablist"
               aria-label="Catalog Dashboards"
-              className="inline-flex items-center rounded-full bg-[#131418] border border-[#1C1D24] p-1 gap-0.5 sm:gap-1 min-w-0 overflow-x-auto hide-scrollbar"
+              className="inline-flex items-center rounded-full bg-[#131418] ring-1 ring-inset ring-[#1C1D24] p-1 gap-0.5 sm:gap-1 min-w-0 overflow-x-auto hide-scrollbar"
             >
               {DASHBOARDS.map((dash) => {
                 const active = currentDashboard === dash.id;

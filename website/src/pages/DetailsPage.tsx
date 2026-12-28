@@ -29,6 +29,7 @@ import type {
 import { apiClient } from '../lib/apiClient';
 import { cacheMovieSummary, getCachedMovieSummary } from '../lib/movieCache';
 import { storage, toMovieSummary } from '../lib/storage';
+import { LaneScrollArrows } from '../components/LaneScrollArrows';
 import { MobileFilterSheet } from '../components/MobileFilterSheet';
 
 function formatRuntime(mins: number): string {
@@ -380,13 +381,23 @@ export function DetailsPage() {
 
   const visibleEpisodes = episodeChunks[episodeChunkIdx] || episodeChunks[0] || [];
   const castMembers = details?.cast || [];
+  const castScrollerRef = useRef<HTMLDivElement>(null);
 
   function renderCastStrip(spacedTopBorder = false) {
     if (!castMembers.length) return null;
     return (
       <section className={spacedTopBorder ? 'border-t border-white/10 pt-5 space-y-3' : 'space-y-3'}>
-        <h2 className="text-base font-bold text-[#E0E0E6]">Cast</h2>
-        <div className="flex gap-4 sm:gap-5 overflow-x-auto pb-1 hide-scrollbar snap-x snap-mandatory">
+        <div className="flex items-center justify-between gap-4">
+          <div className="text-base font-bold text-[#E0E0E6]">Cast</div>
+          <div className="flex items-center gap-2">
+            <LaneScrollArrows scrollerRef={castScrollerRef} label="Cast" />
+          </div>
+        </div>
+        <div
+          ref={castScrollerRef}
+          data-silk-platform=""
+          className="flex gap-4 sm:gap-5 overflow-x-auto pb-1 hide-scrollbar snap-x snap-mandatory"
+        >
           {castMembers.map((member) => (
             <button
               key={`${member.tmdb_id}-${member.character}`}
@@ -405,7 +416,7 @@ export function DetailsPage() {
               }
               className="w-20 shrink-0 snap-start text-left group cursor-pointer active:scale-[0.97] transition-transform"
             >
-              <div className="h-24 w-20 overflow-hidden rounded-lg bg-[#131418] border border-[#1C1D24] group-hover:border-[#30323E] flex items-center justify-center">
+              <div data-silk-platform="" className="h-24 w-20 overflow-hidden rounded-lg bg-[#131418] border border-[#1C1D24] group-hover:border-[#30323E] flex items-center justify-center">
                 {member.profile_path ? (
                   <img src={member.profile_path} alt={member.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
                 ) : (
@@ -436,6 +447,7 @@ export function DetailsPage() {
             alt={movie.title}
             fetchPriority="high"
             decoding="async"
+            data-silk-protect=""
             className="absolute inset-x-0 top-0 h-72 w-full sm:inset-0 sm:h-full object-cover object-center"
           />
         )}
@@ -460,10 +472,8 @@ export function DetailsPage() {
             }`}
           >
             {movie.poster_path && (
-              <button
-                type="button"
+              <div
                 onClick={() => setPosterExpanded(true)}
-                aria-label={`Expand ${movie.title} poster`}
                 className="w-36 mx-auto sm:mx-0 sm:w-48 sm:row-span-2 aspect-[2/3] rounded-2xl overflow-hidden border border-[#30323E] shadow-[0_12px_28px_rgba(0,0,0,0.85)] shrink-0 self-end cursor-zoom-in transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98]"
               >
                 <img
@@ -471,7 +481,7 @@ export function DetailsPage() {
                   alt={movie.title}
                   className="h-full w-full object-cover"
                 />
-              </button>
+              </div>
             )}
 
             <div className="min-w-0 space-y-2 sm:space-y-3 text-center sm:text-left self-end">
@@ -893,12 +903,13 @@ const EpisodeRow = memo(function EpisodeRow({
   return (
     <div
       ref={rowRef}
-      className={`flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-xl bg-[#131418] border p-2.5 sm:p-3 transition-colors ${
+      className={`relative flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-xl bg-[#131418] ring-1 ring-inset p-2.5 sm:p-3 transition-colors ${
         highlighted
-          ? 'border-[#E50914] ring-1 ring-[#E50914]/40'
-          : 'border-[#1C1D24] hover:border-[#30323E]'
+          ? 'ring-[#E50914] shadow-[0_0_0_1px_rgba(229,9,20,0.4)]'
+          : 'ring-[#1C1D24] hover:ring-[#30323E]'
       }`}
     >
+      <div aria-hidden="true" data-silk-platform="" className="pointer-events-none absolute inset-x-0 bottom-0 h-px" />
       <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
         <button
           type="button"
@@ -933,11 +944,9 @@ const EpisodeRow = memo(function EpisodeRow({
           )}
         </button>
 
-        <button
-          type="button"
-          disabled={!ep.is_released}
-          onClick={() => onPlay(seasonNumber, ep.episode_number)}
-          className="min-w-0 flex-1 text-left cursor-pointer disabled:cursor-default"
+        <div
+          onClick={() => ep.is_released && onPlay(seasonNumber, ep.episode_number)}
+          className={`min-w-0 flex-1 text-left ${ep.is_released ? 'cursor-pointer' : 'cursor-default'}`}
         >
           <div className="flex items-start sm:items-center gap-1.5 sm:gap-2">
             <span className="text-xs font-bold text-[#9E9EA7] tabular-nums shrink-0 mt-0.5 sm:mt-0">
@@ -956,9 +965,9 @@ const EpisodeRow = memo(function EpisodeRow({
             )}
           </div>
           {ep.overview && (
-            <p className="hidden sm:line-clamp-2 mt-1 text-xs text-[#9E9EA7]">{ep.overview}</p>
+            <div className="hidden sm:line-clamp-2 mt-1 text-xs text-[#9E9EA7]">{ep.overview}</div>
           )}
-        </button>
+        </div>
 
         {ep.is_released && (
           <button
@@ -978,7 +987,7 @@ const EpisodeRow = memo(function EpisodeRow({
       </div>
 
       {ep.overview && (
-        <p className="sm:hidden text-xs text-[#9E9EA7] line-clamp-2 leading-relaxed">{ep.overview}</p>
+        <div className="sm:hidden text-xs text-[#9E9EA7] line-clamp-2 leading-relaxed">{ep.overview}</div>
       )}
     </div>
   );

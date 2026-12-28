@@ -249,7 +249,7 @@ export function LibraryPage() {
               key={list.id}
               type="button"
               onClick={() => navigate(`/list/${list.id}`, { state: { list } })}
-              className="text-left rounded-xl bg-[#131418] border border-[#1C1D24] p-4 hover:border-[#30323E] space-y-2 active:scale-[0.99] cursor-pointer"
+              className="relative text-left rounded-xl bg-[#131418] border border-[#1C1D24] p-4 hover:border-[#30323E] space-y-2 active:scale-[0.99] cursor-pointer"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -260,6 +260,7 @@ export function LibraryPage() {
               </div>
               {list.description && <p className="text-xs text-[#9E9EA7] line-clamp-2">{list.description}</p>}
               <div className="text-xs text-[#6E717E] tabular-nums">{list.item_count} titles</div>
+              <div aria-hidden="true" data-silk-platform="" className="pointer-events-none absolute inset-x-0 bottom-0 h-px" />
             </button>
           ))}
         </div>

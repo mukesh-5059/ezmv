@@ -157,7 +157,10 @@ export function SearchPage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4">
         <h1 className="text-xl sm:text-2xl font-bold text-white">Search &amp; Curated Lists</h1>
 
-        <div className="grid grid-cols-2 md:inline-flex rounded-lg bg-[#131418] border border-[#1C1D24] p-1 gap-1 w-full md:w-auto">
+        <div
+          data-silk-protect=""
+          className="grid grid-cols-2 md:inline-flex rounded-lg bg-[#131418] ring-1 ring-inset ring-[#1C1D24] p-1 gap-1 w-full md:w-auto"
+        >
           <button
             type="button"
             onClick={() => setMode('titles')}
@@ -179,7 +182,7 @@ export function SearchPage() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="flex flex-row gap-2 sm:gap-3">
+      <form onSubmit={handleSubmit} className="relative flex flex-row gap-2 sm:gap-3">
         <div className="relative flex-1 min-w-0">
           <Search className="h-4 w-4 text-[#6E717E] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -217,10 +220,11 @@ export function SearchPage() {
           <span className="hidden sm:inline">Search</span>
           <Search className="h-4 w-4 sm:hidden" />
         </button>
+        <div aria-hidden="true" data-silk-platform="" className="pointer-events-none absolute inset-x-0 bottom-0 h-px" />
       </form>
 
       {history.length > 0 && (
-        <div className="flex flex-nowrap overflow-x-auto hide-scrollbar sm:flex-wrap items-center gap-2 -mx-3.5 px-3.5 sm:mx-0 sm:px-0">
+        <div className="relative flex flex-nowrap overflow-x-auto sm:overflow-visible hide-scrollbar sm:flex-wrap items-center gap-2 -mx-3.5 px-3.5 sm:mx-0 sm:px-0">
           <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[#6E717E]">
             <Clock className="h-3.5 w-3.5" />
             Recent:
@@ -228,7 +232,7 @@ export function SearchPage() {
           {history.map((item) => (
             <span
               key={item}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#131418] border border-[#1C1D24] pl-3 pr-1 py-0.5 text-xs text-[#E0E0E6]"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#131418] ring-1 ring-inset ring-[#1C1D24] pl-3 pr-1 py-0.5 text-xs text-[#E0E0E6]"
             >
               <button type="button" onClick={() => applyHistory(item)} className="min-h-[32px] whitespace-nowrap hover:text-white cursor-pointer">
                 {item}
@@ -236,6 +240,7 @@ export function SearchPage() {
               <button
                 type="button"
                 aria-label={`Remove ${item}`}
+                data-hornet-ignore=""
                 onClick={() => setHistory(storage.removeSearchHistoryItem(item))}
                 className="flex h-8 w-8 items-center justify-center rounded-full text-[#6E717E] hover:bg-[#1C1D24] hover:text-white cursor-pointer"
               >
@@ -243,6 +248,7 @@ export function SearchPage() {
               </button>
             </span>
           ))}
+          <div aria-hidden="true" data-silk-platform="" className="pointer-events-none absolute inset-x-0 bottom-0 h-px" />
         </div>
       )}
 
@@ -304,7 +310,7 @@ export function SearchPage() {
                 key={list.id}
                 type="button"
                 onClick={() => navigate(`/list/${list.id}`, { state: { list } })}
-                className="text-left rounded-xl bg-[#131418] border border-[#1C1D24] p-4 hover:border-[#30323E] transition-colors space-y-2 cursor-pointer"
+                className="relative text-left rounded-xl bg-[#131418] border border-[#1C1D24] p-4 hover:border-[#30323E] transition-colors space-y-2 cursor-pointer"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -320,6 +326,7 @@ export function SearchPage() {
                 <div className="text-xs text-[#6E717E] tabular-nums">
                   {list.item_count} titles{list.user_name ? ` · by ${list.user_name}` : ''}
                 </div>
+                <div aria-hidden="true" data-silk-platform="" className="pointer-events-none absolute inset-x-0 bottom-0 h-px" />
               </button>
             ))}
           </div>

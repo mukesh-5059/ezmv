@@ -26,10 +26,8 @@ class _ActorScreenState extends State<ActorScreen> {
   ActorProfile? _profile;
   bool _isLoading = true;
   String? _errorMessage;
-  bool _isFavorite = false;
 
   final ScrollController _scrollController = ScrollController();
-  final FocusNode _favButtonFocusNode = FocusNode();
   final FocusNode _firstCardFocusNode = FocusNode();
 
   @override
@@ -41,7 +39,6 @@ class _ActorScreenState extends State<ActorScreen> {
   @override
   void dispose() {
     _scrollController.dispose();
-    _favButtonFocusNode.dispose();
     _firstCardFocusNode.dispose();
     super.dispose();
   }
@@ -51,9 +48,6 @@ class _ActorScreenState extends State<ActorScreen> {
       _isLoading = true;
       _errorMessage = null;
     });
-
-    final isFav = await StorageService.instance.isActorFavorite(widget.tmdbId);
-    if (mounted) setState(() => _isFavorite = isFav);
 
     try {
       final profile = await ApiClient.instance.getActorProfile(widget.tmdbId);
@@ -70,13 +64,6 @@ class _ActorScreenState extends State<ActorScreen> {
           _errorMessage = 'Failed to load actor profile: $e';
         });
       }
-    }
-  }
-
-  Future<void> _toggleFavorite() async {
-    final newFav = await StorageService.instance.toggleFavoriteActor(widget.tmdbId);
-    if (mounted) {
-      setState(() => _isFavorite = newFav);
     }
   }
 
@@ -226,7 +213,7 @@ class _ActorScreenState extends State<ActorScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              if (bio.isNotEmpty) ...[
+              if (bio.isNotEmpty)
                 Text(
                   bio,
                   maxLines: 3,
@@ -237,19 +224,6 @@ class _ActorScreenState extends State<ActorScreen> {
                     height: 1.45,
                   ),
                 ),
-                const SizedBox(height: 16),
-              ],
-              Row(
-                children: [
-                  TvFocusButton(
-                    focusNode: _favButtonFocusNode,
-                    label: _isFavorite ? 'Favorited' : 'Favorite',
-                    isPrimary: _isFavorite,
-                    icon: _isFavorite ? Icons.star : Icons.star_border,
-                    onPressed: _toggleFavorite,
-                  ),
-                ],
-              ),
             ],
           ),
         ),
