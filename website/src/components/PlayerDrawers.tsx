@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, ExternalLink, Loader2, Minus, Play, Plus, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, Loader2, Minus, Play, Plus, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import type {
+  EmbedBatch,
   EpisodeProgressRecord,
   EvaluatedStream,
   ExternalPlayerId,
@@ -115,8 +116,10 @@ interface PlayerDrawersProps {
   renderedPanel: Exclude<PlayerPanel, 'none'>;
   onClose: () => void;
   ranked: RankedStreamsResult | null;
+  loadingStreams?: boolean;
+  statusMessage?: string;
   embedStreams?: EvaluatedStream[];
-  lastUsedEmbedId?: string | null;
+  embedBatches?: EmbedBatch[];
   activeStream: EvaluatedStream | null;
   copiedUrl: string | null;
   mediaTitle?: string;
@@ -168,8 +171,10 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
     renderedPanel,
     onClose,
     ranked,
+    loadingStreams = false,
+    statusMessage,
     embedStreams = [],
-    lastUsedEmbedId = null,
+    embedBatches,
     activeStream,
     copiedUrl,
     mediaTitle,
@@ -208,6 +213,17 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
     onSelectDrawerSeason,
     onSelectEpisode,
   } = props;
+
+  const resolvedEmbedBatches: EmbedBatch[] =
+    embedBatches?.length
+      ? embedBatches
+      : embedStreams.length
+        ? [{ id: 'core', label: 'Web Embeds', subtitle: 'Browser embed players', defaultOpen: true, streams: embedStreams }]
+        : [];
+  const totalEmbedCount = resolvedEmbedBatches.reduce((sum, b) => sum + b.streams.length, 0);
+  const [openEmbedBatches, setOpenEmbedBatches] = useState<Record<string, boolean>>({});
+  const toggleEmbedBatch = (id: string, currentOpen: boolean) =>
+    setOpenEmbedBatches((prev) => ({ ...prev, [id]: !currentOpen }));
 
   const isOpen = panel !== 'none';
   const [bodyMounted, setBodyMounted] = useState(isOpen);
@@ -289,6 +305,12 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
             </div>
 
             <div className="space-y-2.5">
+              {loadingStreams && (
+                <div className="rounded-xl bg-[#131418] border border-[#1C1D24] px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-[#9E9EA7]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E50914] shrink-0" />
+                  <span className="truncate">{statusMessage || 'Searching backend streams in background…'}</span>
+                </div>
+              )}
               {(ranked?.playableStreams || []).map((s) => {
                 const isCurrent = activeStream?.url === s.url;
                 const sizeLabel = s.formatted_size || formatBytes(s.size_bytes);
@@ -375,56 +397,93 @@ export function PlayerDrawers(props: PlayerDrawersProps) {
               </div>
             )}
 
-            {embedStreams.length > 0 && (
+            {totalEmbedCount > 0 && (
               <div className="space-y-2.5 pt-2">
                 <div className="text-sm font-semibold text-[#9E9EA7]">
-                  Web Embeds ({embedStreams.length})
+                  Web Embeds ({totalEmbedCount})
                 </div>
                 <EmbedAdBlockTip />
-                <div className="space-y-2">
-                  {embedStreams.map((s) => {
-                    const isCurrent = activeStream?.url === s.url;
-                    const isLastUsed = Boolean(lastUsedEmbedId && s.embedProviderId === lastUsedEmbedId);
-                    const tierLabel = s.embedTier === 'extras' ? 'Extras' : 'Core';
-                    const biasLabel = s.embedBias === 'asian-friendly' ? 'Asian-friendly' : s.embedBias === 'anime' ? 'Anime' : null;
-                    const fallbackDesc = s.sandboxCompatible === false ? 'Needs Popups Allowed · Direct iframe' : `${tierLabel} mirror · In-page embed player`;
-                    const desc = s.embedDescription || fallbackDesc;
+                <div className="space-y-2.5">
+                  {resolvedEmbedBatches.map((batch) => {
+                    const hasActive = Boolean(activeStream && batch.streams.some((s) => s.url === activeStream.url));
+                    const isOpen = openEmbedBatches[batch.id] ?? (batch.defaultOpen || hasActive);
                     return (
-                      <button
-                        key={s.url}
-                        type="button"
-                        onClick={() => onSelectStream(s)}
-                        className={`w-full text-left rounded-xl border p-3.5 flex items-start justify-between gap-3 transition-colors cursor-pointer ${
-                          isCurrent
-                            ? 'bg-[#E50914]/15 border-[#E50914]'
-                            : 'bg-[#131418] border-[#1C1D24] hover:border-[#30323E]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm font-bold text-white">{s.provider}</span>
-                            {isLastUsed && (
-                              <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[11px] font-medium text-emerald-300">
-                                Last used
+                      <div key={batch.id} className="rounded-xl border border-[#1C1D24] bg-[#0D0E12] overflow-hidden">
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          onClick={() => toggleEmbedBatch(batch.id, isOpen)}
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#131418] transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              {isOpen ? (
+                                <ChevronDown className="h-4 w-4 text-[#9E9EA7] shrink-0" />
+                              ) : (
+                                <ChevronRight className="h-4 w-4 text-[#9E9EA7] shrink-0" />
+                              )}
+                              <span className="text-xs font-bold text-white uppercase tracking-wide">
+                                {batch.label}
                               </span>
-                            )}
-                            {biasLabel && (
-                              <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[11px] font-medium text-[#E0E0E6]">
-                                {biasLabel}
+                              <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[11px] font-semibold text-[#9E9EA7] tabular-nums">
+                                {batch.streams.length}
                               </span>
-                            )}
-                            {s.sandboxCompatible === false && (
-                              <span className="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[11px] font-medium text-amber-300">
-                                Needs Popups Allowed
-                              </span>
-                            )}
+                            </div>
+                            <div className="text-[11px] text-[#6E717E] pl-6 truncate">{batch.subtitle}</div>
                           </div>
-                          <div className="text-xs text-[#9E9EA7] mt-1 leading-relaxed">{desc}</div>
-                        </div>
-                        <span className="rounded bg-[#1C1D24] px-2 py-0.5 text-[11px] font-semibold uppercase text-[#E0E0E6] shrink-0">
-                          {tierLabel}
-                        </span>
-                      </button>
+                        </button>
+                        {isOpen && (
+                          <div className="p-2 pt-0 space-y-2">
+                            {batch.streams.map((s) => {
+                              const isCurrent = activeStream?.url === s.url;
+                              const tierLabel = s.embedTier === 'extras' ? 'Extras' : 'Core';
+                              const biasLabel = s.embedBias === 'asian-friendly' ? 'Asian-friendly' : s.embedBias === 'anime' ? 'Anime' : null;
+                              const reasonLabel = s.embedRecommendReason || null;
+                              const desc = s.failureReason || s.embedDescription || `${tierLabel} mirror · In-page embed player`;
+                              return (
+                                <button
+                                  key={s.url}
+                                  type="button"
+                                  onClick={() => onSelectStream(s)}
+                                  className={`w-full text-left rounded-xl border p-3 flex items-start justify-between gap-3 transition-colors cursor-pointer ${
+                                    isCurrent
+                                      ? 'bg-[#E50914]/15 border-[#E50914]'
+                                      : s.isFailed
+                                        ? 'bg-[#131418]/60 border-[#1C1D24] opacity-65 hover:opacity-100 hover:border-[#30323E]'
+                                        : 'bg-[#131418] border-[#1C1D24] hover:border-[#30323E]'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-sm font-bold text-white">{s.provider}</span>
+                                      {reasonLabel && (
+                                        <span
+                                          className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                                            s.isFailed
+                                              ? 'bg-red-500/15 border border-red-500/30 text-red-300'
+                                              : 'bg-[#E50914]/15 border border-[#E50914]/30 text-[#FF5A5F]'
+                                          }`}
+                                        >
+                                          {reasonLabel}
+                                        </span>
+                                      )}
+                                      {biasLabel && (
+                                        <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[11px] font-medium text-[#E0E0E6]">
+                                          {biasLabel}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-xs text-[#9E9EA7] mt-1 leading-relaxed">{desc}</div>
+                                  </div>
+                                  <span className="rounded bg-[#1C1D24] px-2 py-0.5 text-[11px] font-semibold uppercase text-[#E0E0E6] shrink-0">
+                                    {tierLabel}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                 </div>

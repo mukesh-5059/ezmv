@@ -21,15 +21,22 @@ export interface RatingRules {
 
 export type DashboardsList = DashboardSummary[];
 
+export interface EmbedHealth {
+  status: 'ok' | 'cf-gated' | 'degraded';
+  latencyMs?: number;
+  checkedAt?: string;
+}
+
 export interface EmbedProvider {
   id: string;
   provider: string;
   tier: 'core' | 'extras';
   bias?: 'global' | 'asian-friendly' | 'anime';
+  tags?: string[];
+  health?: EmbedHealth;
   description?: string;
   movieTemplate: string;
   tvTemplate: string;
-  sandboxCompatible: boolean;
 }
 
 export type SourceDomainsMap = Record<string, string>;

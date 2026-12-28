@@ -229,11 +229,19 @@ export function DetailsPage() {
         initialPositionSec = Math.floor(libraryItem.activePositionMs / 1000);
       }
 
+      const matchedEp =
+        isTv && opts?.season && opts?.episode && loadedSeason?.season_number === opts.season
+          ? loadedSeason.episodes.find((e) => e.episode_number === opts.episode)
+          : undefined;
+
       navigate(`/play/${mediaType}/${movie.imdb_id || movie.tmdb_id}`, {
         state: {
           movie,
           season: opts?.season,
           episode: opts?.episode,
+          absoluteEpisode: matchedEp?.absolute_episode,
+          tvdbSeason: matchedEp?.tvdb_season,
+          tvdbEpisode: matchedEp?.tvdb_episode,
           initialPositionSec,
           seasons: details?.seasons,
           seriesStatus: details?.status,
@@ -241,7 +249,7 @@ export function DetailsPage() {
         },
       });
     },
-    [movie, isTv, libraryItem, mediaType, details, navigate],
+    [movie, isTv, libraryItem, mediaType, details, loadedSeason, navigate],
   );
 
   const launchEpisode = useCallback(

@@ -8,6 +8,8 @@ import {
   ArrowLeft,
   Captions,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Layers,
   ListVideo,
@@ -35,7 +37,7 @@ import { apiClient } from '../lib/apiClient';
 import { getCachedMovieSummary } from '../lib/movieCache';
 import { loadSettings, saveSettings } from '../lib/settings';
 import { storage, toMovieSummary } from '../lib/storage';
-import { buildEmbedStreams, rankStreamsForBrowser } from '../lib/streamRanker';
+import { buildEmbedBatches, rankStreamsForBrowser } from '../lib/streamRanker';
 import { fetchSubtitleAsVttUrl, normalizeSubtitleLanguage } from '../lib/subtitles';
 import {
   EmbedAdBlockTip,
@@ -51,6 +53,9 @@ interface PlayerLocationState {
   movie?: MovieSummary;
   season?: number;
   episode?: number;
+  absoluteEpisode?: number;
+  tvdbSeason?: number;
+  tvdbEpisode?: number;
   initialPositionSec?: number;
   openManualPicker?: boolean;
   preferEmbedProviderId?: string;
@@ -102,11 +107,12 @@ export function PlayerPage() {
   const [subDelay, setSubDelay] = useState<number>(() => loadSettings().subtitleDelaySeconds);
   const [subSize, setSubSize] = useState<number>(() => loadSettings().subtitleFontSize);
   const [externalPlayer, setExternalPlayer] = useState<ExternalPlayerId>(() => loadSettings().preferredExternalPlayer);
-  const [allowEmbedPopups, setAllowEmbedPopups] = useState(false);
+  const [allowEmbedPopups, setAllowEmbedPopups] = useState(() => loadSettings().blockEmbedPopups === false);
   const [titleLastEmbedId, setTitleLastEmbedId] = useState<string | null>(null);
   const [titleLastEmbedLoaded, setTitleLastEmbedLoaded] = useState(false);
-  const [globalLastEmbedId, setGlobalLastEmbedId] = useState<string | undefined>(() => loadSettings().lastEmbedProviderId);
-  const [tvdbRouting, setTvdbRouting] = useState<{ season?: number; episode?: number }>({});
+  const [failedEmbedIds, setFailedEmbedIds] = useState<string[]>([]);
+  const [openFallbackBatches, setOpenFallbackBatches] = useState<Record<string, boolean>>({});
+  const [tvdbRouting, setTvdbRouting] = useState<{ season?: number; episode?: number; anilistId?: number; malId?: number; animeEpisode?: number }>({});
 
   const [showUpNext, setShowUpNext] = useState(false);
 
@@ -116,6 +122,7 @@ export function PlayerPage() {
   const chromeHeaderRef = useRef<HTMLDivElement | null>(null);
   const chromeTimerRef = useRef<number | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
+  const activeStreamRef = useRef<EvaluatedStream | null>(null);
   const subRawTextRef = useRef<{ url: string; rawText: string } | null>(null);
   const shouldEnableExternalRef = useRef(false);
   const resumeSecRef = useRef<number>(navState.initialPositionSec || 0);
@@ -123,6 +130,7 @@ export function PlayerPage() {
   const didInitialSeekRef = useRef(false);
   const lastSaveTimeRef = useRef(0);
   const triedUrlsRef = useRef<Set<string>>(new Set());
+  const embedAttemptRef = useRef<{ id: string; at: number } | null>(null);
   const didAutoSelectEmbedRef = useRef<string | null>(null);
   const ensuredMediaRef = useRef<{ sessionKey: string; mediaKey: string } | null>(null);
   const seriesMetaRef = useRef({
@@ -131,6 +139,15 @@ export function PlayerPage() {
     isOngoing: navState.isOngoing,
   });
   const playbackSessionKey = `${mediaType}:${movie?.imdb_id || movie?.tmdb_id || id}:${season ?? 0}:${episode ?? 0}`;
+  const routeSessionKey = `${mediaType}:${id}:${season ?? 0}:${episode ?? 0}`;
+
+  activeStreamRef.current = activeStream;
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 4500);
+    return () => window.clearTimeout(t);
+  }, [notice]);
 
   function togglePanel(target: Exclude<PlayerPanel, 'none'>) {
     const next = panel === target ? 'none' : target;
@@ -198,8 +215,10 @@ export function PlayerPage() {
         return;
       }
       setLoadingStreams(true);
-      setStreamError(null);
-      setNotice(null);
+      if (!activeStreamRef.current) {
+        setStreamError(null);
+        setNotice(null);
+      }
       triedUrlsRef.current.clear();
       setStatusMessage('Searching providers for best stream…');
 
@@ -209,6 +228,9 @@ export function PlayerPage() {
       try {
         let tvdbSeason: number | undefined;
         let tvdbEpisode: number | undefined;
+        let anilistId: number | undefined;
+        let malId: number | undefined;
+        let animeEpisode: number | undefined;
         const genres = movie?.genres || [];
         const isAnime =
           genres.some((g) => g.name.toLowerCase() === 'anime' || g.slug.toLowerCase() === 'anime') ||
@@ -218,13 +240,19 @@ export function PlayerPage() {
         if (mediaType === 'tv' && season && episode && movie?.tmdb_id && isAnime) {
           try {
             const seasonData = await apiClient.getTvSeason(movie.tmdb_id, season);
+            if (seasonData.anilist_id && seasonData.anilist_id > 0) anilistId = seasonData.anilist_id;
+            if (seasonData.mal_id && seasonData.mal_id > 0) malId = seasonData.mal_id;
             const matched = seasonData.episodes.find((ep) => ep.episode_number === episode);
             if (matched?.tvdb_season && matched.tvdb_season > 0) tvdbSeason = matched.tvdb_season;
             if (matched?.tvdb_episode && matched.tvdb_episode > 0) tvdbEpisode = matched.tvdb_episode;
+            animeEpisode =
+              seasonData.is_continuous && matched?.absolute_episode && matched.absolute_episode > 0
+                ? matched.absolute_episode
+                : episode;
           } catch {}
         }
         if (streamAbortRef.current !== controller || controller.signal.aborted) return;
-        setTvdbRouting({ season: tvdbSeason, episode: tvdbEpisode });
+        setTvdbRouting({ season: tvdbSeason, episode: tvdbEpisode, anilistId, malId, animeEpisode });
 
         const res = await apiClient.fetchStreamsSSE(
           {
@@ -253,8 +281,10 @@ export function PlayerPage() {
 
         if (!res.streams.length) {
           setRanked({ topStream: null, playableStreams: [], fallbackStreams: [], externalOnlyStreams: [], failedStreams: [] });
-          setActiveStream(null);
-          setStreamError('No streams returned for this title.');
+          if (!activeStreamRef.current) {
+            setActiveStream(null);
+            setStreamError('No streams returned for this title.');
+          }
           return;
         }
 
@@ -268,8 +298,16 @@ export function PlayerPage() {
         if (streamAbortRef.current !== controller || controller.signal.aborted) return;
         setRanked(result);
 
+        if (activeStreamRef.current) {
+          if (result.playableStreams.length > 0) {
+            setNotice(`${result.playableStreams.length} direct stream${result.playableStreams.length === 1 ? '' : 's'} ready in Switch Stream`);
+          }
+          return;
+        }
+
         if (result.topStream && !navState.preferEmbedProviderId) {
           triedUrlsRef.current.add(result.topStream.url);
+          activeStreamRef.current = result.topStream;
           setActiveStream(result.topStream);
         } else {
           setActiveStream(null);
@@ -290,7 +328,7 @@ export function PlayerPage() {
         ) {
           return;
         }
-        setStreamError(err instanceof Error ? err.message : 'Unable to load streams');
+        if (!activeStreamRef.current) setStreamError(err instanceof Error ? err.message : 'Unable to load streams');
       } finally {
         if (streamAbortRef.current === controller && !controller.signal.aborted) {
           setLoadingStreams(false);
@@ -649,11 +687,16 @@ export function PlayerPage() {
     if (videoRef.current?.currentTime) resumeSecRef.current = videoRef.current.currentTime;
     if (activeStream && activeStream.kind !== 'embed' && stream.kind === 'embed') persistProgress(false);
     if (stream.kind === 'embed' && stream.embedProviderId) {
-      saveSettings({ lastEmbedProviderId: stream.embedProviderId });
-      setGlobalLastEmbedId(stream.embedProviderId);
-      setTitleLastEmbedId(stream.embedProviderId);
+      const nextId = stream.embedProviderId;
+      const prevAttempt = embedAttemptRef.current;
+      if (prevAttempt && prevAttempt.id !== nextId && Date.now() - prevAttempt.at < 15000) {
+        setFailedEmbedIds((prev) => (prev.includes(prevAttempt.id) ? prev : [...prev, prevAttempt.id]));
+      }
+      setFailedEmbedIds((prev) => (prev.includes(nextId) ? prev.filter((id) => id !== nextId) : prev));
+      embedAttemptRef.current = { id: nextId, at: Date.now() };
+      setTitleLastEmbedId(nextId);
       if (movie) {
-        void storage.saveLastEmbedProvider(movie, stream.embedProviderId, {
+        void storage.saveLastEmbedProvider(movie, nextId, {
           season,
           episode,
           seasons: seriesMetaRef.current.seasons,
@@ -664,6 +707,7 @@ export function PlayerPage() {
     }
     didInitialSeekRef.current = false;
     triedUrlsRef.current.add(stream.url);
+    activeStreamRef.current = stream;
     setStreamError(null);
     setNotice(null);
     setActiveStream(stream);
@@ -690,6 +734,7 @@ export function PlayerPage() {
         initialPositionSec = Math.floor(epRec.positionMs / 1000);
       }
     }
+    const cachedEp = seasonCache[targetSeason]?.episodes.find((ep) => ep.episode_number === targetEpisode);
     didInitialSeekRef.current = false;
     resumeSecRef.current = initialPositionSec;
     setShowUpNext(false);
@@ -702,6 +747,9 @@ export function PlayerPage() {
         seasons: seasons.length ? seasons : navState.seasons,
         season: targetSeason,
         episode: targetEpisode,
+        absoluteEpisode: cachedEp?.absolute_episode,
+        tvdbSeason: cachedEp?.tvdb_season,
+        tvdbEpisode: cachedEp?.tvdb_episode,
         initialPositionSec,
         preferEmbedProviderId: activeStream?.kind === 'embed' ? activeStream.embedProviderId : undefined,
       },
@@ -749,30 +797,75 @@ export function PlayerPage() {
     ...(ranked?.playableStreams.filter((s) => s.kind === 'mkv') || []),
   ];
 
-  const preferredEmbedId = navState.preferEmbedProviderId || titleLastEmbedId || globalLastEmbedId || null;
+  useEffect(() => {
+    activeStreamRef.current = null;
+    setActiveStream(null);
+    setRanked(null);
+    setStreamError(null);
+    setTvdbRouting({});
+    setFailedEmbedIds([]);
+    setOpenFallbackBatches({});
+    embedAttemptRef.current = null;
+  }, [routeSessionKey]);
 
-  const embedStreams = useMemo(() => {
-    const built = buildEmbedStreams({
-      imdbId: effectiveImdb,
-      tmdbId: movie?.tmdb_id,
-      mediaType: mediaType as MediaType,
-      season: tvdbRouting.season ?? season,
-      episode: tvdbRouting.episode ?? episode,
-      providers: embedProviders,
-    });
-    if (!preferredEmbedId) return built;
-    const idx = built.findIndex((s) => s.embedProviderId === preferredEmbedId);
-    if (idx <= 0) return built;
-    return [built[idx], ...built.slice(0, idx), ...built.slice(idx + 1)];
-  }, [effectiveImdb, movie?.tmdb_id, mediaType, season, episode, tvdbRouting, embedProviders, preferredEmbedId]);
+  const seasonMeta = mediaType === 'tv' && season ? seasons.find((s) => s.season_number === season) : undefined;
+  const computedContinuousEpisode =
+    seasonMeta?.is_continuous && season && episode
+      ? seasons
+          .filter((s) => s.season_number >= 1 && s.season_number < season)
+          .reduce((sum, s) => sum + (s.episode_count || 0), 0) + episode
+      : undefined;
+  const resolvedAnilistId = tvdbRouting.anilistId ?? seasonMeta?.anilist_id ?? null;
+  const resolvedMalId = tvdbRouting.malId ?? seasonMeta?.mal_id ?? null;
+  const resolvedAnimeEpisode =
+    tvdbRouting.animeEpisode ?? navState.absoluteEpisode ?? computedContinuousEpisode ?? episode;
+
+  const embedBatches = useMemo(
+    () =>
+      buildEmbedBatches({
+        imdbId: effectiveImdb,
+        tmdbId: movie?.tmdb_id,
+        anilistId: resolvedAnilistId,
+        malId: resolvedMalId,
+        mediaType: mediaType as MediaType,
+        season: tvdbRouting.season ?? navState.tvdbSeason ?? season,
+        episode: tvdbRouting.episode ?? navState.tvdbEpisode ?? episode,
+        animeEpisode: resolvedAnimeEpisode,
+        genres: movie?.genres,
+        originalLanguage: movie?.original_language,
+        failedEmbedIds,
+        providers: embedProviders,
+      }),
+    [
+      effectiveImdb,
+      movie?.tmdb_id,
+      resolvedAnilistId,
+      resolvedMalId,
+      resolvedAnimeEpisode,
+      movie?.genres,
+      movie?.original_language,
+      mediaType,
+      season,
+      episode,
+      navState.tvdbSeason,
+      navState.tvdbEpisode,
+      tvdbRouting,
+      embedProviders,
+      failedEmbedIds,
+    ],
+  );
+
+  const embedStreams = useMemo(() => embedBatches.flatMap((b) => b.streams), [embedBatches]);
 
   useEffect(() => {
-    if (loadingStreams || activeStream) return;
-    const targetId = navState.preferEmbedProviderId || (titleLastEmbedLoaded ? titleLastEmbedId : null);
+    if (activeStream) return;
+    const targetId = navState.preferEmbedProviderId || (!loadingStreams && titleLastEmbedLoaded ? titleLastEmbedId : null);
     if (!targetId || didAutoSelectEmbedRef.current === playbackSessionKey) return;
     const match = embedStreams.find((s) => s.embedProviderId === targetId);
     if (!match) return;
     didAutoSelectEmbedRef.current = playbackSessionKey;
+    if (match.embedProviderId) embedAttemptRef.current = { id: match.embedProviderId, at: Date.now() };
+    activeStreamRef.current = match;
     setStreamError(null);
     setNotice(`Resumed with ${match.provider}`);
     setActiveStream(match);
@@ -884,7 +977,7 @@ export function PlayerPage() {
               type="button"
               aria-label={allowEmbedPopups ? 'Block embed popups' : 'Allow embed popups'}
               onClick={() => setAllowEmbedPopups((prev) => !prev)}
-              title="Blocks embed popups by default. Toggle on if a VidSrc mirror shows a blank screen."
+              title="Blocks embed popups by default. Toggle to allow popups if the player refuses sandbox."
               className={`inline-flex h-10 w-10 sm:h-auto sm:w-auto items-center justify-center gap-1.5 rounded-lg border sm:px-3 sm:py-1.5 text-xs font-semibold active:scale-[0.95] cursor-pointer ${
                 allowEmbedPopups
                   ? 'bg-[#131418] border-[#252730] text-amber-300 hover:text-white'
@@ -920,8 +1013,17 @@ export function PlayerPage() {
                 : 'bg-[#131418] border-[#252730] text-[#E0E0E6] hover:text-white'
             }`}
           >
-            <Layers className="h-4 w-4" />
+            {loadingStreams && activeStream ? (
+              <Loader2 className="h-4 w-4 animate-spin text-[#E50914]" />
+            ) : (
+              <Layers className="h-4 w-4" />
+            )}
             <span className="hidden sm:inline">Switch Stream</span>
+            {!loadingStreams && activeStream?.kind === 'embed' && (ranked?.playableStreams.length ?? 0) > 0 && (
+              <span className="hidden sm:inline rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300 tabular-nums">
+                {ranked?.playableStreams.length}
+              </span>
+            )}
           </button>
         </div>
       </header>
@@ -935,12 +1037,7 @@ export function PlayerPage() {
             className="player-reveal-hit md:hidden [@media(max-height:500px)]:block absolute top-0 inset-x-0 h-12 z-20 bg-transparent cursor-pointer"
           />
         )}
-        {loadingStreams ? (
-          <div className="flex flex-col items-center gap-3 text-center px-6">
-            <Loader2 className="h-8 w-8 animate-spin text-[#E50914]" />
-            <div className="text-sm font-semibold text-white">{statusMessage}</div>
-          </div>
-        ) : activeStream ? (
+        {activeStream ? (
           <div className="relative w-full h-full flex items-center justify-center">
             {activeStream.kind === 'embed' ? (
               <iframe
@@ -951,6 +1048,11 @@ export function PlayerPage() {
                 allowFullScreen
                 referrerPolicy="no-referrer"
                 sandbox={allowEmbedPopups ? undefined : 'allow-scripts allow-same-origin allow-presentation allow-forms'}
+                onError={() => {
+                  const idToDemote = activeStream.embedProviderId;
+                  if (idToDemote) setFailedEmbedIds((prev) => (prev.includes(idToDemote) ? prev : [...prev, idToDemote]));
+                  setNotice(`${activeStream.provider} failed to load — try another embed`);
+                }}
                 className="w-full h-full border-0 bg-black"
               />
             ) : (
@@ -1045,46 +1147,96 @@ export function PlayerPage() {
               </div>
             )}
           </div>
+        ) : loadingStreams && embedBatches.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 text-center px-6">
+            <Loader2 className="h-8 w-8 animate-spin text-[#E50914]" />
+            <div className="text-sm font-semibold text-white">{statusMessage}</div>
+          </div>
         ) : (
           <div className="max-w-lg w-full max-h-[calc(100%-1.5rem)] overflow-y-auto mx-3 sm:mx-4 my-3 rounded-2xl bg-[#131418] border border-[#252730] p-5 sm:p-7 space-y-5 text-center scrollbar-thin">
-            <h2 className="text-xl font-bold text-white">
-              {externalFallbackList.length > 0 ? 'External Player Needed' : 'No Playable Streams'}
-            </h2>
-            <p className="text-sm text-[#9E9EA7]">
-              {streamError || 'No browser-playable streams are available for this title.'}
-            </p>
-            {embedStreams.length > 0 && (
+            {loadingStreams ? (
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center justify-center gap-2 text-sm font-semibold text-white">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#E50914]" />
+                  <span>{statusMessage}</span>
+                </div>
+                <p className="text-xs text-[#9E9EA7]">
+                  Start watching right away with an embedded player below while direct streams load in the background.
+                </p>
+              </div>
+            ) : (
+              <>
+                <h2 className="text-xl font-bold text-white">
+                  {externalFallbackList.length > 0 ? 'External Player Needed' : 'No Playable Streams'}
+                </h2>
+                <p className="text-sm text-[#9E9EA7]">
+                  {streamError || 'No browser-playable streams are available for this title.'}
+                </p>
+              </>
+            )}
+            {embedBatches.length > 0 && (
               <div className="space-y-3 text-left">
-                <div className="text-xs font-semibold text-[#9E9EA7]">Web Embeds</div>
+                <div className="text-xs font-semibold text-[#9E9EA7]">Web Embeds ({embedStreams.length})</div>
                 <EmbedAdBlockTip />
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {embedStreams.map((s) => {
-                    const isLastUsed = Boolean(preferredEmbedId && s.embedProviderId === preferredEmbedId);
+                <div className="space-y-2">
+                  {embedBatches.map((batch) => {
+                    const isOpen = openFallbackBatches[batch.id] ?? batch.defaultOpen;
                     return (
-                      <button
-                        key={s.url}
-                        type="button"
-                        onClick={() => selectManualStream(s)}
-                        className={`inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-bold text-white active:scale-[0.97] cursor-pointer ${
-                          isLastUsed
-                            ? 'bg-[#E50914] ring-1 ring-emerald-400/70 hover:bg-[#FF3B30]'
-                            : 'bg-[#E50914] hover:bg-[#FF3B30]'
-                        }`}
-                      >
-                        <Play className="h-3.5 w-3.5 fill-current shrink-0" />
-                        <span className="truncate">{s.provider}</span>
-                        {isLastUsed && (
-                          <span className="rounded bg-black/30 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
-                            Last
+                      <div key={batch.id} className="rounded-xl border border-[#1C1D24] bg-[#0D0E12] overflow-hidden">
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          onClick={() => setOpenFallbackBatches((prev) => ({ ...prev, [batch.id]: !isOpen }))}
+                          className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#131418] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            {isOpen ? (
+                              <ChevronDown className="h-3.5 w-3.5 text-[#9E9EA7] shrink-0" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5 text-[#9E9EA7] shrink-0" />
+                            )}
+                            <span className="text-xs font-bold text-white uppercase tracking-wide">{batch.label}</span>
+                            <span className="rounded bg-[#1C1D24] px-1.5 py-0.5 text-[10px] font-semibold text-[#9E9EA7] tabular-nums">
+                              {batch.streams.length}
+                            </span>
+                            <span className="hidden sm:inline text-[11px] text-[#6E717E] truncate">· {batch.subtitle}</span>
                           </span>
+                        </button>
+                        {isOpen && (
+                          <div className="p-2 pt-0 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {batch.streams.map((s) => (
+                              <button
+                                key={s.url}
+                                type="button"
+                                onClick={() => selectManualStream(s)}
+                                className={`inline-flex min-h-[44px] sm:min-h-0 items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs font-bold text-white active:scale-[0.97] cursor-pointer ${
+                                  s.isFailed
+                                    ? 'bg-[#1C1D24] text-[#9E9EA7] hover:bg-[#252730]'
+                                    : batch.id === 'recommended'
+                                      ? 'bg-[#E50914] hover:bg-[#FF3B30]'
+                                      : 'bg-[#1C1D24] hover:bg-[#252730]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0">
+                                  <Play className="h-3.5 w-3.5 fill-current shrink-0" />
+                                  <span className="truncate">{s.provider}</span>
+                                </span>
+                                {s.embedRecommendReason && (
+                                  <span className="rounded bg-black/30 px-1.5 py-0.5 text-[10px] font-semibold text-white/90 shrink-0">
+                                    {s.embedRecommendReason}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
                         )}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
               </div>
             )}
-            {externalFallbackList.length > 0 && (
+            {!loadingStreams && externalFallbackList.length > 0 && (
               <>
                 <label className="block space-y-2 text-left">
                   <span className="block text-sm font-semibold text-[#9E9EA7]">Preferred External Player</span>
@@ -1129,14 +1281,16 @@ export function PlayerPage() {
                 </div>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => resolveAndRank(true)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1C1D24] border border-[#30323E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#252730] active:scale-[0.98] cursor-pointer"
-            >
-              <RefreshCw className="h-4 w-4" />
-              <span>Retry Search</span>
-            </button>
+            {!loadingStreams && (
+              <button
+                type="button"
+                onClick={() => resolveAndRank(true)}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1C1D24] border border-[#30323E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#252730] active:scale-[0.98] cursor-pointer"
+              >
+                <RefreshCw className="h-4 w-4" />
+                <span>Retry Search</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -1145,8 +1299,10 @@ export function PlayerPage() {
           renderedPanel={renderedPanel}
           onClose={() => setPanel('none')}
           ranked={ranked}
+          loadingStreams={loadingStreams}
+          statusMessage={statusMessage}
           embedStreams={embedStreams}
-          lastUsedEmbedId={preferredEmbedId}
+          embedBatches={embedBatches}
           activeStream={activeStream}
           copiedUrl={copiedUrl}
           mediaTitle={headingTitle}

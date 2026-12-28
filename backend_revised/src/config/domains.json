@@ -1,124 +1,234 @@
 {
   "embed_providers": [
     {
+      "id": "nikastream",
+      "provider": "NikaStream (Anime)",
+      "tier": "core",
+      "bias": "anime",
+      "tags": ["anime", "sub-dub", "anilist"],
+      "description": "Dedicated AniList/MAL anime embed player with sub/dub audio.",
+      "movieTemplate": "https://nikastream.blog/embed/ani/{anilistId}/1/sub",
+      "tvTemplate": "https://nikastream.blog/embed/ani/{anilistId}/{e}/sub"
+    },
+    {
+      "id": "vidcloud-anime",
+      "provider": "VidCloud (Anime)",
+      "tier": "core",
+      "bias": "anime",
+      "tags": ["anime", "sub-dub", "anilist"],
+      "description": "Dedicated AniList anime JWPlayer embed (AniXo).",
+      "movieTemplate": "https://vidcloud.sbs/embed/ani/{anilistId}/1?track=sub",
+      "tvTemplate": "https://vidcloud.sbs/embed/ani/{anilistId}/{e}?track=sub"
+    },
+    {
+      "id": "aniflow",
+      "provider": "AniFlow (Anime)",
+      "tier": "core",
+      "bias": "anime",
+      "tags": ["anime", "sub-dub", "anilist"],
+      "description": "Dedicated AniList/MAL anime embed player with sub/dub audio.",
+      "movieTemplate": "https://api.aniflow.cc/embed/anime/ani/{anilistId}/1",
+      "tvTemplate": "https://api.aniflow.cc/embed/anime/ani/{anilistId}/{e}"
+    },
+    {
+      "id": "embedheaven-anime",
+      "provider": "EmbedHeaven (Anime)",
+      "tier": "core",
+      "bias": "anime",
+      "tags": ["anime", "anilist"],
+      "description": "Dedicated AniList anime embed player.",
+      "movieTemplate": "https://www.embedheaven.st/anime/{anilistId}/1",
+      "tvTemplate": "https://www.embedheaven.st/anime/{anilistId}/{e}"
+    },
+    {
+      "id": "vidbolt",
+      "provider": "VidBolt",
+      "tier": "core",
+      "bias": "global",
+      "tags": ["anime", "indian-audio", "multi-audio"],
+      "description": "TMDB player with Hindi, Tamil & English multi-audio tracks.",
+      "movieTemplate": "https://vidbolt.xyz/movie/{id}?autoPlay=true",
+      "tvTemplate": "https://vidbolt.xyz/tv/{id}/{s}/{e}?autoPlay=true"
+    },
+    {
+      "id": "moviesnexus",
+      "provider": "MoviesNexus",
+      "tier": "core",
+      "bias": "asian-friendly",
+      "tags": ["asian-drama", "multi-audio", "subtitles"],
+      "description": "TMDB K-drama/C-drama & global embed player with multi-audio.",
+      "movieTemplate": "https://www.moviesnexus.fun/movie/{id}",
+      "tvTemplate": "https://www.moviesnexus.fun/tv/{id}/{s}/{e}"
+    },
+    {
+      "id": "thugtv",
+      "provider": "ThugTV",
+      "tier": "core",
+      "bias": "global",
+      "tags": ["indian-audio", "multi-audio", "subtitles"],
+      "description": "Multi-server embed with Hindi, Tamil & Telugu dubs where available.",
+      "movieTemplate": "https://embed.thugtv.cc/movie/{id}",
+      "tvTemplate": "https://embed.thugtv.cc/tv/{id}/{s}/{e}"
+    },
+    {
+      "id": "vidrift",
+      "provider": "VidRift",
+      "tier": "core",
+      "bias": "global",
+      "tags": ["anime", "multi-server"],
+      "description": "TMDB movie, TV & anime embed player.",
+      "movieTemplate": "https://embed.vidrift.net/embed/movie/{id}",
+      "tvTemplate": "https://embed.vidrift.net/embed/tv/{id}/{s}/{e}"
+    },
+    {
       "id": "vidfast",
       "provider": "VidFast",
       "tier": "core",
       "bias": "global",
-      "description": "Refuses to play inside a sandboxed iframe — load direct.",
-      "movieTemplate": "https://vidfast.pro/movie/{id}?autoPlay=true",
-      "tvTemplate": "https://vidfast.pro/tv/{id}/{s}/{e}?autoPlay=true",
-      "sandboxCompatible": false
+      "tags": ["multi-server", "hls"],
+      "description": "Multi-server TMDB/IMDb HLS embed player.",
+      "movieTemplate": "https://vidfast.vc/movie/{id}?autoPlay=true",
+      "tvTemplate": "https://vidfast.vc/tv/{id}/{s}/{e}?autoPlay=true"
     },
     {
       "id": "vidlink",
       "provider": "VidLink",
       "tier": "core",
       "bias": "global",
-      "description": "Same sandbox-detection behaviour as vidfast.",
+      "tags": ["multi-server", "hls"],
+      "description": "Multi-server TMDB HLS embed player.",
       "movieTemplate": "https://vidlink.pro/movie/{id}",
-      "tvTemplate": "https://vidlink.pro/tv/{id}/{s}/{e}",
-      "sandboxCompatible": false
+      "tvTemplate": "https://vidlink.pro/tv/{id}/{s}/{e}"
     },
     {
-      "id": "vidsrc-pm",
-      "provider": "vidsrc.pm",
+      "id": "vidnest",
+      "provider": "VidNest",
       "tier": "core",
       "bias": "global",
-      "description": "vidsrc family mirror with multi-language subtitle tracks.",
-      "movieTemplate": "https://vidsrc.pm/embed/movie/{id}",
-      "tvTemplate": "https://vidsrc.pm/embed/tv/{id}/{s}/{e}",
-      "sandboxCompatible": true
+      "tags": ["anime", "probation"],
+      "description": "TMDB movie/TV/anime embed player (probation: verify no bad fallback).",
+      "movieTemplate": "https://vidnest.fun/movie/{id}",
+      "tvTemplate": "https://vidnest.fun/tv/{id}/{s}/{e}"
     },
     {
-      "id": "2embed-skin",
-      "provider": "2embed.skin",
+      "id": "vidup",
+      "provider": "VidUp",
       "tier": "core",
       "bias": "global",
-      "description": "",
-      "movieTemplate": "https://www.2embed.skin/embed/{id}",
-      "tvTemplate": "https://www.2embed.skin/embedtv/{id}&s={s}&e={e}",
-      "sandboxCompatible": true
+      "tags": ["multi-server", "hls"],
+      "description": "Multi-server TMDB HLS embed player.",
+      "movieTemplate": "https://vidup.to/movie/{id}",
+      "tvTemplate": "https://vidup.to/tv/{id}/{s}/{e}"
     },
     {
-      "id": "vidsrc-to",
-      "provider": "vidsrc.to",
+      "id": "vidcore",
+      "provider": "VidCore",
       "tier": "core",
       "bias": "global",
-      "description": "Cloudflare-gated server-side. Load as direct iframe, not via reverse-proxy.",
-      "movieTemplate": "https://vidsrc.to/embed/movie/{id}",
-      "tvTemplate": "https://vidsrc.to/embed/tv/{id}/{s}/{e}",
-      "sandboxCompatible": true
+      "tags": ["multi-server", "hls"],
+      "description": "Multi-server TMDB HLS embed player.",
+      "movieTemplate": "https://vidcore.to/movie/{id}",
+      "tvTemplate": "https://vidcore.to/tv/{id}/{s}/{e}"
     },
     {
-      "id": "vidsrc-cc",
-      "provider": "vidsrc.cc",
+      "id": "primesrc",
+      "provider": "PrimeSrc",
       "tier": "core",
       "bias": "global",
-      "description": "Cloudflare-gated server-side. Load as direct iframe.",
-      "movieTemplate": "https://vidsrc.cc/v2/embed/movie/{id}",
-      "tvTemplate": "https://vidsrc.cc/v2/embed/tv/{id}/{s}/{e}",
-      "sandboxCompatible": true
+      "tags": ["aggregator"],
+      "description": "TMDB movie & TV aggregator embed.",
+      "movieTemplate": "https://primesrc.me/embed/movie?tmdb={id}",
+      "tvTemplate": "https://primesrc.me/embed/tv?tmdb={id}&season={s}&episode={e}"
+    },
+    {
+      "id": "hexa",
+      "provider": "Hexa",
+      "tier": "core",
+      "bias": "global",
+      "tags": ["multi-server"],
+      "description": "TMDB movie & TV embed player.",
+      "movieTemplate": "https://hexa.su/watch/movie/{id}",
+      "tvTemplate": "https://hexa.su/watch/tv/{id}/{s}/{e}"
     },
     {
       "id": "2embed-cc",
       "provider": "2embed.cc",
       "tier": "core",
       "bias": "global",
-      "description": "Cloudflare-gated server-side. Load as direct iframe.",
+      "tags": ["asian-drama", "high-quality", "cf-gated"],
+      "description": "High-quality aggregator (strong Asian drama & global coverage); Cloudflare-gated server-side.",
       "movieTemplate": "https://www.2embed.cc/embed/{id}",
-      "tvTemplate": "https://www.2embed.cc/embedtv/{id}&s={s}&e={e}",
-      "sandboxCompatible": true
+      "tvTemplate": "https://www.2embed.cc/embedtv/{id}&s={s}&e={e}"
     },
     {
-      "id": "nontongo",
-      "provider": "nontongo.win",
+      "id": "vidsrc-to",
+      "provider": "vidsrc.to",
+      "tier": "core",
+      "bias": "global",
+      "tags": ["cf-gated", "imdb-fallback"],
+      "description": "VidSrc.to direct iframe embed.",
+      "movieTemplate": "https://vidsrc.to/embed/movie/{id}",
+      "tvTemplate": "https://vidsrc.to/embed/tv/{id}/{s}/{e}"
+    },
+    {
+      "id": "vidsrc-su",
+      "provider": "VidSrc.su",
+      "tier": "core",
+      "bias": "global",
+      "tags": ["imdb-fallback"],
+      "description": "VidSrc.su mirror for movies and TV.",
+      "movieTemplate": "https://vidsrc.su/embed/movie/{id}",
+      "tvTemplate": "https://vidsrc.su/embed/tv/{id}/{s}/{e}"
+    },
+    {
+      "id": "vidsrc-mov",
+      "provider": "VidSrc.mov",
+      "tier": "core",
+      "bias": "global",
+      "tags": ["imdb-fallback"],
+      "description": "VidSrc.mov wrapper embed.",
+      "movieTemplate": "https://vidsrc.mov/embed/movie/{id}",
+      "tvTemplate": "https://vidsrc.mov/embed/tv/{id}/{s}/{e}"
+    },
+    {
+      "id": "vidsrc-fyi",
+      "provider": "VidSrc.fyi",
+      "tier": "core",
+      "bias": "global",
+      "tags": ["imdb-fallback"],
+      "description": "VidSrc.fyi wrapper embed.",
+      "movieTemplate": "https://vidsrc.fyi/embed/movie/{id}",
+      "tvTemplate": "https://vidsrc.fyi/embed/tv/{id}/{s}/{e}"
+    },
+    {
+      "id": "braflix",
+      "provider": "Braflix",
       "tier": "extras",
-      "bias": "asian-friendly",
-      "description": "Indonesian-focused. Strongest K-drama / C-drama / J-drama coverage of the extras tier.",
-      "movieTemplate": "https://www.nontongo.win/embed/movie/{id}",
-      "tvTemplate": "https://www.nontongo.win/embed/tv/{id}/{s}/{e}",
-      "sandboxCompatible": true
+      "bias": "global",
+      "tags": ["multi-server"],
+      "description": "TMDB/IMDb fallback; anime mirrors sometimes serve AnimeHeaven stub clips.",
+      "movieTemplate": "https://braflix.dev/embed/movie/{id}",
+      "tvTemplate": "https://braflix.dev/embed/tv/{id}/{s}/{e}"
     },
     {
       "id": "autoembed-co",
       "provider": "autoembed.co",
       "tier": "extras",
       "bias": "asian-friendly",
-      "description": "Multi-language subs across drama + anime catalogues.",
-      "movieTemplate": "https://autoembed.co/movie/tmdb/{id}",
-      "tvTemplate": "https://autoembed.co/tv/tmdb/{id}-{s}-{e}",
-      "sandboxCompatible": true
-    },
-    {
-      "id": "moviesapi-to",
-      "provider": "moviesapi.to",
-      "tier": "extras",
-      "bias": "asian-friendly",
-      "description": "Multi-language subs common on dramas + anime.",
-      "movieTemplate": "https://moviesapi.to/movie/{id}",
-      "tvTemplate": "https://moviesapi.to/tv/{id}-{s}-{e}",
-      "sandboxCompatible": true
+      "tags": ["asian-drama", "anime", "subtitles"],
+      "description": "Multi-language subs across Asian drama and anime catalogs.",
+      "movieTemplate": "https://autoembed.me/movie/tmdb/{id}",
+      "tvTemplate": "https://autoembed.me/tv/tmdb/{id}-{s}-{e}"
     },
     {
       "id": "smashystream",
-      "provider": "smashystream",
+      "provider": "SmashyStream",
       "tier": "extras",
       "bias": "asian-friendly",
-      "description": "Aggregator across multiple servers; frequently surfaces Asian-drama uploads.",
-      "movieTemplate": "https://player.smashystream.com/playere.php?tmdb={id}",
-      "tvTemplate": "https://player.smashystream.com/playere.php?tmdb={id}&season={s}&episode={e}",
-      "sandboxCompatible": true
-    },
-    {
-      "id": "frembed",
-      "provider": "frembed",
-      "tier": "extras",
-      "bias": "global",
-      "description": "French-origin aggregator. Multilingual subtitle coverage including French, Arabic, Spanish.",
-      "movieTemplate": "https://frembed.icu/api/film.php?id={id}",
-      "tvTemplate": "https://frembed.icu/api/serie.php?id={id}&sa={s}&epi={e}",
-      "sandboxCompatible": true
+      "tags": ["fuzzy-search"],
+      "description": "Broad K-drama catalog, but uses title-based search internally (may mismatch titles).",
+      "movieTemplate": "https://anyembed.xyz/embed/tmdb-movie-{id}",
+      "tvTemplate": "https://anyembed.xyz/embed/tmdb-tv-{id}-{s}-{e}"
     }
   ],
   "source_domains": {

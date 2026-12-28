@@ -129,6 +129,21 @@ export function SettingsPage() {
               className="w-full h-11 rounded-xl bg-[#1C1D24] border border-[#252730] px-3.5 text-base sm:text-sm font-medium text-white cursor-pointer"
             />
           </label>
+
+          <label className="sm:col-span-2 flex items-center justify-between gap-4 rounded-xl bg-[#1C1D24] border border-[#252730] px-3.5 py-3 cursor-pointer">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-white">Block Embed Popups</div>
+              <div className="text-xs text-[#9E9EA7] mt-0.5">
+                Sandboxes embed players by default. Turn off if players refuse sandbox mode.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.blockEmbedPopups !== false}
+              onChange={(e) => updatePref('blockEmbedPopups', e.target.checked)}
+              className="h-4 w-4 accent-[#E50914] shrink-0 cursor-pointer"
+            />
+          </label>
         </div>
       </section>
 

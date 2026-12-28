@@ -220,7 +220,15 @@ export const apiClient = {
 
   async getDomainConfig(refresh = false): Promise<DomainsConfigResponse> {
     if (refresh || !domainConfigPromise) {
-      domainConfigPromise = getJson<DomainsConfigResponse>('/api/v1/config/domains', refresh ? { refresh: 'true' } : undefined).catch((err) => {
+      const useLocal = Boolean(import.meta.env.DEV && (import.meta.env.VITE_LOCAL_DOMAINS === '1' || import.meta.env.VITE_LOCAL_DOMAINS === 'true'));
+      if (useLocal) console.info('[apiClient] Loading domain config from /__local-domains.json');
+      const req = useLocal
+        ? fetch('/__local-domains.json', { cache: 'no-store' }).then((res) => {
+            if (!res.ok) throw new Error(`Local domains ${res.status}`);
+            return res.json() as Promise<DomainsConfigResponse>;
+          })
+        : getJson<DomainsConfigResponse>('/api/v1/config/domains', refresh ? { refresh: 'true' } : undefined);
+      domainConfigPromise = req.catch((err) => {
         domainConfigPromise = null;
         throw err;
       });

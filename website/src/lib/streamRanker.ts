@@ -1,4 +1,5 @@
 import type {
+  EmbedBatch,
   EmbedProvider,
   EvaluatedStream,
   ExternalPlayerId,
@@ -366,42 +367,107 @@ export async function rankStreamsForBrowser(
 }
 
 const DEFAULT_EMBED_PROVIDERS: EmbedProvider[] = [
-  { id: 'vidfast', provider: 'VidFast', tier: 'core', bias: 'global', description: 'Refuses to play inside a sandboxed iframe — load direct.', movieTemplate: 'https://vidfast.pro/movie/{id}?autoPlay=true', tvTemplate: 'https://vidfast.pro/tv/{id}/{s}/{e}?autoPlay=true', sandboxCompatible: false },
-  { id: 'vidlink', provider: 'VidLink', tier: 'core', bias: 'global', description: 'Same sandbox-detection behaviour as vidfast.', movieTemplate: 'https://vidlink.pro/movie/{id}', tvTemplate: 'https://vidlink.pro/tv/{id}/{s}/{e}', sandboxCompatible: false },
-  { id: 'vidsrc-pm', provider: 'vidsrc.pm', tier: 'core', bias: 'global', description: 'vidsrc family mirror with multi-language subtitle tracks.', movieTemplate: 'https://vidsrc.pm/embed/movie/{id}', tvTemplate: 'https://vidsrc.pm/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
-  { id: '2embed-skin', provider: '2embed.skin', tier: 'core', bias: 'global', description: '', movieTemplate: 'https://www.2embed.skin/embed/{id}', tvTemplate: 'https://www.2embed.skin/embedtv/{id}&s={s}&e={e}', sandboxCompatible: true },
-  { id: 'vidsrc-to', provider: 'vidsrc.to', tier: 'core', bias: 'global', description: 'Cloudflare-gated server-side. Load as direct iframe, not via reverse-proxy.', movieTemplate: 'https://vidsrc.to/embed/movie/{id}', tvTemplate: 'https://vidsrc.to/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
-  { id: 'vidsrc-cc', provider: 'vidsrc.cc', tier: 'core', bias: 'global', description: 'Cloudflare-gated server-side. Load as direct iframe.', movieTemplate: 'https://vidsrc.cc/v2/embed/movie/{id}', tvTemplate: 'https://vidsrc.cc/v2/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
-  { id: '2embed-cc', provider: '2embed.cc', tier: 'core', bias: 'global', description: 'Cloudflare-gated server-side. Load as direct iframe.', movieTemplate: 'https://www.2embed.cc/embed/{id}', tvTemplate: 'https://www.2embed.cc/embedtv/{id}&s={s}&e={e}', sandboxCompatible: true },
-  { id: 'nontongo', provider: 'nontongo.win', tier: 'extras', bias: 'asian-friendly', description: 'Indonesian-focused. Strongest K-drama / C-drama / J-drama coverage of the extras tier.', movieTemplate: 'https://www.nontongo.win/embed/movie/{id}', tvTemplate: 'https://www.nontongo.win/embed/tv/{id}/{s}/{e}', sandboxCompatible: true },
-  { id: 'autoembed-co', provider: 'autoembed.co', tier: 'extras', bias: 'asian-friendly', description: 'Multi-language subs across drama + anime catalogues.', movieTemplate: 'https://autoembed.co/movie/tmdb/{id}', tvTemplate: 'https://autoembed.co/tv/tmdb/{id}-{s}-{e}', sandboxCompatible: true },
-  { id: 'moviesapi-to', provider: 'moviesapi.to', tier: 'extras', bias: 'asian-friendly', description: 'Multi-language subs common on dramas + anime.', movieTemplate: 'https://moviesapi.to/movie/{id}', tvTemplate: 'https://moviesapi.to/tv/{id}-{s}-{e}', sandboxCompatible: true },
-  { id: 'smashystream', provider: 'smashystream', tier: 'extras', bias: 'asian-friendly', description: 'Aggregator across multiple servers; frequently surfaces Asian-drama uploads.', movieTemplate: 'https://player.smashystream.com/playere.php?tmdb={id}', tvTemplate: 'https://player.smashystream.com/playere.php?tmdb={id}&season={s}&episode={e}', sandboxCompatible: true },
-  { id: 'frembed', provider: 'frembed', tier: 'extras', bias: 'global', description: 'French-origin aggregator. Multilingual subtitle coverage including French, Arabic, Spanish.', movieTemplate: 'https://frembed.icu/api/film.php?id={id}', tvTemplate: 'https://frembed.icu/api/serie.php?id={id}&sa={s}&epi={e}', sandboxCompatible: true },
+  { id: 'nikastream', provider: 'NikaStream (Anime)', tier: 'core', bias: 'anime', tags: ['anime', 'sub-dub', 'anilist'], description: 'Dedicated AniList/MAL anime embed player with sub/dub audio.', movieTemplate: 'https://nikastream.blog/embed/ani/{anilistId}/1/sub', tvTemplate: 'https://nikastream.blog/embed/ani/{anilistId}/{e}/sub' },
+  { id: 'vidcloud-anime', provider: 'VidCloud (Anime)', tier: 'core', bias: 'anime', tags: ['anime', 'sub-dub', 'anilist'], description: 'Dedicated AniList anime JWPlayer embed (AniXo).', movieTemplate: 'https://vidcloud.sbs/embed/ani/{anilistId}/1?track=sub', tvTemplate: 'https://vidcloud.sbs/embed/ani/{anilistId}/{e}?track=sub' },
+  { id: 'aniflow', provider: 'AniFlow (Anime)', tier: 'core', bias: 'anime', tags: ['anime', 'sub-dub', 'anilist'], description: 'Dedicated AniList/MAL anime embed player with sub/dub audio.', movieTemplate: 'https://api.aniflow.cc/embed/anime/ani/{anilistId}/1', tvTemplate: 'https://api.aniflow.cc/embed/anime/ani/{anilistId}/{e}' },
+  { id: 'embedheaven-anime', provider: 'EmbedHeaven (Anime)', tier: 'core', bias: 'anime', tags: ['anime', 'anilist'], description: 'Dedicated AniList anime embed player.', movieTemplate: 'https://www.embedheaven.st/anime/{anilistId}/1', tvTemplate: 'https://www.embedheaven.st/anime/{anilistId}/{e}' },
+  { id: 'vidbolt', provider: 'VidBolt', tier: 'core', bias: 'global', tags: ['anime', 'indian-audio', 'multi-audio'], description: 'TMDB player with Hindi, Tamil & English multi-audio tracks.', movieTemplate: 'https://vidbolt.xyz/movie/{id}?autoPlay=true', tvTemplate: 'https://vidbolt.xyz/tv/{id}/{s}/{e}?autoPlay=true' },
+  { id: 'moviesnexus', provider: 'MoviesNexus', tier: 'core', bias: 'asian-friendly', tags: ['asian-drama', 'multi-audio', 'subtitles'], description: 'TMDB K-drama/C-drama & global embed player with multi-audio.', movieTemplate: 'https://www.moviesnexus.fun/movie/{id}', tvTemplate: 'https://www.moviesnexus.fun/tv/{id}/{s}/{e}' },
+  { id: 'thugtv', provider: 'ThugTV', tier: 'core', bias: 'global', tags: ['indian-audio', 'multi-audio', 'subtitles'], description: 'Multi-server embed with Hindi, Tamil & Telugu dubs where available.', movieTemplate: 'https://embed.thugtv.cc/movie/{id}', tvTemplate: 'https://embed.thugtv.cc/tv/{id}/{s}/{e}' },
+  { id: 'vidrift', provider: 'VidRift', tier: 'core', bias: 'global', tags: ['anime', 'multi-server'], description: 'TMDB movie, TV & anime embed player.', movieTemplate: 'https://embed.vidrift.net/embed/movie/{id}', tvTemplate: 'https://embed.vidrift.net/embed/tv/{id}/{s}/{e}' },
+  { id: 'vidfast', provider: 'VidFast', tier: 'core', bias: 'global', tags: ['multi-server', 'hls'], description: 'Multi-server TMDB/IMDb HLS embed player.', movieTemplate: 'https://vidfast.vc/movie/{id}?autoPlay=true', tvTemplate: 'https://vidfast.vc/tv/{id}/{s}/{e}?autoPlay=true' },
+  { id: 'vidlink', provider: 'VidLink', tier: 'core', bias: 'global', tags: ['multi-server', 'hls'], description: 'Multi-server TMDB HLS embed player.', movieTemplate: 'https://vidlink.pro/movie/{id}', tvTemplate: 'https://vidlink.pro/tv/{id}/{s}/{e}' },
+  { id: 'vidnest', provider: 'VidNest', tier: 'core', bias: 'global', tags: ['anime', 'probation'], description: 'TMDB movie/TV/anime embed player.', movieTemplate: 'https://vidnest.fun/movie/{id}', tvTemplate: 'https://vidnest.fun/tv/{id}/{s}/{e}' },
+  { id: 'vidup', provider: 'VidUp', tier: 'core', bias: 'global', tags: ['multi-server', 'hls'], description: 'Multi-server TMDB HLS embed player.', movieTemplate: 'https://vidup.to/movie/{id}', tvTemplate: 'https://vidup.to/tv/{id}/{s}/{e}' },
+  { id: 'vidcore', provider: 'VidCore', tier: 'core', bias: 'global', tags: ['multi-server', 'hls'], description: 'Multi-server TMDB HLS embed player.', movieTemplate: 'https://vidcore.to/movie/{id}', tvTemplate: 'https://vidcore.to/tv/{id}/{s}/{e}' },
+  { id: 'primesrc', provider: 'PrimeSrc', tier: 'core', bias: 'global', tags: ['aggregator'], description: 'TMDB movie & TV aggregator embed.', movieTemplate: 'https://primesrc.me/embed/movie?tmdb={id}', tvTemplate: 'https://primesrc.me/embed/tv?tmdb={id}&season={s}&episode={e}' },
+  { id: 'hexa', provider: 'Hexa', tier: 'core', bias: 'global', tags: ['multi-server'], description: 'TMDB movie & TV embed player.', movieTemplate: 'https://hexa.su/watch/movie/{id}', tvTemplate: 'https://hexa.su/watch/tv/{id}/{s}/{e}' },
+  { id: '2embed-cc', provider: '2embed.cc', tier: 'core', bias: 'global', tags: ['asian-drama', 'high-quality', 'cf-gated'], description: 'High-quality aggregator (strong Asian drama & global coverage); Cloudflare-gated server-side.', movieTemplate: 'https://www.2embed.cc/embed/{id}', tvTemplate: 'https://www.2embed.cc/embedtv/{id}&s={s}&e={e}' },
+  { id: 'vidsrc-to', provider: 'vidsrc.to', tier: 'core', bias: 'global', tags: ['cf-gated', 'imdb-fallback'], description: 'VidSrc.to direct iframe embed.', movieTemplate: 'https://vidsrc.to/embed/movie/{id}', tvTemplate: 'https://vidsrc.to/embed/tv/{id}/{s}/{e}' },
+  { id: 'vidsrc-su', provider: 'VidSrc.su', tier: 'core', bias: 'global', tags: ['imdb-fallback'], description: 'VidSrc.su mirror for movies and TV.', movieTemplate: 'https://vidsrc.su/embed/movie/{id}', tvTemplate: 'https://vidsrc.su/embed/tv/{id}/{s}/{e}' },
+  { id: 'vidsrc-mov', provider: 'VidSrc.mov', tier: 'core', bias: 'global', tags: ['imdb-fallback'], description: 'VidSrc.mov wrapper embed.', movieTemplate: 'https://vidsrc.mov/embed/movie/{id}', tvTemplate: 'https://vidsrc.mov/embed/tv/{id}/{s}/{e}' },
+  { id: 'vidsrc-fyi', provider: 'VidSrc.fyi', tier: 'core', bias: 'global', tags: ['imdb-fallback'], description: 'VidSrc.fyi wrapper embed.', movieTemplate: 'https://vidsrc.fyi/embed/movie/{id}', tvTemplate: 'https://vidsrc.fyi/embed/tv/{id}/{s}/{e}' },
+  { id: 'braflix', provider: 'Braflix', tier: 'extras', bias: 'global', tags: ['multi-server'], description: 'TMDB/IMDb fallback; anime mirrors sometimes serve AnimeHeaven stub clips.', movieTemplate: 'https://braflix.dev/embed/movie/{id}', tvTemplate: 'https://braflix.dev/embed/tv/{id}/{s}/{e}' },
+  { id: 'autoembed-co', provider: 'autoembed.co', tier: 'extras', bias: 'asian-friendly', tags: ['asian-drama', 'anime', 'subtitles'], description: 'Multi-language subs across Asian drama and anime catalogs.', movieTemplate: 'https://autoembed.me/movie/tmdb/{id}', tvTemplate: 'https://autoembed.me/tv/tmdb/{id}-{s}-{e}' },
+  { id: 'smashystream', provider: 'SmashyStream', tier: 'extras', bias: 'asian-friendly', tags: ['fuzzy-search'], description: 'Broad K-drama catalog, but uses title-based search internally (may mismatch titles).', movieTemplate: 'https://anyembed.xyz/embed/tmdb-movie-{id}', tvTemplate: 'https://anyembed.xyz/embed/tmdb-tv-{id}-{s}-{e}' },
 ];
 
-export function buildEmbedStreams(params: {
+export interface BuildEmbedParams {
   imdbId?: string;
   tmdbId?: number | null;
+  anilistId?: number | null;
+  malId?: number | null;
   mediaType: MediaType;
   season?: number;
   episode?: number;
+  animeEpisode?: number;
+  genres?: Array<string | { slug?: string; name: string }>;
+  originalLanguage?: string | null;
+  failedEmbedIds?: string[];
   providers?: EmbedProvider[];
-}): EvaluatedStream[] {
+}
+
+const ASIAN_LANGS = new Set(['ko', 'zh', 'ja', 'th', 'id', 'tl', 'vi']);
+const INDIAN_LANGS = new Set(['hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'pa']);
+const ANIME_SCORES: Record<string, number> = { nikastream: 48, 'vidcloud-anime': 44, aniflow: 42, 'embedheaven-anime': 38, vidbolt: 26, vidnest: 22, 'autoembed-co': 20, vidrift: 18, vidfast: 14, vidlink: 14, braflix: -12, smashystream: -40 };
+const ASIAN_SCORES: Record<string, number> = { moviesnexus: 40, '2embed-cc': 38, vidbolt: 30, 'autoembed-co': 26, vidrift: 20, vidnest: 14, hexa: 12, primesrc: 10, smashystream: -40 };
+const INDIAN_SCORES: Record<string, number> = { vidbolt: 52, thugtv: 32, moviesnexus: 24, vidfast: 18, vidlink: 18, '2embed-cc': 16, smashystream: -40 };
+const GLOBAL_SCORES: Record<string, number> = { vidbolt: 30, vidfast: 24, vidlink: 22, thugtv: 18, '2embed-cc': 18, hexa: 16, primesrc: 16, vidrift: 14, vidup: 14, vidcore: 14, 'vidsrc-to': 12, braflix: 8, smashystream: -40 };
+
+export function buildEmbedBatches(params: BuildEmbedParams): EmbedBatch[] {
   const id = params.tmdbId ? String(params.tmdbId) : params.imdbId?.startsWith('tt') ? params.imdbId : '';
-  if (!id) return [];
+  const hasAnimeIds = Boolean(params.anilistId || params.malId);
+  if (!id && !hasAnimeIds) return [];
 
   const isTv = params.mediaType === 'tv';
   const s = String(params.season || 1);
   const e = String(params.episode || 1);
+  const animeEp = String(params.animeEpisode ?? params.episode ?? 1);
+  const lang = (params.originalLanguage || '').toLowerCase();
+  const genres = (params.genres || []).map((g) => (typeof g === 'string' ? g : g.name).toLowerCase());
+  const isAnime = genres.includes('anime') || (genres.includes('animation') && (lang === 'ja' || hasAnimeIds));
+  const isAsianDrama = !isAnime && ASIAN_LANGS.has(lang);
+  const isIndian = !isAnime && !isAsianDrama && INDIAN_LANGS.has(lang);
+  const failed = new Set(params.failedEmbedIds || []);
   const providers = params.providers?.length ? params.providers : DEFAULT_EMBED_PROVIDERS;
 
-  return providers
-    .filter((p) => (params.tmdbId ? true : p.id.startsWith('vidsrc')))
+  const scored = providers
     .map((p, idx) => {
       const tpl = isTv ? p.tvTemplate : p.movieTemplate;
-      const url = tpl.replaceAll('{id}', id).replaceAll('{s}', s).replaceAll('{e}', e);
-      return {
+      const isAnilistTpl = tpl.includes('{anilistId}');
+      if (isAnilistTpl) {
+        if (!isAnime || !hasAnimeIds) return null;
+      } else if (!id || (!params.tmdbId && !p.id.startsWith('vidsrc') && p.id !== 'braflix')) {
+        return null;
+      }
+
+      let url = tpl;
+      if (isAnilistTpl) {
+        if (params.anilistId) url = url.replaceAll('{anilistId}', String(params.anilistId));
+        else if (params.malId) url = url.replaceAll('/ani/{anilistId}', `/mal/${params.malId}`).replaceAll('{anilistId}', String(params.malId));
+      }
+      url = url.replaceAll('{id}', id).replaceAll('{s}', s).replaceAll('{e}', isAnilistTpl ? animeEp : e);
+
+      const isDemoted = failed.has(p.id);
+      const healthBonus = p.health?.status === 'ok' ? 10 : p.health?.status === 'degraded' ? -18 : 0;
+      const contextScores = isAnime ? ANIME_SCORES : isAsianDrama ? ASIAN_SCORES : isIndian ? INDIAN_SCORES : GLOBAL_SCORES;
+      const contextBonus = contextScores[p.id] ?? 0;
+      const tierBonus = p.tier === 'core' ? 14 : 4;
+      const score =
+        (isDemoted ? -300 : 0) +
+        tierBonus +
+        contextBonus +
+        healthBonus -
+        idx * 0.1;
+
+      let reason: string | undefined;
+      if (isDemoted) reason = 'Demoted';
+      else if (isAnime && (p.bias === 'anime' || p.bias === 'asian-friendly' || p.tags?.includes('anime'))) reason = 'Anime pick';
+      else if (isAsianDrama && (p.bias === 'asian-friendly' || p.tags?.includes('asian-drama'))) reason = 'Asian drama pick';
+      else if (isIndian && p.tags?.includes('indian-audio')) reason = 'Indian audio';
+      else if (p.tags?.includes('high-quality')) reason = 'High quality';
+
+      const stream: EvaluatedStream = {
         url,
         quality: 'Auto',
         provider: p.provider,
@@ -409,13 +475,63 @@ export function buildEmbedStreams(params: {
         languages: ['English'],
         kind: 'embed',
         browserCompatible: true,
-        sandboxCompatible: p.sandboxCompatible,
         embedProviderId: p.id,
         embedTier: p.tier,
         embedBias: p.bias,
+        embedTags: p.tags,
+        embedHealthStatus: p.health?.status,
+        embedRecommendReason: reason,
         embedDescription: p.description,
+        isFailed: isDemoted,
+        failureReason: isDemoted ? 'Switched away or failed this session' : undefined,
       };
-    });
+      return { stream, score, isDemoted, p };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .sort((a, b) => b.score - a.score);
+
+  const healthy = scored.filter((x) => !x.isDemoted && x.p.id !== 'smashystream');
+  const recommendedItems = (healthy.length ? healthy : scored).slice(0, 4);
+  const recommendedIds = new Set(recommendedItems.map((x) => x.p.id));
+  const coreItems = scored.filter((x) => !recommendedIds.has(x.p.id) && !x.isDemoted && x.p.tier === 'core');
+  const extrasItems = scored.filter((x) => !recommendedIds.has(x.p.id) && (x.isDemoted || x.p.tier !== 'core'));
+
+  const contextSubtitle = isAnime
+    ? 'Best picks for anime'
+    : isAsianDrama
+      ? 'Top matches for Asian drama'
+      : isIndian
+        ? 'Top picks with Indian audio'
+        : 'Top picks for this title';
+
+  const batches: EmbedBatch[] = [
+    {
+      id: 'recommended',
+      label: 'Recommended',
+      subtitle: contextSubtitle,
+      defaultOpen: true,
+      streams: recommendedItems.map((x) => x.stream),
+    },
+    {
+      id: 'core',
+      label: 'Core Mirrors',
+      subtitle: 'Primary movie & TV mirrors',
+      defaultOpen: false,
+      streams: coreItems.map((x) => x.stream),
+    },
+    {
+      id: 'extras',
+      label: 'Extras & Fallback',
+      subtitle: 'Asian-friendly aggregators & backup mirrors',
+      defaultOpen: false,
+      streams: extrasItems.map((x) => x.stream),
+    },
+  ];
+  return batches.filter((b) => b.streams.length > 0);
+}
+
+export function buildEmbedStreams(params: BuildEmbedParams): EvaluatedStream[] {
+  return buildEmbedBatches(params).flatMap((b) => b.streams);
 }
 
 export { EXTERNAL_PLAYER_OPTIONS } from '../components/ExternalPlayerSelect';

@@ -17,14 +17,26 @@ export interface EvaluatedStream extends StreamSource {
   kind: StreamKind;
   browserCompatible: boolean;
   incompatibilityReason?: string;
-  sandboxCompatible?: boolean;
   embedProviderId?: string;
   embedTier?: 'core' | 'extras';
   embedBias?: 'global' | 'asian-friendly' | 'anime';
+  embedTags?: string[];
+  embedHealthStatus?: 'ok' | 'cf-gated' | 'degraded';
+  embedRecommendReason?: string;
   embedDescription?: string;
   metrics?: StreamMetrics;
   isFailed?: boolean;
   failureReason?: string;
+}
+
+export type EmbedBatchId = 'recommended' | 'core' | 'extras';
+
+export interface EmbedBatch {
+  id: EmbedBatchId;
+  label: string;
+  subtitle: string;
+  defaultOpen: boolean;
+  streams: EvaluatedStream[];
 }
 
 export interface RankedStreamsResult {
@@ -89,8 +101,8 @@ export interface AppSettings {
   preferredSubtitleLang: string;
   subtitleFontSize: number;
   subtitleDelaySeconds: number;
-  lastEmbedProviderId?: string;
   hornetEnabled?: boolean;
+  blockEmbedPopups?: boolean;
 }
 
 export interface OpenSubtitlesV3Entry {
