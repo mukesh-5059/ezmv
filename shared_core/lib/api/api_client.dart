@@ -717,11 +717,11 @@ class ApiClient {
   }) async {
     if (enableClientTrakt && traktClientId.isNotEmpty) {
       try {
-        String subpath = '/items';
+        String subpath = '/items/movie,show,season,episode';
         if (type == 'movie') {
           subpath = '/items/movies';
         } else if (type == 'tv') {
-          subpath = '/items/shows';
+          subpath = '/items/show,season,episode';
         }
 
         final queryParams = <String, String>{
@@ -751,16 +751,66 @@ class ApiClient {
           final totalItems = int.tryParse(resp.headers['x-pagination-item-count'] ?? '') ?? 0;
 
           final rawList = json.decode(utf8.decode(resp.bodyBytes)) as List? ?? [];
-          final imdbIds = <String>[];
+          final parsedEntries = <({
+            String imdbId,
+            int? entryId,
+            String traktType,
+            int? seasonNumber,
+            int? episodeNumber,
+            String? episodeTitle,
+          })>[];
+          final uniqueImdbIds = <String>[];
+          final seenImdb = <String>{};
+
           for (final item in rawList) {
             if (item is! Map<String, dynamic>) continue;
-            final payload = item['movie'] ?? item['show'];
-            if (payload is! Map<String, dynamic>) continue;
-            final imdbId = payload['ids']?['imdb'] as String?;
-            if (imdbId != null && imdbId.startsWith('tt')) imdbIds.add(imdbId);
+            final itemType = item['type'] as String?;
+            if (itemType == 'person' || (item['person'] != null && item['movie'] == null && item['show'] == null)) {
+              continue;
+            }
+
+            final episodeMap = item['episode'] as Map<String, dynamic>?;
+            final seasonMap = item['season'] as Map<String, dynamic>?;
+            final showMap = item['show'] as Map<String, dynamic>?;
+            final movieMap = item['movie'] as Map<String, dynamic>?;
+
+            String? traktType;
+            String? imdbId;
+            int? seasonNumber;
+            int? episodeNumber;
+            String? episodeTitle;
+
+            if (itemType == 'episode' || episodeMap != null) {
+              traktType = 'episode';
+              imdbId = showMap?['ids']?['imdb'] as String?;
+              seasonNumber = (episodeMap?['season'] as num?)?.toInt();
+              episodeNumber = (episodeMap?['number'] as num?)?.toInt();
+              episodeTitle = episodeMap?['title'] as String?;
+            } else if (itemType == 'season' || seasonMap != null) {
+              traktType = 'season';
+              imdbId = showMap?['ids']?['imdb'] as String?;
+              seasonNumber = (seasonMap?['number'] as num?)?.toInt();
+            } else if (itemType == 'show' || showMap != null) {
+              traktType = 'show';
+              imdbId = showMap?['ids']?['imdb'] as String?;
+            } else if (itemType == 'movie' || movieMap != null) {
+              traktType = 'movie';
+              imdbId = movieMap?['ids']?['imdb'] as String?;
+            }
+
+            if (traktType == null || imdbId == null || !imdbId.startsWith('tt')) continue;
+            parsedEntries.add((
+              imdbId: imdbId,
+              entryId: (item['id'] as num?)?.toInt(),
+              traktType: traktType,
+              seasonNumber: seasonNumber,
+              episodeNumber: episodeNumber,
+              episodeTitle: episodeTitle,
+            ));
+            if (seenImdb.add(imdbId)) uniqueImdbIds.add(imdbId);
           }
 
-          if (imdbIds.isEmpty) {
+          if (uniqueImdbIds.isEmpty) {
             return PaginatedResponse<MovieSummary>(
               items: [],
               page: pageHeader,
@@ -771,7 +821,23 @@ class ApiClient {
             );
           }
 
-          var movies = await resolveMovies(imdbIds, mediaType: type, minRating: minRating);
+          final resolved = await resolveMovies(uniqueImdbIds, mediaType: type, minRating: minRating);
+          final byImdb = <String, MovieSummary>{
+            for (final m in resolved)
+              if (m.imdbId.isNotEmpty) m.imdbId: m,
+          };
+          var movies = <MovieSummary>[];
+          for (final entry in parsedEntries) {
+            final base = byImdb[entry.imdbId];
+            if (base == null) continue;
+            movies.add(base.copyWith(
+              listEntryId: entry.entryId,
+              traktType: entry.traktType,
+              seasonNumber: entry.seasonNumber,
+              episodeNumber: entry.episodeNumber,
+              episodeTitle: entry.episodeTitle,
+            ));
+          }
           if (type != null && type.isNotEmpty && type != 'all') {
             movies = movies.where((m) => m.mediaType == type).toList();
           }

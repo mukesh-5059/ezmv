@@ -9,6 +9,7 @@ class MovieCard extends StatelessWidget {
   final double height;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final VoidCallback? onDetailsClosed;
   final double? progress;
   final String? episodeTag;
   final String? subtitle;
@@ -21,6 +22,7 @@ class MovieCard extends StatelessWidget {
     this.height = 210,
     this.onTap,
     this.onLongPress,
+    this.onDetailsClosed,
     this.progress,
     this.episodeTag,
     this.subtitle,
@@ -29,16 +31,35 @@ class MovieCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fallbackSub = [
-      movie.year,
-      movie.isTv ? 'Series' : 'Movie',
-    ].where((s) => s.isNotEmpty).join(' · ');
+    final isSeasonEntry = movie.traktType == 'season' && movie.seasonNumber != null;
+    final isEpisodeEntry = movie.traktType == 'episode' && movie.episodeNumber != null;
+    final scopePill = isEpisodeEntry
+        ? (movie.seasonNumber != null
+            ? 'S${movie.seasonNumber} · E${movie.episodeNumber}'
+            : 'E${movie.episodeNumber}')
+        : (isSeasonEntry ? 'S${movie.seasonNumber}' : null);
+
+    final primaryTitle = isEpisodeEntry
+        ? ((movie.episodeTitle?.trim().isNotEmpty == true)
+            ? movie.episodeTitle!.trim()
+            : 'Episode ${movie.episodeNumber}')
+        : isSeasonEntry
+            ? (movie.seasonNumber == 0 ? 'Specials' : 'Season ${movie.seasonNumber}')
+            : movie.title;
+
+    final fallbackSub = (isSeasonEntry || isEpisodeEntry)
+        ? movie.title
+        : [
+            movie.year,
+            movie.isTv ? 'Series' : 'Movie',
+          ].where((s) => s.isNotEmpty).join(' · ');
 
     final displaySub = subtitle ??
         (episodeTag != null && episodeTag!.isNotEmpty
             ? (movie.year.isNotEmpty ? '${movie.year} · $episodeTag' : episodeTag!)
             : fallbackSub);
 
+    final hasProgress = progress != null && progress! > 0;
     final cacheW = width.isFinite ? (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(120, 360) : 360;
 
     return RepaintBoundary(
@@ -48,11 +69,12 @@ class MovieCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           onLongPress: onLongPress,
           onTap: onTap ??
-              () {
-                Navigator.push(
+              () async {
+                await Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => DetailsScreen(movie: movie)),
                 );
+                onDetailsClosed?.call();
               },
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -76,9 +98,9 @@ class MovieCard extends StatelessWidget {
                                 movie.posterUrl,
                                 fit: BoxFit.cover,
                                 cacheWidth: cacheW,
-                                errorBuilder: (_, __, ___) => _buildPlaceholder(),
+                                errorBuilder: (_, __, ___) => _buildPlaceholder(primaryTitle),
                               )
-                            : _buildPlaceholder(),
+                            : _buildPlaceholder(primaryTitle),
                       Positioned(
                         bottom: 0,
                         left: 0,
@@ -158,7 +180,28 @@ class MovieCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                      if (progress != null && progress! > 0)
+                      if (scopePill != null)
+                        Positioned(
+                          bottom: hasProgress ? 10 : 6,
+                          left: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: MobileTheme.background.withValues(alpha: 0.85),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                            ),
+                            child: Text(
+                              scopePill,
+                              style: const TextStyle(
+                                color: MobileTheme.textBody,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (hasProgress)
                         Positioned(
                           bottom: 0,
                           left: 0,
@@ -182,7 +225,7 @@ class MovieCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    movie.title,
+                    primaryTitle,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -212,13 +255,13 @@ class MovieCard extends StatelessWidget {
     );
   }
 
-  Widget _buildPlaceholder() {
+  Widget _buildPlaceholder(String label) {
     return Container(
       color: MobileTheme.surface,
       padding: const EdgeInsets.all(10),
       child: Center(
         child: Text(
-          movie.title,
+          label,
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,

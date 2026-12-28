@@ -137,9 +137,9 @@ export const traktClient = {
   },
 
   async getListItems(listId: number, page = 1, filters: ListFilters = {}): Promise<PaginatedResponse<MovieSummary>> {
-    let subpath = '/items';
+    let subpath = '/items/movie,show,season,episode';
     if (filters.media_type === 'movie') subpath = '/items/movies';
-    else if (filters.media_type === 'tv') subpath = '/items/shows';
+    else if (filters.media_type === 'tv') subpath = '/items/show,season,episode';
 
     const params = new URLSearchParams({ page: String(page), limit: '100' });
     if (filters.sort_by) params.set('sort_by', filters.sort_by);
@@ -151,25 +151,94 @@ export const traktClient = {
     if (!res.ok) throw new Error(`Trakt list items failed (${res.status})`);
 
     const raw = (await res.json()) as TraktListEntry[];
-    const imdbIds: string[] = [];
-    for (const item of raw) {
-      const payload = item?.movie || item?.show;
-      const imdb = payload?.ids?.imdb;
-      if (typeof imdb === 'string' && imdb.startsWith('tt')) imdbIds.push(imdb);
+    interface ParsedTraktEntry {
+      imdbId: string;
+      entryId?: number;
+      traktType: 'movie' | 'show' | 'season' | 'episode';
+      seasonNumber?: number;
+      episodeNumber?: number;
+      episodeTitle?: string;
+    }
+
+    const entries: ParsedTraktEntry[] = [];
+    const uniqueImdbIds: string[] = [];
+    const seenImdb = new Set<string>();
+
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i];
+      if (!item || typeof item !== 'object') continue;
+      if (item.type === 'person' || (item.person && !item.movie && !item.show)) continue;
+
+      let traktType: ParsedTraktEntry['traktType'] | null = null;
+      let imdb: string | undefined;
+      let seasonNumber: number | undefined;
+      let episodeNumber: number | undefined;
+      let episodeTitle: string | undefined;
+
+      if (item.type === 'episode' || item.episode) {
+        traktType = 'episode';
+        imdb = item.show?.ids?.imdb;
+        if (typeof item.episode?.season === 'number') seasonNumber = item.episode.season;
+        if (typeof item.episode?.number === 'number') episodeNumber = item.episode.number;
+        if (item.episode?.title) episodeTitle = item.episode.title;
+      } else if (item.type === 'season' || item.season) {
+        traktType = 'season';
+        imdb = item.show?.ids?.imdb;
+        if (typeof item.season?.number === 'number') seasonNumber = item.season.number;
+      } else if (item.type === 'show' || item.show) {
+        traktType = 'show';
+        imdb = item.show?.ids?.imdb;
+      } else if (item.type === 'movie' || item.movie) {
+        traktType = 'movie';
+        imdb = item.movie?.ids?.imdb;
+      }
+
+      if (!traktType || typeof imdb !== 'string' || !imdb.startsWith('tt')) continue;
+      entries.push({
+        imdbId: imdb,
+        entryId: typeof item.id === 'number' ? item.id : undefined,
+        traktType,
+        seasonNumber,
+        episodeNumber,
+        episodeTitle,
+      });
+      if (!seenImdb.has(imdb)) {
+        seenImdb.add(imdb);
+        uniqueImdbIds.push(imdb);
+      }
     }
 
     const pg = parsePagination(res, page, raw.length);
-    if (!imdbIds.length) {
+    if (!uniqueImdbIds.length) {
       return { items: [], page: pg.page, total_pages: pg.totalPages, total_items: pg.totalItems, has_more: pg.hasMore, next_page: pg.nextPage };
     }
 
-    const resolved = await apiClient.resolveMovies(imdbIds, {
+    const resolved = await apiClient.resolveMovies(uniqueImdbIds, {
       mediaType: filters.media_type,
       minRating: filters.min_rating,
     });
     await warmupProfanity();
-    const safe = resolved.filter((m) => !isProfane(m.title) && !isProfane(m.overview));
-    const filtered = filterListMovies(safe, filters);
+    const resolvedByImdb = new Map<string, MovieSummary>();
+    for (const m of resolved) {
+      if (!m.imdb_id || isProfane(m.title) || isProfane(m.overview)) continue;
+      resolvedByImdb.set(m.imdb_id, m);
+    }
+
+    const hydrated: MovieSummary[] = [];
+    for (const entry of entries) {
+      const base = resolvedByImdb.get(entry.imdbId);
+      if (!base) continue;
+      hydrated.push({
+        ...base,
+        list_entry_id: entry.entryId,
+        trakt_type: entry.traktType,
+        season_number: entry.seasonNumber,
+        episode_number: entry.episodeNumber,
+        episode_title: entry.episodeTitle,
+      });
+    }
+
+    const filtered = filterListMovies(hydrated, filters);
     return {
       items: filtered,
       page: pg.page,

@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Calendar,
@@ -45,8 +45,22 @@ export function DetailsPage() {
   const tmdbId = Number(tmdbIdParam);
   const location = useLocation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const stateMovie = (location.state as { movie?: MovieSummary } | null)?.movie;
+  const routeState = location.state as { movie?: MovieSummary; season?: number; episode?: number } | null;
+  const stateMovie = routeState?.movie;
+  const requestedSeason = useMemo(() => {
+    const raw = routeState?.season ?? searchParams.get('season');
+    if (raw === null || raw === undefined || raw === '') return undefined;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : undefined;
+  }, [routeState?.season, searchParams]);
+  const requestedEpisode = useMemo(() => {
+    const raw = routeState?.episode ?? searchParams.get('episode');
+    if (raw === null || raw === undefined || raw === '') return undefined;
+    const n = Number(raw);
+    return Number.isInteger(n) && n > 0 ? n : undefined;
+  }, [routeState?.episode, searchParams]);
   const [movie, setMovie] = useState<MovieSummary | null>(() => {
     if (stateMovie) {
       cacheMovieSummary(stateMovie);
@@ -96,8 +110,10 @@ export function DetailsPage() {
     [tmdbId, mediaType, isTv],
   );
 
+  const CHUNK_SIZE = 24;
+
   const loadSeason = useCallback(
-    async (seasonNum: number, baseMovie: MovieSummary | null) => {
+    async (seasonNum: number, baseMovie: MovieSummary | null, focusEpisode?: number) => {
       if (!tmdbId || Number.isNaN(tmdbId)) return;
       setSelectedSeasonNum(seasonNum);
       setEpisodeChunkIdx(0);
@@ -105,6 +121,10 @@ export function DetailsPage() {
       try {
         const season = await apiClient.getTvSeason(tmdbId, seasonNum);
         setLoadedSeason(season);
+        if (focusEpisode !== undefined) {
+          const epIdx = season.episodes.findIndex((e) => e.episode_number === focusEpisode);
+          if (epIdx >= 0) setEpisodeChunkIdx(Math.floor(epIdx / CHUNK_SIZE));
+        }
         if (baseMovie) {
           storage
             .syncSeriesMetadata(baseMovie, { loadedSeason: season })
@@ -155,11 +175,18 @@ export function DetailsPage() {
         }
 
         if (isTv && extra.seasons?.length) {
-          const preferredSeason =
-            lib?.libraryState === 'watching' && lib.activeSeason
+          const hasRequested =
+            requestedSeason !== undefined && extra.seasons.some((s) => s.season_number === requestedSeason);
+          const preferredSeason = hasRequested
+            ? requestedSeason!
+            : lib?.libraryState === 'watching' && lib.activeSeason
               ? lib.activeSeason
-              : extra.seasons.find((s) => s.season_number > 0)?.season_number || extra.seasons[0].season_number;
-          loadSeason(preferredSeason, currentMovie);
+              : extra.seasons.find((s) => s.season_number > 0)?.season_number ?? extra.seasons[0].season_number;
+          loadSeason(
+            preferredSeason,
+            currentMovie,
+            hasRequested && preferredSeason === requestedSeason ? requestedEpisode : undefined,
+          );
         }
       } finally {
         if (active) setLoading(false);
@@ -169,9 +196,16 @@ export function DetailsPage() {
     return () => {
       active = false;
     };
-  }, [mediaType, tmdbId, tmdbIdParam, stateMovie, isTv, refreshLocalState, loadSeason]);
+  }, [mediaType, tmdbId, tmdbIdParam, stateMovie, requestedSeason, requestedEpisode, isTv, refreshLocalState, loadSeason]);
 
   function resolveActiveTvTarget(): { season: number; episode: number } {
+    if (requestedSeason !== undefined && selectedSeasonNum === requestedSeason) {
+      if (requestedEpisode !== undefined) return { season: requestedSeason, episode: requestedEpisode };
+      if (libraryItem?.libraryState === 'watching' && libraryItem.activeSeason === requestedSeason && libraryItem.activeEpisode) {
+        return { season: requestedSeason, episode: libraryItem.activeEpisode };
+      }
+      return { season: requestedSeason, episode: 1 };
+    }
     if (libraryItem?.libraryState === 'watching' && libraryItem.activeSeason && libraryItem.activeEpisode) {
       return { season: libraryItem.activeSeason, episode: libraryItem.activeEpisode };
     }
@@ -249,12 +283,19 @@ export function DetailsPage() {
         isOngoing: details?.is_ongoing,
         durationMs: ep.runtime ? ep.runtime * 60000 : undefined,
       });
+      if (!watched && loadedSeason && !libraryItem?.releasedEpisodes?.[selectedSeasonNum]?.length) {
+        await storage.syncSeriesMetadata(movie, {
+          seasons: details?.seasons,
+          seriesStatus: details?.status,
+          isOngoing: details?.is_ongoing,
+          loadedSeason,
+        });
+      }
       await refreshLocalState(movie);
     },
-    [movie, selectedSeasonNum, details, refreshLocalState],
+    [movie, selectedSeasonNum, details, loadedSeason, libraryItem, refreshLocalState],
   );
 
-  const CHUNK_SIZE = 24;
   const episodeChunks = useMemo(() => {
     const eps = loadedSeason?.episodes || [];
     if (eps.length <= CHUNK_SIZE) return [eps];
@@ -273,6 +314,14 @@ export function DetailsPage() {
       return 'Play Now';
     }
     const t = resolveActiveTvTarget();
+    if (requestedSeason !== undefined && selectedSeasonNum === requestedSeason) {
+      if (libraryItem?.libraryState === 'watching' && libraryItem.activeSeason === t.season && libraryItem.activeEpisode === t.episode) {
+        return (libraryItem.activePositionMs || 0) >= 10000
+          ? `Resume S${t.season} E${t.episode}`
+          : `Up Next S${t.season} E${t.episode}`;
+      }
+      return `Play S${t.season} E${t.episode}`;
+    }
     if (libraryItem?.libraryState === 'watching' && libraryItem.activeSeason) {
       return (libraryItem.activePositionMs || 0) >= 10000
         ? `Resume S${t.season} E${t.episode}`
@@ -762,6 +811,7 @@ export function DetailsPage() {
                   const prog = episodeProgress[`${selectedSeasonNum}:${ep.episode_number}`];
                   const watched = Boolean(prog?.isCompleted);
                   const ratio = !watched && prog && prog.durationMs > 0 ? prog.positionMs / prog.durationMs : 0;
+                  const highlighted = requestedEpisode !== undefined && selectedSeasonNum === requestedSeason && ep.episode_number === requestedEpisode;
                   return (
                     <EpisodeRow
                       key={ep.episode_number}
@@ -769,6 +819,7 @@ export function DetailsPage() {
                       seasonNumber={selectedSeasonNum}
                       watched={watched}
                       ratio={ratio}
+                      highlighted={highlighted}
                       onPlay={launchEpisode}
                       onToggleWatched={handleToggleEpisodeWatched}
                     />
@@ -816,6 +867,7 @@ interface EpisodeRowProps {
   seasonNumber: number;
   watched: boolean;
   ratio: number;
+  highlighted?: boolean;
   onPlay: (seasonNumber: number, episodeNumber: number) => void;
   onToggleWatched: (ep: TvEpisodeSummary, watched: boolean) => void;
 }
@@ -825,11 +877,28 @@ const EpisodeRow = memo(function EpisodeRow({
   seasonNumber,
   watched,
   ratio,
+  highlighted = false,
   onPlay,
   onToggleWatched,
 }: EpisodeRowProps) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const scrolledRef = useRef(false);
+
+  useEffect(() => {
+    if (!highlighted || scrolledRef.current) return;
+    scrolledRef.current = true;
+    rowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [highlighted]);
+
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-xl bg-[#131418] border border-[#1C1D24] p-2.5 sm:p-3 hover:border-[#30323E] transition-colors">
+    <div
+      ref={rowRef}
+      className={`flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-xl bg-[#131418] border p-2.5 sm:p-3 transition-colors ${
+        highlighted
+          ? 'border-[#E50914] ring-1 ring-[#E50914]/40'
+          : 'border-[#1C1D24] hover:border-[#30323E]'
+      }`}
+    >
       <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
         <button
           type="button"

@@ -28,6 +28,11 @@ export interface MovieSummary {
   genres: Genre[];
   original_language: string;
   runtime: number;
+  list_entry_id?: number;
+  trakt_type?: 'movie' | 'show' | 'season' | 'episode';
+  season_number?: number;
+  episode_number?: number;
+  episode_title?: string;
 }
 
 export interface TvSeasonSummary {

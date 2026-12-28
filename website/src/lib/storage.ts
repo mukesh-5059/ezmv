@@ -560,6 +560,75 @@ export const storage = {
     return out;
   },
 
+  async getWatchedKeys(): Promise<Set<string>> {
+    const db = await getDb();
+    const [items, eps] = await Promise.all([db.getAll('media_items'), db.getAll('episode_progress')]);
+    const completedByMedia = new Map<string, Map<number, Set<number>>>();
+
+    for (const ep of eps) {
+      if (!ep.isCompleted) continue;
+      let bySeason = completedByMedia.get(ep.mediaKey);
+      if (!bySeason) {
+        bySeason = new Map();
+        completedByMedia.set(ep.mediaKey, bySeason);
+      }
+      let epSet = bySeason.get(ep.season);
+      if (!epSet) {
+        epSet = new Set();
+        bySeason.set(ep.season, epSet);
+      }
+      epSet.add(ep.episode);
+    }
+
+    const keys = new Set<string>();
+    for (const item of items) {
+      const ids = [
+        item.movie.tmdb_id && item.movie.tmdb_id > 0 ? String(item.movie.tmdb_id) : '',
+        item.movie.imdb_id,
+      ].filter(Boolean);
+      if (!ids.length) continue;
+
+      const isWholeDone = item.libraryState === 'completed' || item.libraryState === 'caught_up';
+      if (isWholeDone) {
+        for (const id of ids) keys.add(`${item.movie.media_type}:${id}`);
+      }
+      if (item.movie.media_type !== 'tv') continue;
+
+      const bySeason = completedByMedia.get(item.mediaKey);
+      if (bySeason) {
+        for (const [sNum, epSet] of bySeason) {
+          for (const epNum of epSet) {
+            for (const id of ids) keys.add(`tv:${id}:s${sNum}:e${epNum}`);
+          }
+        }
+      }
+
+      const seasonNums = new Set<number>();
+      if (bySeason) {
+        for (const sNum of bySeason.keys()) seasonNums.add(sNum);
+      }
+      for (const s of item.seasons) seasonNums.add(s.season_number);
+
+      for (const sNum of seasonNums) {
+        const epSet = bySeason?.get(sNum);
+        const released = item.releasedEpisodes?.[sNum];
+        const seasonMeta = item.seasons.find((s) => s.season_number === sNum);
+        let seasonDone = false;
+        if (released && released.length > 0) {
+          seasonDone = Boolean(epSet && released.every((epNum) => epSet.has(epNum)));
+        } else if (seasonMeta && seasonMeta.episode_count > 0) {
+          seasonDone = Boolean(epSet && epSet.size >= seasonMeta.episode_count);
+        } else if (isWholeDone && sNum > 0) {
+          seasonDone = true;
+        }
+        if (seasonDone) {
+          for (const id of ids) keys.add(`tv:${id}:s${sNum}`);
+        }
+      }
+    }
+    return keys;
+  },
+
   async getEpisodeProgress(
     imdbId: string,
     season: number,
@@ -758,6 +827,18 @@ export const storage = {
     emitLibraryChange();
   },
 };
+
+export function isMovieSummaryWatched(movie: MovieSummary, watchedKeys: Set<string>): boolean {
+  const ids = [movie.tmdb_id && movie.tmdb_id > 0 ? String(movie.tmdb_id) : '', movie.imdb_id].filter(Boolean);
+  if (!ids.length) return false;
+  if (movie.trakt_type === 'episode' && movie.season_number !== undefined && movie.episode_number !== undefined) {
+    return ids.some((id) => watchedKeys.has(`tv:${id}:s${movie.season_number}:e${movie.episode_number}`));
+  }
+  if (movie.trakt_type === 'season' && movie.season_number !== undefined) {
+    return ids.some((id) => watchedKeys.has(`tv:${id}:s${movie.season_number}`));
+  }
+  return ids.some((id) => watchedKeys.has(`${movie.media_type}:${id}`));
+}
 
 export function toMovieSummary(item: MediaLibraryItem | WatchlistEntry): MovieSummary {
   return legacyRowToMovieSummary(item);

@@ -53,13 +53,7 @@ class HomeScreenState extends State<HomeScreen> {
 
   Future<void> _refreshLocalLibrary() async {
     final cw = await StorageService.instance.getContinueWatching();
-    final hist = await StorageService.instance.getLibraryHistory();
-    final watched = <String>{};
-    for (final h in hist) {
-      if (h.state == LibraryMediaState.completed || h.state == LibraryMediaState.caughtUp) {
-        watched.add('${h.mediaType}:${h.tmdbId ?? h.imdbId}');
-      }
-    }
+    final watched = await StorageService.instance.getWatchedKeys();
     if (mounted) {
       setState(() {
         _continueWatching = cw;

@@ -10,6 +10,8 @@ class DetailsScreen extends StatefulWidget {
   final String mediaType;
   final int? tmdbId;
   final MovieSummary? movie;
+  final int? initialSeason;
+  final int? initialEpisode;
 
   DetailsScreen({
     super.key,
@@ -17,10 +19,14 @@ class DetailsScreen extends StatefulWidget {
     String? mediaType,
     int? tmdbId,
     MovieSummary? movie,
+    int? initialSeason,
+    int? initialEpisode,
   })  : imdbId = imdbId ?? movie?.imdbId ?? '',
         mediaType = mediaType ?? movie?.mediaType ?? 'movie',
         tmdbId = tmdbId ?? movie?.tmdbId,
-        movie = movie;
+        movie = movie,
+        initialSeason = initialSeason ?? movie?.seasonNumber,
+        initialEpisode = initialEpisode ?? movie?.episodeNumber;
 
   @override
   State<DetailsScreen> createState() => _DetailsScreenState();
@@ -28,6 +34,8 @@ class DetailsScreen extends StatefulWidget {
 
 class _DetailsScreenState extends State<DetailsScreen> {
   static const int _chunkSize = 24;
+  final GlobalKey _highlightedEpisodeKey = GlobalKey();
+  bool _didScrollToInitialEpisode = false;
 
   MovieDetails? _details;
   MovieSummary? _fallbackMovie;
@@ -125,8 +133,15 @@ class _DetailsScreenState extends State<DetailsScreen> {
         await StorageService.instance.syncSeriesMetadata(details);
         await _loadLocalState();
         if (details.seasons.isNotEmpty) {
-          final target = _resolveActiveTvTarget(details.seasons);
-          await _loadSeason(target.season);
+          final hasRequestedSeason = widget.initialSeason != null &&
+              details.seasons.any((s) => s.seasonNumber == widget.initialSeason);
+          final targetSeason = hasRequestedSeason
+              ? widget.initialSeason!
+              : _resolveActiveTvTarget(details.seasons).season;
+          await _loadSeason(
+            targetSeason,
+            focusEpisode: hasRequestedSeason ? widget.initialEpisode : null,
+          );
         }
       } else {
         await _loadLocalState();
@@ -142,7 +157,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
     }
   }
 
-  Future<void> _loadSeason(int seasonNum) async {
+  Future<void> _loadSeason(int seasonNum, {int? focusEpisode}) async {
     final tmdb = _effectiveTmdbId;
     if (tmdb == null || tmdb <= 0) {
       if (mounted && _isLoadingSeason) setState(() => _isLoadingSeason = false);
@@ -158,10 +173,29 @@ class _DetailsScreenState extends State<DetailsScreen> {
     try {
       final season = await ApiClient.instance.getTvSeason(tmdb, seasonNum);
       if (!mounted) return;
+      var chunkIdx = 0;
+      if (focusEpisode != null) {
+        final epIdx = season.episodes.indexWhere((e) => e.episodeNumber == focusEpisode);
+        if (epIdx >= 0) chunkIdx = epIdx ~/ _chunkSize;
+      }
       setState(() {
         _loadedSeason = season;
+        _episodeChunkIndex = chunkIdx;
         _isLoadingSeason = false;
       });
+      if (focusEpisode != null && !_didScrollToInitialEpisode) {
+        _didScrollToInitialEpisode = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final ctx = _highlightedEpisodeKey.currentContext;
+          if (ctx != null) {
+            Scrollable.ensureVisible(
+              ctx,
+              duration: const Duration(milliseconds: 300),
+              alignment: 0.35,
+            );
+          }
+        });
+      }
       if (_details != null) {
         await StorageService.instance.syncSeriesMetadata(_details!, loadedSeason: season);
         await _loadLocalState();
@@ -174,6 +208,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
   ({int season, int episode}) _resolveActiveTvTarget([List<SeasonSummary>? seasonsOverride]) {
     final seasons = seasonsOverride ?? _details?.seasons ?? const [];
     final fallbackSeason = seasons.isNotEmpty ? seasons.first.seasonNumber : 1;
+    if (widget.initialSeason != null && _selectedSeasonNumber == widget.initialSeason) {
+      if (widget.initialEpisode != null) {
+        return (season: widget.initialSeason!, episode: widget.initialEpisode!);
+      }
+      if (_libraryItem?.state == LibraryMediaState.watching &&
+          _libraryItem?.activeSeason == widget.initialSeason) {
+        return (season: widget.initialSeason!, episode: _libraryItem!.activeEpisode ?? 1);
+      }
+      return (season: widget.initialSeason!, episode: 1);
+    }
     if (_libraryItem?.state == LibraryMediaState.watching && _libraryItem?.activeSeason != null) {
       return (
         season: _libraryItem!.activeSeason!,
@@ -195,6 +239,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
       return 'Play Now';
     }
     final t = _resolveActiveTvTarget();
+    if (widget.initialSeason != null && _selectedSeasonNumber == widget.initialSeason) {
+      if (_libraryItem?.state == LibraryMediaState.watching &&
+          _libraryItem?.activeSeason == t.season &&
+          _libraryItem?.activeEpisode == t.episode) {
+        return _libraryItem!.activePositionMs >= 15000
+            ? 'Resume S${t.season} E${t.episode}'
+            : 'Up Next S${t.season} E${t.episode}';
+      }
+      return 'Play S${t.season} E${t.episode}';
+    }
     if (_libraryItem?.state == LibraryMediaState.watching && _libraryItem?.activeSeason != null) {
       return _libraryItem!.activePositionMs >= 15000
           ? 'Resume S${t.season} E${t.episode}'
@@ -324,6 +378,9 @@ class _DetailsScreenState extends State<DetailsScreen> {
       isOngoing: _details?.isOngoing,
       durationMs: ep.runtime != null && ep.runtime! > 0 ? ep.runtime! * 60000 : null,
     );
+    if (!currentlyWatched && _details != null && _loadedSeason != null && _libraryItem == null) {
+      await StorageService.instance.syncSeriesMetadata(_details!, loadedSeason: _loadedSeason);
+    }
     await _loadLocalState();
   }
 
@@ -1435,13 +1492,21 @@ class _DetailsScreenState extends State<DetailsScreen> {
         ? (prog.positionMs / prog.durationMs).clamp(0.0, 1.0)
         : 0.0;
     final released = !ep.isUpcoming;
+    final isHighlighted = widget.initialSeason != null &&
+        _selectedSeasonNumber == widget.initialSeason &&
+        widget.initialEpisode != null &&
+        ep.episodeNumber == widget.initialEpisode;
 
     return Container(
+      key: isHighlighted ? _highlightedEpisodeKey : null,
       padding: EdgeInsets.all(isTablet ? 12 : 10),
       decoration: BoxDecoration(
         color: MobileTheme.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: MobileTheme.borderSubtle),
+        border: Border.all(
+          color: isHighlighted ? MobileTheme.accent : MobileTheme.borderSubtle,
+          width: isHighlighted ? 1.5 : 1.0,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

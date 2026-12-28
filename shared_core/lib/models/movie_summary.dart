@@ -15,6 +15,11 @@ class MovieSummary {
   final List<Genre> genres;
   final String? originalLanguage;
   final int? runtime;
+  final int? listEntryId;
+  final String? traktType;
+  final int? seasonNumber;
+  final int? episodeNumber;
+  final String? episodeTitle;
 
   const MovieSummary({
     required this.imdbId,
@@ -30,7 +35,40 @@ class MovieSummary {
     required this.genres,
     this.originalLanguage,
     this.runtime,
+    this.listEntryId,
+    this.traktType,
+    this.seasonNumber,
+    this.episodeNumber,
+    this.episodeTitle,
   });
+
+  MovieSummary copyWith({
+    int? listEntryId,
+    String? traktType,
+    int? seasonNumber,
+    int? episodeNumber,
+    String? episodeTitle,
+  }) =>
+      MovieSummary(
+        imdbId: imdbId,
+        tmdbId: tmdbId,
+        title: title,
+        overview: overview,
+        releaseDate: releaseDate,
+        posterPath: posterPath,
+        backdropPath: backdropPath,
+        ratingScore: ratingScore,
+        voteCount: voteCount,
+        mediaType: mediaType,
+        genres: genres,
+        originalLanguage: originalLanguage,
+        runtime: runtime,
+        listEntryId: listEntryId ?? this.listEntryId,
+        traktType: traktType ?? this.traktType,
+        seasonNumber: seasonNumber ?? this.seasonNumber,
+        episodeNumber: episodeNumber ?? this.episodeNumber,
+        episodeTitle: episodeTitle ?? this.episodeTitle,
+      );
 
   bool get isTv => mediaType == 'tv';
   bool get isMovie => mediaType == 'movie';

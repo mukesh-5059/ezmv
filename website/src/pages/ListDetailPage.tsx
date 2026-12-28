@@ -4,7 +4,7 @@ import { ArrowLeft, SlidersHorizontal, Star } from 'lucide-react';
 import type { Genre, ListFilters, MovieSummary, TraktListSummary } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { traktClient } from '../lib/traktClient';
-import { storage } from '../lib/storage';
+import { isMovieSummaryWatched, storage } from '../lib/storage';
 import { MediaCard } from '../components/MediaCard';
 import { MobileFilterSheet } from '../components/MobileFilterSheet';
 
@@ -23,6 +23,7 @@ export function ListDetailPage() {
   const [filters, setFilters] = useState<ListFilters>({ media_type: 'all', sort_by: 'rank' });
   const [filterOpen, setFilterOpen] = useState(false);
   const [items, setItems] = useState<MovieSummary[]>([]);
+  const [watchedSet, setWatchedSet] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -31,6 +32,21 @@ export function ListDetailPage() {
     storage.isListStarred(listId).then(setStarred);
     apiClient.getGenres().then(setGenres).catch(() => {});
   }, [listId]);
+
+  useEffect(() => {
+    let active = true;
+    const refreshWatched = () => {
+      storage.getWatchedKeys().then((keys) => {
+        if (active) setWatchedSet(keys);
+      });
+    };
+    refreshWatched();
+    const unsub = storage.subscribeLibraryChange(refreshWatched);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   const loadPage = useCallback(
     async (targetPage: number, append: boolean) => {
@@ -174,8 +190,12 @@ export function ListDetailPage() {
       ) : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3 sm:gap-5">
-            {items.map((m) => (
-              <MediaCard key={`${m.media_type}:${m.tmdb_id || m.imdb_id}`} movie={m} />
+            {items.map((m, idx) => (
+              <MediaCard
+                key={m.list_entry_id != null ? `entry:${m.list_entry_id}` : `${m.media_type}:${m.tmdb_id || m.imdb_id}:${idx}`}
+                movie={m}
+                isWatched={isMovieSummaryWatched(m, watchedSet)}
+              />
             ))}
           </div>
           {hasMore && (

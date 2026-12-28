@@ -4,7 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Info, Play, Plus, Star, User } from '
 import type { ActorSummary, DashboardId, DashboardResponse, MediaLibraryItem, MovieSummary } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { cacheMovieSummary } from '../lib/movieCache';
-import { storage, toMovieSummary, formatRemaining } from '../lib/storage';
+import { isMovieSummaryWatched, storage, toMovieSummary, formatRemaining } from '../lib/storage';
 import { tmdbSize, tmdbSrcSet } from '../lib/tmdbImage';
 import { MediaCard } from '../components/MediaCard';
 
@@ -231,20 +231,15 @@ export function HomePage({ dashboardId }: HomePageProps) {
     setLoading(true);
     setError(null);
     try {
-      const [dashData, cw, history, curatedActors] = await Promise.all([
+      const [dashData, cw, completedKeys, curatedActors] = await Promise.all([
         apiClient.getDashboard(dashboardId),
         storage.getContinueWatching(),
-        storage.getLibraryHistory(),
+        storage.getWatchedKeys(),
         dashboardId === 'tamil' ? apiClient.getCuratedActors().catch(() => []) : Promise.resolve([]),
       ]);
       setDashboard(dashData);
       setContinueItems(cw);
       setActors(curatedActors);
-      const completedKeys = new Set(
-        history
-          .filter((i) => i.libraryState === 'completed' || i.libraryState === 'caught_up')
-          .map((i) => `${i.movie.media_type}:${i.movie.tmdb_id || i.movie.imdb_id}`),
-      );
       setWatchedSet(completedKeys);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach server');
@@ -623,7 +618,7 @@ const HorizontalLane = memo(function HorizontalLane({
           <div key={`${movie.media_type}:${movie.tmdb_id || movie.imdb_id}`} className="snap-start">
             <MediaCard
               movie={movie}
-              isWatched={watchedSet.has(`${movie.media_type}:${movie.tmdb_id || movie.imdb_id}`)}
+              isWatched={isMovieSummaryWatched(movie, watchedSet)}
             />
           </div>
         ))}

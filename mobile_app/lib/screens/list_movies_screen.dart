@@ -17,6 +17,7 @@ class _ListMoviesScreenState extends State<ListMoviesScreen> {
   bool _isStarred = false;
   bool _isDescExpanded = false;
   List<Genre> _genres = [];
+  Set<String> _watchedKeys = const {};
 
   String _mediaType = 'all';
   String _genre = '';
@@ -26,12 +27,18 @@ class _ListMoviesScreenState extends State<ListMoviesScreen> {
   @override
   void initState() {
     super.initState();
+    _refreshWatchedKeys();
     StorageService.instance.isListStarred(widget.list.id).then((v) {
       if (mounted) setState(() => _isStarred = v);
     });
     ApiClient.instance.getGenres().then((list) {
       if (mounted) setState(() => _genres = list);
     }).catchError((_) {});
+  }
+
+  Future<void> _refreshWatchedKeys() async {
+    final keys = await StorageService.instance.getWatchedKeys();
+    if (mounted) setState(() => _watchedKeys = keys);
   }
 
   int get _activeFilterCount =>
@@ -247,6 +254,8 @@ class _ListMoviesScreenState extends State<ListMoviesScreen> {
             child: MovieGrid(
               key: ValueKey('list-${widget.list.id}-$_reloadTick'),
               showFilters: false,
+              watchedKeys: _watchedKeys,
+              onDetailsClosed: _refreshWatchedKeys,
               header: _buildListHeader(isTablet),
               emptyMessage: 'No matching titles in this list.',
               onFetchPage: (page, {genreId, year}) async {

@@ -20,6 +20,7 @@ class MovieGrid extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final ScrollController? scrollController;
   final Set<String> watchedKeys;
+  final VoidCallback? onDetailsClosed;
 
   const MovieGrid({
     super.key,
@@ -33,6 +34,7 @@ class MovieGrid extends StatefulWidget {
     this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
     this.scrollController,
     this.watchedKeys = const {},
+    this.onDetailsClosed,
   });
 
   @override
@@ -389,11 +391,11 @@ class _MovieGridState extends State<MovieGrid> {
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
                       final m = _movies[index];
-                      final key = '${m.mediaType}:${m.tmdbId ?? m.imdbId}';
                       return MovieCard(
                         movie: m,
                         width: double.infinity,
-                        isWatched: widget.watchedKeys.contains(key),
+                        isWatched: StorageService.isMovieWatched(m, widget.watchedKeys),
+                        onDetailsClosed: widget.onDetailsClosed,
                       );
                     },
                     childCount: _movies.length,
@@ -450,11 +452,10 @@ class SliverMovieGrid extends StatelessWidget {
             delegate: SliverChildBuilderDelegate(
               (context, index) {
                 final m = movies[index];
-                final key = '${m.mediaType}:${m.tmdbId ?? m.imdbId}';
                 return MovieCard(
                   movie: m,
                   width: double.infinity,
-                  isWatched: watchedKeys.contains(key),
+                  isWatched: StorageService.isMovieWatched(m, watchedKeys),
                 );
               },
               childCount: movies.length,

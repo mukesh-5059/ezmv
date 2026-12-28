@@ -22,19 +22,51 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
   }, [movie.poster_path]);
 
   function handleClick() {
-    cacheMovieSummary(movie);
+    const { list_entry_id: _le, trakt_type: _tt, season_number: seasonNum, episode_number: episodeNum, episode_title: _et, ...cleanMovie } = movie;
+    cacheMovieSummary(cleanMovie);
     if (onClick) {
       onClick();
       return;
     }
     if (movie.tmdb_id && movie.tmdb_id > 0) {
-      navigate(`/details/${movie.media_type}/${movie.tmdb_id}`, { state: { movie } });
+      const params = new URLSearchParams();
+      if (seasonNum !== undefined) params.set('season', String(seasonNum));
+      if (episodeNum !== undefined) params.set('episode', String(episodeNum));
+      const qs = params.toString();
+      navigate(`/details/${movie.media_type}/${movie.tmdb_id}${qs ? `?${qs}` : ''}`, {
+        state: {
+          movie: cleanMovie,
+          ...(seasonNum !== undefined ? { season: seasonNum } : {}),
+          ...(episodeNum !== undefined ? { episode: episodeNum } : {}),
+        },
+      });
     }
   }
 
   const year = movie.release_date?.slice(0, 4);
   const posterSrc = tmdbSize(movie.poster_path, 'w185');
   const posterSrcSet = tmdbSrcSet(movie.poster_path, [185, 342]);
+
+  const isSeasonEntry = movie.trakt_type === 'season' && movie.season_number !== undefined;
+  const isEpisodeEntry = movie.trakt_type === 'episode' && movie.episode_number !== undefined;
+  const scopePill = isEpisodeEntry
+    ? movie.season_number !== undefined
+      ? `S${movie.season_number} · E${movie.episode_number}`
+      : `E${movie.episode_number}`
+    : isSeasonEntry
+      ? `S${movie.season_number}`
+      : null;
+  const primaryTitle = isEpisodeEntry
+    ? movie.episode_title?.trim() || `Episode ${movie.episode_number}`
+    : isSeasonEntry
+      ? movie.season_number === 0
+        ? 'Specials'
+        : `Season ${movie.season_number}`
+      : movie.title;
+  const defaultSub = isSeasonEntry || isEpisodeEntry
+    ? movie.title
+    : [year, movie.media_type === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · ');
+  const hasProgress = progressRatio !== undefined && progressRatio > 0;
 
   return (
     <button
@@ -48,7 +80,7 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
             src={posterSrc}
             srcSet={posterSrcSet}
             sizes="(max-width: 640px) 42vw, 188px"
-            alt={movie.title}
+            alt={primaryTitle}
             width={342}
             height={513}
             loading="lazy"
@@ -58,7 +90,7 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
           />
         ) : (
           <div className="h-full w-full flex items-center justify-center p-3 text-center text-xs font-semibold text-[#9E9EA7]">
-            {movie.title}
+            {primaryTitle}
           </div>
         )}
 
@@ -71,6 +103,16 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
           </div>
         )}
 
+        {scopePill && (
+          <div
+            className={`absolute left-2 inline-flex items-center rounded-md bg-[#07080B]/85 border border-white/15 px-1.5 py-0.5 text-xs font-bold text-[#E0E0E6] tabular-nums ${
+              hasProgress ? 'bottom-3' : 'bottom-2'
+            }`}
+          >
+            {scopePill}
+          </div>
+        )}
+
         {isWatched && (
           <div
             title="Watched"
@@ -80,7 +122,7 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
           </div>
         )}
 
-        {progressRatio !== undefined && progressRatio > 0 && (
+        {hasProgress && (
           <div className="absolute inset-x-0 bottom-0 h-1 bg-[#252730]">
             <div
               className="h-full bg-[#E50914]"
@@ -92,10 +134,10 @@ export const MediaCard = memo(function MediaCard({ movie, isWatched, progressRat
 
       <div className="min-w-0 px-0.5">
         <div className="line-clamp-2 md:truncate text-[13px] md:text-sm font-semibold leading-snug text-white group-hover:text-[#E0E0E6]">
-          {movie.title}
+          {primaryTitle}
         </div>
         <div className="mt-0.5 truncate text-xs text-[#9E9EA7] tabular-nums">
-          {subtitle || [year, movie.media_type === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · ')}
+          {subtitle || defaultSub}
         </div>
       </div>
     </button>

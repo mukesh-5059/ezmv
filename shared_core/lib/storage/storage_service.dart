@@ -1421,6 +1421,103 @@ class StorageService {
         .toList();
   }
 
+  static bool isMovieWatched(MovieSummary movie, Set<String> watchedKeys) {
+    final ids = <String>[
+      if (movie.tmdbId != null && movie.tmdbId! > 0) '${movie.tmdbId}',
+      if (movie.imdbId.isNotEmpty) movie.imdbId,
+    ];
+    if (ids.isEmpty) return false;
+    if (movie.traktType == 'episode' && movie.seasonNumber != null && movie.episodeNumber != null) {
+      return ids.any((id) => watchedKeys.contains('tv:$id:s${movie.seasonNumber}:e${movie.episodeNumber}'));
+    }
+    if (movie.traktType == 'season' && movie.seasonNumber != null) {
+      return ids.any((id) => watchedKeys.contains('tv:$id:s${movie.seasonNumber}'));
+    }
+    return ids.any((id) => watchedKeys.contains('${movie.mediaType}:$id'));
+  }
+
+  Future<Set<String>> getWatchedKeys() async {
+    final db = await _db;
+    final rows = await db.query(
+      'media_items',
+      where: "library_state != 'none'",
+    );
+    final epRows = await db.query(
+      'episode_progress',
+      columns: ['media_key', 'season', 'episode'],
+      where: 'is_completed = 1',
+    );
+
+    final completedByMedia = <String, Map<int, Set<int>>>{};
+    for (final ep in epRows) {
+      final key = ep['media_key'] as String? ?? '';
+      final sNum = (ep['season'] as num?)?.toInt();
+      final eNum = (ep['episode'] as num?)?.toInt();
+      if (key.isEmpty || sNum == null || eNum == null) continue;
+      completedByMedia.putIfAbsent(key, () => {}).putIfAbsent(sNum, () => <int>{}).add(eNum);
+    }
+
+    final keys = <String>{};
+    for (final r in rows) {
+      final mediaKey = r['media_key'] as String? ?? '';
+      final mediaType = r['media_type'] as String? ?? 'movie';
+      final tmdbId = (r['tmdb_id'] as num?)?.toInt();
+      final imdbId = r['imdb_id'] as String? ?? '';
+      final ids = <String>[
+        if (tmdbId != null && tmdbId > 0) '$tmdbId',
+        if (imdbId.isNotEmpty) imdbId,
+      ];
+      if (ids.isEmpty) continue;
+
+      final state = LibraryMediaState.fromString(r['library_state'] as String?);
+      final isWholeDone = state == LibraryMediaState.completed || state == LibraryMediaState.caughtUp;
+      if (isWholeDone) {
+        for (final id in ids) keys.add('$mediaType:$id');
+      }
+      if (mediaType != 'tv') continue;
+
+      final bySeason = completedByMedia[mediaKey];
+      if (bySeason != null) {
+        for (final entry in bySeason.entries) {
+          for (final epNum in entry.value) {
+            for (final id in ids) keys.add('tv:$id:s${entry.key}:e$epNum');
+          }
+        }
+      }
+
+      final seasons = _decodeSeasons(r['seasons_json']);
+      final releasedMap = _decodeReleasedMap(r['released_episodes_json']);
+      final seasonNums = <int>{
+        if (bySeason != null) ...bySeason.keys,
+        for (final s in seasons) s.seasonNumber,
+      };
+
+      for (final sNum in seasonNums) {
+        final epSet = bySeason?[sNum];
+        final released = releasedMap[sNum];
+        SeasonSummary? seasonMeta;
+        for (final s in seasons) {
+          if (s.seasonNumber == sNum) {
+            seasonMeta = s;
+            break;
+          }
+        }
+        var seasonDone = false;
+        if (released != null && released.isNotEmpty) {
+          seasonDone = epSet != null && released.every((epNum) => epSet.contains(epNum));
+        } else if (seasonMeta != null && seasonMeta.episodeCount > 0) {
+          seasonDone = epSet != null && epSet.length >= seasonMeta.episodeCount;
+        } else if (isWholeDone && sNum > 0) {
+          seasonDone = true;
+        }
+        if (seasonDone) {
+          for (final id in ids) keys.add('tv:$id:s$sNum');
+        }
+      }
+    }
+    return keys;
+  }
+
   Future<void> removeHistoryItem(String mediaKey) async {
     final db = await _db;
     final rows = await db.query(

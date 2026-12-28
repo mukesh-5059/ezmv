@@ -172,14 +172,13 @@ class _MovieLaneState extends State<MovieLane> {
                   );
                 }
                 final movie = widget.movies[index];
-                final key = '${movie.mediaType}:${movie.tmdbId ?? movie.imdbId}';
                 return Padding(
                   padding: EdgeInsets.only(right: gap),
                   child: MovieCard(
                     movie: movie,
                     width: cardWidth,
                     height: cardHeight,
-                    isWatched: widget.watchedKeys.contains(key),
+                    isWatched: StorageService.isMovieWatched(movie, widget.watchedKeys),
                   ),
                 );
               },
