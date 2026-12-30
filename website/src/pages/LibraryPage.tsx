@@ -6,8 +6,10 @@ import { formatRemaining, storage, toMovieSummary } from '../lib/storage';
 import { cacheMovieSummary } from '../lib/movieCache';
 import { tmdbSize } from '../lib/tmdbImage';
 import { MediaCard } from '../components/MediaCard';
+import { ActorPosterCard } from '../components/ActorPosterCard';
 
-type LibraryTab = 'continue' | 'watchlist' | 'history' | 'lists';
+type LibraryTab = 'continue' | 'watchlist' | 'history' | 'lists' | 'actors';
+type FavoriteActor = { tmdbId: number; name?: string; profilePath?: string | null; addedAt: number };
 
 export function LibraryPage() {
   const navigate = useNavigate();
@@ -16,21 +18,24 @@ export function LibraryPage() {
   const [historyItems, setHistoryItems] = useState<MediaLibraryItem[]>([]);
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
   const [starredLists, setStarredLists] = useState<TraktListSummary[]>([]);
+  const [favoriteActors, setFavoriteActors] = useState<FavoriteActor[]>([]);
   const [loading, setLoading] = useState(true);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [cw, hist, wl, lists] = await Promise.all([
+      const [cw, hist, wl, lists, actors] = await Promise.all([
         storage.getContinueWatching(),
         storage.getLibraryHistory(),
         storage.getWatchlist(),
         storage.getStarredLists(),
+        storage.getFavoriteActors(),
       ]);
       setContinueItems(cw);
       setHistoryItems(hist);
       setWatchlist(wl);
       setStarredLists(lists);
+      setFavoriteActors(actors);
     } finally {
       setLoading(false);
     }
@@ -79,6 +84,7 @@ export function LibraryPage() {
             ['watchlist', `Watchlist (${watchlist.length})`, `Watchlist (${watchlist.length})`],
             ['history', `History (${historyItems.length})`, `History (${historyItems.length})`],
             ['lists', `Lists (${starredLists.length})`, `Starred Lists (${starredLists.length})`],
+            ['actors', `Actors (${favoriteActors.length})`, `Favorite Actors (${favoriteActors.length})`],
           ] as [LibraryTab, string, string][]
         ).map(([id, shortLabel, fullLabel]) => (
           <button
@@ -240,28 +246,42 @@ export function LibraryPage() {
             ))}
           </div>
         )
-      ) : starredLists.length === 0 ? (
-        <EmptyState message="No starred lists yet. Browse Curated Lists under Search to save lists." />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-          {starredLists.map((list) => (
-            <button
-              key={list.id}
-              type="button"
-              onClick={() => navigate(`/list/${list.id}`, { state: { list } })}
-              className="relative text-left rounded-xl bg-[#131418] border border-[#1C1D24] p-4 hover:border-[#30323E] space-y-2 active:scale-[0.99] cursor-pointer"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <ListVideo className="h-4 w-4 text-[#E50914] shrink-0" />
-                  <span className="truncate text-sm font-bold text-white">{list.name}</span>
+      ) : tab === 'lists' ? (
+        starredLists.length === 0 ? (
+          <EmptyState message="No starred lists yet. Browse Curated Lists under Search to save lists." />
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+            {starredLists.map((list) => (
+              <button
+                key={list.id}
+                type="button"
+                onClick={() => navigate(`/list/${list.id}`, { state: { list } })}
+                className="relative text-left rounded-xl bg-[#131418] border border-[#1C1D24] p-4 hover:border-[#30323E] space-y-2 active:scale-[0.99] cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ListVideo className="h-4 w-4 text-[#E50914] shrink-0" />
+                    <span className="truncate text-sm font-bold text-white">{list.name}</span>
+                  </div>
+                  <Star className="h-3.5 w-3.5 text-[#E50914] fill-[#E50914] shrink-0" />
                 </div>
-                <Star className="h-3.5 w-3.5 text-[#E50914] fill-[#E50914] shrink-0" />
-              </div>
-              {list.description && <p className="text-xs text-[#9E9EA7] line-clamp-2">{list.description}</p>}
-              <div className="text-xs text-[#6E717E] tabular-nums">{list.item_count} titles</div>
-              <div aria-hidden="true" data-silk-platform="" className="pointer-events-none absolute inset-x-0 bottom-0 h-px" />
-            </button>
+                {list.description && <p className="text-xs text-[#9E9EA7] line-clamp-2">{list.description}</p>}
+                <div className="text-xs text-[#6E717E] tabular-nums">{list.item_count} titles</div>
+                <div aria-hidden="true" data-silk-platform="" className="pointer-events-none absolute inset-x-0 bottom-0 h-px" />
+              </button>
+            ))}
+          </div>
+        )
+      ) : favoriteActors.length === 0 ? (
+        <EmptyState
+          message="No favorite actors yet. Search under the Actors tab and tap Favorite on any profile."
+          actionLabel="Search Actors"
+          onAction={() => navigate('/search?mode=actors')}
+        />
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3 sm:gap-5">
+          {favoriteActors.map((actor) => (
+            <ActorPosterCard key={actor.tmdbId} tmdbId={actor.tmdbId} name={actor.name} profilePath={actor.profilePath} />
           ))}
         </div>
       )}

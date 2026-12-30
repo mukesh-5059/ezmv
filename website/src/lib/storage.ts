@@ -725,6 +725,12 @@ export const storage = {
     return true;
   },
 
+  async getFavoriteActors(): Promise<{ tmdbId: number; name?: string; profilePath?: string | null; addedAt: number }[]> {
+    const db = await getDb();
+    const items = await db.getAll('favorite_actors');
+    return items.sort((a, b) => b.addedAt - a.addedAt);
+  },
+
   subscribeLibraryChange(listener: () => void): () => void {
     libraryListeners.add(listener);
     return () => {

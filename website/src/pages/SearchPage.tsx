@@ -1,29 +1,41 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Clock, ListVideo, Search, SlidersHorizontal, Star, X } from 'lucide-react';
-import type { Genre, MovieSummary, SearchFilters, TraktListSummary } from '../types';
+import { Clock, ListVideo, Search, SlidersHorizontal, Star, User, X } from 'lucide-react';
+import type { Genre, MovieSummary, SearchFilters, TraktListSummary, TraktPersonDetails } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { traktClient } from '../lib/traktClient';
 import { storage } from '../lib/storage';
 import { MediaCard } from '../components/MediaCard';
+import { ActorPosterCard } from '../components/ActorPosterCard';
 import { MobileFilterSheet } from '../components/MobileFilterSheet';
+
+type SearchMode = 'titles' | 'lists' | 'actors';
+type FavoriteActor = { tmdbId: number; name?: string; profilePath?: string | null; addedAt: number };
+
+function parseModeParam(raw: string | null): SearchMode {
+  if (raw === 'lists' || raw === 'actors') return raw;
+  return 'titles';
+}
 
 export function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
   const initialQuery = searchParams.get('q') || '';
+  const initialMode = parseModeParam(searchParams.get('mode'));
   const [queryInput, setQueryInput] = useState(initialQuery);
   const [submittedQuery, setSubmittedQuery] = useState(initialQuery);
-  const [mode, setMode] = useState<'titles' | 'lists'>('titles');
+  const [mode, setMode] = useState<SearchMode>(initialMode);
 
   const [genres, setGenres] = useState<Genre[]>([]);
   const [filters, setFilters] = useState<SearchFilters>({ media_type: 'all' });
   const [filterOpen, setFilterOpen] = useState(false);
   const [history, setHistory] = useState<string[]>(() => storage.getSearchHistory());
+  const [favoriteActors, setFavoriteActors] = useState<FavoriteActor[]>([]);
 
   const [movies, setMovies] = useState<MovieSummary[]>([]);
   const [lists, setLists] = useState<TraktListSummary[]>([]);
+  const [people, setPeople] = useState<TraktPersonDetails[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -35,53 +47,91 @@ export function SearchPage() {
 
   useEffect(() => {
     const q = searchParams.get('q') || '';
+    const m = parseModeParam(searchParams.get('mode'));
     setQueryInput(q);
     setSubmittedQuery(q);
+    setMode(m);
   }, [searchParams]);
 
+  useEffect(() => {
+    if (mode !== 'actors') return;
+    storage.getFavoriteActors().then(setFavoriteActors).catch(() => {});
+  }, [mode]);
+
   const runSearch = useCallback(
-    async (targetPage: number, append: boolean) => {
+    async (targetPage: number, append: boolean, signal?: AbortSignal) => {
+      if (mode === 'actors' && !submittedQuery.trim()) {
+        setPeople([]);
+        setPage(1);
+        setHasMore(false);
+        setError(null);
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       setError(null);
       try {
         if (mode === 'titles') {
           const res = await apiClient.searchCatalog(submittedQuery, targetPage, filters);
+          if (signal?.aborted) return;
           setMovies((prev) => (append ? [...prev, ...res.items] : res.items));
           setPage(res.page);
           setHasMore(res.has_more);
-        } else {
+        } else if (mode === 'lists') {
           const res = submittedQuery.trim()
             ? await traktClient.searchLists(submittedQuery, targetPage)
             : await traktClient.getPopularLists(targetPage);
+          if (signal?.aborted) return;
           setLists((prev) => (append ? [...prev, ...res.items] : res.items));
+          setPage(res.page);
+          setHasMore(res.has_more);
+        } else {
+          const res = await traktClient.searchPeople(submittedQuery, targetPage, signal);
+          if (signal?.aborted) return;
+          setPeople((prev) => (append ? [...prev, ...res.items] : res.items));
           setPage(res.page);
           setHasMore(res.has_more);
         }
       } catch (err) {
+        if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
         setError(err instanceof Error ? err.message : 'Search failed');
       } finally {
-        setLoading(false);
+        if (!signal?.aborted) setLoading(false);
       }
     },
     [mode, submittedQuery, filters],
   );
 
   useEffect(() => {
-    runSearch(1, false);
+    const controller = new AbortController();
+    runSearch(1, false, controller.signal);
+    return () => controller.abort();
   }, [runSearch]);
+
+  function syncUrl(q: string, targetMode: SearchMode) {
+    const next: Record<string, string> = {};
+    if (q) next.q = q;
+    if (targetMode !== 'titles') next.mode = targetMode;
+    setSearchParams(next);
+  }
+
+  function handleModeChange(nextMode: SearchMode) {
+    setMode(nextMode);
+    syncUrl(submittedQuery.trim(), nextMode);
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const clean = queryInput.trim();
     if (clean) setHistory(storage.addSearchHistory(clean));
     setSubmittedQuery(clean);
-    setSearchParams(clean ? { q: clean } : {});
+    syncUrl(clean, mode);
   }
 
   function applyHistory(q: string) {
     setQueryInput(q);
     setSubmittedQuery(q);
-    setSearchParams({ q });
+    syncUrl(q, mode);
   }
 
   const activeFilterCount =
@@ -159,11 +209,11 @@ export function SearchPage() {
 
         <div
           data-silk-protect=""
-          className="grid grid-cols-2 md:inline-flex rounded-lg bg-[#131418] ring-1 ring-inset ring-[#1C1D24] p-1 gap-1 w-full md:w-auto"
+          className="grid grid-cols-3 md:inline-flex rounded-lg bg-[#131418] ring-1 ring-inset ring-[#1C1D24] p-1 gap-1 w-full md:w-auto"
         >
           <button
             type="button"
-            onClick={() => setMode('titles')}
+            onClick={() => handleModeChange('titles')}
             className={`min-h-[40px] sm:min-h-0 px-3 sm:px-4 py-1.5 rounded-md text-xs sm:text-sm font-semibold cursor-pointer ${
               mode === 'titles' ? 'bg-[#E50914] text-white' : 'text-[#9E9EA7] hover:text-white'
             }`}
@@ -172,12 +222,21 @@ export function SearchPage() {
           </button>
           <button
             type="button"
-            onClick={() => setMode('lists')}
+            onClick={() => handleModeChange('lists')}
             className={`min-h-[40px] sm:min-h-0 px-3 sm:px-4 py-1.5 rounded-md text-xs sm:text-sm font-semibold cursor-pointer ${
               mode === 'lists' ? 'bg-[#E50914] text-white' : 'text-[#9E9EA7] hover:text-white'
             }`}
           >
             Curated Lists
+          </button>
+          <button
+            type="button"
+            onClick={() => handleModeChange('actors')}
+            className={`min-h-[40px] sm:min-h-0 px-3 sm:px-4 py-1.5 rounded-md text-xs sm:text-sm font-semibold cursor-pointer ${
+              mode === 'actors' ? 'bg-[#E50914] text-white' : 'text-[#9E9EA7] hover:text-white'
+            }`}
+          >
+            Actors
           </button>
         </div>
       </div>
@@ -189,7 +248,13 @@ export function SearchPage() {
             type="search"
             value={queryInput}
             onChange={(e) => setQueryInput(e.target.value)}
-            placeholder={mode === 'titles' ? 'Search movies, TV shows, anime…' : 'Search curated Trakt lists…'}
+            placeholder={
+              mode === 'titles'
+                ? 'Search movies, TV shows, anime…'
+                : mode === 'lists'
+                  ? 'Search curated Trakt lists…'
+                  : 'Search actors, directors, crew…'
+            }
             className="w-full h-11 rounded-xl bg-[#131418] border border-[#252730] pl-10 pr-3.5 text-base sm:text-sm text-white placeholder-[#6E717E] focus:border-[#30323E] focus:outline-none"
           />
         </div>
@@ -270,7 +335,11 @@ export function SearchPage() {
         <div className="rounded-xl bg-[#131418] border border-[#252730] p-6 text-center text-sm text-[#E0E0E6]">
           {error}
         </div>
-      ) : loading && page === 1 && ((mode === 'titles' && movies.length === 0) || (mode === 'lists' && lists.length === 0)) ? (
+      ) : loading &&
+        page === 1 &&
+        ((mode === 'titles' && movies.length === 0) ||
+          (mode === 'lists' && lists.length === 0) ||
+          (mode === 'actors' && people.length === 0)) ? (
         <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3 sm:gap-5 animate-pulse">
           {Array.from({ length: 12 }).map((_, i) => (
             <div key={i} className="aspect-[2/3] rounded-xl bg-[#131418]" />
@@ -300,31 +369,116 @@ export function SearchPage() {
             )}
           </>
         )
-      ) : lists.length === 0 ? (
-        <div className="py-16 text-center text-sm text-[#9E9EA7]">No curated lists matched.</div>
+      ) : mode === 'lists' ? (
+        lists.length === 0 ? (
+          <div className="py-16 text-center text-sm text-[#9E9EA7]">No curated lists matched.</div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {lists.map((list) => (
+                <button
+                  key={list.id}
+                  type="button"
+                  onClick={() => navigate(`/list/${list.id}`, { state: { list } })}
+                  className="relative text-left rounded-xl bg-[#131418] border border-[#1C1D24] p-4 hover:border-[#30323E] transition-colors space-y-2 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ListVideo className="h-4 w-4 text-[#E50914] shrink-0" />
+                      <span className="truncate text-sm font-bold text-white">{list.name}</span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs text-[#9E9EA7] tabular-nums shrink-0">
+                      <Star className="h-3 w-3 text-[#E50914]" />
+                      {list.likes}
+                    </span>
+                  </div>
+                  {list.description && <p className="text-xs text-[#9E9EA7] line-clamp-2">{list.description}</p>}
+                  <div className="text-xs text-[#6E717E] tabular-nums">
+                    {list.item_count} titles{list.user_name ? ` · by ${list.user_name}` : ''}
+                  </div>
+                  <div aria-hidden="true" data-silk-platform="" className="pointer-events-none absolute inset-x-0 bottom-0 h-px" />
+                </button>
+              ))}
+            </div>
+            {hasMore && (
+              <div className="flex justify-center pt-4">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => runSearch(page + 1, true)}
+                  className="px-6 py-2.5 rounded-xl bg-[#1C1D24] border border-[#30323E] text-sm font-semibold text-white hover:bg-[#252730] cursor-pointer"
+                >
+                  {loading ? 'Loading…' : 'Load More Lists'}
+                </button>
+              </div>
+            )}
+          </>
+        )
+      ) : !submittedQuery.trim() ? (
+        favoriteActors.length > 0 ? (
+          <div className="space-y-4">
+            <div className="text-sm font-semibold text-[#E0E0E6]">Your Favorite Actors</div>
+            <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3 sm:gap-5">
+              {favoriteActors.map((fav) => (
+                <ActorPosterCard key={fav.tmdbId} tmdbId={fav.tmdbId} name={fav.name} profilePath={fav.profilePath} />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="py-16 text-center text-sm text-[#9E9EA7]">
+            Search for any actor, director, or crew member by name.
+          </div>
+        )
+      ) : people.length === 0 ? (
+        <div className="py-16 text-center text-sm text-[#9E9EA7]">No actors matched &ldquo;{submittedQuery}&rdquo;.</div>
       ) : (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {lists.map((list) => (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+            {people.map((person) => (
               <button
-                key={list.id}
+                key={person.tmdbId}
                 type="button"
-                onClick={() => navigate(`/list/${list.id}`, { state: { list } })}
-                className="relative text-left rounded-xl bg-[#131418] border border-[#1C1D24] p-4 hover:border-[#30323E] transition-colors space-y-2 cursor-pointer"
+                onClick={() =>
+                  navigate(`/actor/${person.tmdbId}`, {
+                    state: {
+                      actor: {
+                        tmdb_id: person.tmdbId,
+                        name: person.name,
+                        biography: person.biography,
+                        profile_path: person.headshot,
+                      },
+                      traktPerson: person,
+                    },
+                  })
+                }
+                className="relative flex items-center gap-3.5 text-left rounded-xl bg-[#131418] border border-[#1C1D24] p-3 hover:border-[#30323E] transition-colors cursor-pointer active:scale-[0.99]"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <ListVideo className="h-4 w-4 text-[#E50914] shrink-0" />
-                    <span className="truncate text-sm font-bold text-white">{list.name}</span>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-xs text-[#9E9EA7] tabular-nums shrink-0">
-                    <Star className="h-3 w-3 text-[#E50914]" />
-                    {list.likes}
-                  </span>
+                <div className="h-20 w-16 shrink-0 rounded-lg overflow-hidden bg-[#0E1015] border border-[#1C1D24] flex items-center justify-center">
+                  {person.headshot ? (
+                    <img
+                      src={person.headshot}
+                      alt={person.name}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <User className="h-6 w-6 text-[#6E717E]" />
+                  )}
                 </div>
-                {list.description && <p className="text-xs text-[#9E9EA7] line-clamp-2">{list.description}</p>}
-                <div className="text-xs text-[#6E717E] tabular-nums">
-                  {list.item_count} titles{list.user_name ? ` · by ${list.user_name}` : ''}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="truncate text-sm font-bold text-white">{person.name}</span>
+                    {person.knownForDepartment && (
+                      <span className="shrink-0 rounded-md bg-[#1C1D24] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#9E9EA7]">
+                        {person.knownForDepartment}
+                      </span>
+                    )}
+                  </div>
+                  {(person.summary || person.biography) && (
+                    <p className="text-xs text-[#9E9EA7] line-clamp-2">{person.summary || person.biography}</p>
+                  )}
+                  {person.birthplace && <div className="truncate text-[11px] text-[#6E717E]">{person.birthplace}</div>}
                 </div>
                 <div aria-hidden="true" data-silk-platform="" className="pointer-events-none absolute inset-x-0 bottom-0 h-px" />
               </button>
@@ -336,9 +490,9 @@ export function SearchPage() {
                 type="button"
                 disabled={loading}
                 onClick={() => runSearch(page + 1, true)}
-                className="px-6 py-2.5 rounded-xl bg-[#1C1D24] border border-[#30323E] text-sm font-semibold text-white hover:bg-[#252730] cursor-pointer"
+                className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#1C1D24] border border-[#30323E] text-sm font-semibold text-white hover:bg-[#252730] cursor-pointer"
               >
-                {loading ? 'Loading…' : 'Load More Lists'}
+                {loading ? 'Loading…' : 'Load More Actors'}
               </button>
             </div>
           )}

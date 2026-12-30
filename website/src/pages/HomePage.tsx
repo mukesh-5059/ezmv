@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, ChevronLeft, ChevronRight, Info, Play, Plus, Star, User } from 'lucide-react';
-import type { ActorSummary, DashboardId, DashboardResponse, MediaLibraryItem, MovieSummary } from '../types';
+import { Check, ChevronLeft, ChevronRight, Info, Play, Plus, Star } from 'lucide-react';
+import type { DashboardId, DashboardResponse, MediaLibraryItem, MovieSummary } from '../types';
 import { apiClient } from '../lib/apiClient';
 import { cacheMovieSummary } from '../lib/movieCache';
 import { isMovieSummaryWatched, storage, toMovieSummary, formatRemaining } from '../lib/storage';
@@ -222,9 +222,7 @@ interface HomePageProps {
 
 export function HomePage({ dashboardId }: HomePageProps) {
   const navigate = useNavigate();
-  const actorsScrollerRef = useRef<HTMLDivElement>(null);
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
-  const [actors, setActors] = useState<ActorSummary[]>([]);
   const [continueItems, setContinueItems] = useState<MediaLibraryItem[]>([]);
   const [watchedSet, setWatchedSet] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -234,15 +232,13 @@ export function HomePage({ dashboardId }: HomePageProps) {
     setLoading(true);
     setError(null);
     try {
-      const [dashData, cw, completedKeys, curatedActors] = await Promise.all([
+      const [dashData, cw, completedKeys] = await Promise.all([
         apiClient.getDashboard(dashboardId),
         storage.getContinueWatching(),
         storage.getWatchedKeys(),
-        dashboardId === 'tamil' ? apiClient.getCuratedActors().catch(() => []) : Promise.resolve([]),
       ]);
       setDashboard(dashData);
       setContinueItems(cw);
-      setActors(curatedActors);
       setWatchedSet(completedKeys);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach server');
@@ -517,52 +513,6 @@ export function HomePage({ dashboardId }: HomePageProps) {
           onSeeAll={openLane}
         />
       ))}
-
-      {actors.length > 0 && (
-        <section className="space-y-2.5 sm:space-y-3 lane-cv">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-base sm:text-lg font-bold text-white">Popular Stars</h2>
-            <div className="flex items-center gap-2">
-              <LaneScrollArrows scrollerRef={actorsScrollerRef} label="Popular Stars" />
-            </div>
-          </div>
-          <div
-            ref={actorsScrollerRef}
-            data-silk-platform=""
-            className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 hide-scrollbar snap-x snap-mandatory"
-          >
-            {actors.map((actor) => (
-              <button
-                key={actor.tmdb_id}
-                type="button"
-                onClick={() => navigate(`/actor/${actor.tmdb_id}`, { state: { actor } })}
-                className="w-20 sm:w-28 shrink-0 snap-start text-center group cursor-pointer active:scale-[0.97] transition-transform"
-              >
-                <div className="h-20 w-20 sm:h-28 sm:w-28 mx-auto rounded-full overflow-hidden bg-[#131418] border border-[#1C1D24] group-hover:border-[#E50914] transition-colors flex items-center justify-center">
-                  {actor.profile_path ? (
-                    <img
-                      src={actor.profile_path}
-                      srcSet={tmdbSrcSet(actor.profile_path, [185, 342])}
-                      sizes="(max-width: 640px) 80px, 112px"
-                      alt={actor.name}
-                      width={112}
-                      height={112}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <User className="h-7 w-7 sm:h-8 sm:w-8 text-[#6E717E]" />
-                  )}
-                </div>
-                <div className="mt-1.5 sm:mt-2 truncate text-[11px] sm:text-xs font-semibold text-[#E0E0E6] group-hover:text-white">
-                  {actor.name}
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

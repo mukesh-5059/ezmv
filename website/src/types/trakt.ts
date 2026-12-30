@@ -34,9 +34,58 @@ export interface TraktEpisodePayload {
   ids?: TraktIds;
 }
 
+export interface TraktPersonSocialIds {
+  twitter?: string | null;
+  instagram?: string | null;
+  facebook?: string | null;
+  youtube?: string | null;
+  tiktok?: string | null;
+  wikipedia?: string | null;
+  wikipedia_language?: string | null;
+}
+
+export interface TraktPersonImages {
+  headshot?: string[];
+  fanart?: string[];
+}
+
 export interface TraktPersonPayload {
   name?: string;
   ids?: TraktIds;
+  biography?: string | null;
+  summary?: string | null;
+  birthday?: string | null;
+  death?: string | null;
+  birthplace?: string | null;
+  homepage?: string | null;
+  gender?: string | null;
+  known_for_department?: string | null;
+  social_ids?: TraktPersonSocialIds | null;
+  images?: TraktPersonImages | null;
+}
+
+export interface TraktPersonSearchItem {
+  score?: number;
+  type?: string;
+  person?: TraktPersonPayload;
+}
+
+export interface TraktPersonDetails {
+  traktId: number;
+  tmdbId: number;
+  imdbId?: string;
+  slug: string;
+  name: string;
+  biography: string;
+  summary: string;
+  birthday: string | null;
+  death: string | null;
+  birthplace: string | null;
+  knownForDepartment: string | null;
+  headshot: string | null;
+  fanart: string | null;
+  homepage: string | null;
+  socialIds: TraktPersonSocialIds | null;
 }
 
 export interface TraktListEntry {
